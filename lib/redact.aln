@@ -1,0 +1,74 @@
+;;; lib/redact.aln -- Single-pass text redaction composed from the four scanner leaves
+;;; Pure (--caps none --strict-types). Imports only leaves of this package.
+
+(module redact
+  (export redact-secrets redact-telemetry)
+
+  (import redact.pan_luhn :as pan)
+  (import redact.ip_text :as ip)
+  (import redact.pii_scan :as pii)
+  (import redact.secret_scan :as sec)
+
+  ;; Kinds 8.. continue the kinds of secret_scan.
+  (def- label ((k i64)) -> str
+    (cond
+      ((fx= k 8) "[REDACTED_CARD]")
+      ((fx= k 9) "[REDACTED_EMAIL]")
+      ((fx= k 10) "[REDACTED_ID]")
+      ((fx= k 11) "[REDACTED_PHONE]")
+      ((fx= k 12) "[REDACTED_IP]")
+      ((fx= k 13) "[REDACTED_PATH]")
+      (t (sec/secret-label k))))
+
+  (def- word? ((b i64)) -> bool
+    (or (and (fx>= b 48) (fx<= b 57)) (and (fx>= b 65) (fx<= b 90)) (and (fx>= b 97) (fx<= b 122)) (fx= b 95) (fx>= b 128)))
+
+  (def- tag ((k i64) (e i64)) -> i64 (if (fx< e 0) -1 (fx+ (fxshl k 28) e)))
+
+  ;; Try the matchers in priority order: cards first, so that a phone rule cannot take part of one.
+  (def- pii-try ((s str) (i i64) (k i64)) -> i64
+    (let ((v (cond
+               ((fx= k 8) (pan/pan-end s i))
+               ((fx= k 9) (pii/email-end s i))
+               ((fx= k 10) (pii/national-id-end s i))
+               ((fx= k 11) (pii/phone-end s i))
+               ((fx= k 12) (ip/ip-end s i))
+               (t (pii/home-path-end s i)))))
+      (cond ((fx>= v 0) (tag k v)) ((fx>= k 13) -1) (t (pii-try s i (fx+ k 1))))))
+
+  ;; kind * 2^28 + end of the PII starting at i, or -1. The word check only saves time: each leaf checks its own boundary.
+  (def- pii-at ((s str) (i i64)) -> i64
+    (let ((b (byte s i)))
+      (cond
+        ((fx= b 47) (tag 13 (pii/home-path-end s i)))
+        ((or (fx= b 32) (and (fx> i 0) (word? (byte s (fx- i 1))))) -1)
+        (t (pii-try s i 8)))))
+
+  ;; Emit s[from..a), the label, and continue after e.
+  (def- emit ((s str) (from i64) (a i64) (k i64) (sb !strbuf)) -> !strbuf
+    (let (((s1 !strbuf) (strbuf-push-slice! sb s from a)))
+      (strbuf-push-str! s1 (label k))))
+
+  (def- loop ((s str) (i i64) (n i64) (from i64) (strict bool) (sb !strbuf)) -> str
+    (if (fx>= i n)
+      (strbuf-to-str (strbuf-push-slice! sb s from n))
+      (let ((v (sec/secret-span s i strict)))
+        (if (fx>= v 0)
+          (let ((e (sec/span-end v)))
+            (loop s e n e strict (emit s from (sec/span-start v) (sec/span-kind v) sb)))
+          (let ((p (if strict (pii-at s i) -1)))
+            (if (fx>= p 0)
+              (let ((e (fxand p 268435455)))
+                (loop s e n e strict (emit s from i (fxshr p 28) sb)))
+              (loop s (fx+ i 1) n from strict sb)))))))
+
+  ;; Input too large for packed offsets is dropped whole rather than passed through unchecked.
+  (def- run ((s str) (strict bool)) -> str
+    (let ((n (len s)))
+      (if (fx> n (sec/SECRET-MAX-BYTES)) "[REDACTED_OVERSIZE]" (loop s 0 n 0 strict (strbuf-new (fx+ n 32))))))
+
+  ;; Mask credentials only. Safe for user-written content: contact details are kept.
+  (def redact-secrets ((s str)) -> str (run s nil))
+
+  ;; Mask credentials and pattern-shaped PII. Use for anything stored or exported as telemetry.
+  (def redact-telemetry ((s str)) -> str (run s t)))

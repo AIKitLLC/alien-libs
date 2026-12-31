@@ -1,0 +1,61 @@
+{"mode": "secrets", "in": "Bearer abc.def-123", "leak": "abc.def", "out": "Bearer [REDACTED]"}
+{"mode": "secrets", "in": "key sk-FAKEFAKEFAKE1234", "leak": "FAKEFAKE", "out": "key [REDACTED_KEY]"}
+{"mode": "secrets", "in": "k sk_live_FAKEFAKE", "leak": "FAKEFAKE", "out": "k [REDACTED_KEY]"}
+{"mode": "secrets", "in": "ghu_FAKEFAKEFAKE", "leak": "FAKEFAKE", "out": "[REDACTED_TOKEN]"}
+{"mode": "secrets", "in": "github_pat_FAKEFAKEFAKE", "leak": "FAKEFAKE", "out": "[REDACTED_TOKEN]"}
+{"mode": "secrets", "in": "xoxb-FAKEFAKEFAKE", "leak": "FAKEFAKE", "out": "[REDACTED_TOKEN]"}
+{"mode": "secrets", "in": "AKIAFAKEFAKEFAKE", "leak": "FAKEFAKE", "out": "[REDACTED_AWS_KEY]"}
+{"mode": "secrets", "in": "AIzaFAKEFAKEFAKE", "leak": "FAKEFAKE", "out": "[REDACTED_API_KEY]"}
+{"mode": "secrets", "in": "password=hunter2", "leak": "hunter2", "out": "password=[REDACTED]"}
+{"mode": "secrets", "in": "db_password=hunter2&x=1", "leak": "hunter2", "out": "db_password=[REDACTED]&x=1"}
+{"mode": "secrets", "in": "password=\"two words\"", "leak": "words"}
+{"mode": "secrets", "in": "api-key: hunter2", "leak": "hunter2"}
+{"mode": "secrets", "in": "Authorization: Basic aHVudGVyMg==", "leak": "aHVudGVy"}
+{"mode": "secrets", "in": "{\"password\":\"hunter2\",\"n\":1}", "leak": "hunter2", "out": "{\"password\":\"[REDACTED]\",\"n\":1}"}
+{"mode": "secrets", "in": "{\"db_password\" : \"hun\\\"ter2\"}", "leak": "ter2"}
+{"mode": "secrets", "in": "{\"password\":12345678}", "leak": "12345678"}
+{"mode": "secrets", "in": "{\"body\":\"{\\\"access_token\\\":\\\"hunter2\\\",\\\"n\\\":1}\"}", "leak": "hunter2", "out": "{\"body\":\"{\\\"access_token\\\":\\\"[REDACTED]\\\",\\\"n\\\":1}\"}"}
+{"mode": "secrets", "in": "{\"apiKey\":\"hunter2 cut off", "leak": "hunter2"}
+{"mode": "secrets", "in": "jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln end", "leak": "eyJ", "out": "jwt [REDACTED_JWT] end"}
+{"mode": "secrets", "in": "postgres://admin:hunter2@db.internal/app", "leak": "hunter2", "out": "postgres://[REDACTED]@db.internal/app"}
+{"mode": "secrets", "in": "-----BEGIN RSA PRIVATE KEY-----\nFAKEBODY\n-----END RSA PRIVATE KEY-----\nok", "leak": "FAKEBODY", "out": "[REDACTED_PRIVATE_KEY]\nok"}
+{"mode": "secrets", "in": "-----BEGIN PRIVATE KEY-----\nFAKEBODY cut", "leak": "FAKEBODY", "out": "[REDACTED_PRIVATE_KEY]"}
+{"mode": "secrets", "in": "Liên hệ sales@example.com hoặc 0912 345 678", "out": "Liên hệ sales@example.com hoặc 0912 345 678"}
+{"mode": "telemetry", "in": "user test@example.com failed", "out": "user [REDACTED_EMAIL] failed"}
+{"mode": "telemetry", "in": "mail test@example.com.", "out": "mail [REDACTED_EMAIL]."}
+{"mode": "telemetry", "in": "q=test%40example.com", "out": "q=[REDACTED_EMAIL]"}
+{"mode": "telemetry", "in": "<a.b+c@mail.example.co.uk>", "out": "<[REDACTED_EMAIL]>"}
+{"mode": "telemetry", "in": "call +84 912 345 678 now", "out": "call [REDACTED_PHONE] now"}
+{"mode": "telemetry", "in": "call 0084912345678", "out": "call [REDACTED_PHONE]"}
+{"mode": "telemetry", "in": "call 0912345678", "out": "call [REDACTED_PHONE]"}
+{"mode": "telemetry", "in": "call 0912.345.678.", "out": "call [REDACTED_PHONE]."}
+{"mode": "telemetry", "in": "call (415) 555-0123", "out": "call [REDACTED_PHONE]"}
+{"mode": "telemetry", "in": "call 415-555-0123", "out": "call [REDACTED_PHONE]"}
+{"mode": "telemetry", "in": "card 4111 1111 1111 1111", "out": "card [REDACTED_CARD]"}
+{"mode": "telemetry", "in": "card 4111-1111-1111-1111", "out": "card [REDACTED_CARD]"}
+{"mode": "telemetry", "in": "card 378282246310005", "out": "card [REDACTED_CARD]"}
+{"mode": "telemetry", "in": "card 4111 1111 1111 1111 12/27", "out": "card [REDACTED_CARD] 12/27"}
+{"mode": "telemetry", "in": "card 4111 1111 1111 1111 123", "out": "card [REDACTED_CARD] 123"}
+{"mode": "telemetry", "in": "cccd 001099012345", "out": "cccd [REDACTED_ID]"}
+{"mode": "telemetry", "in": "ssn 078-05-1120", "out": "ssn [REDACTED_ID]"}
+{"mode": "telemetry", "in": "open {HOME}/Documents/hopdong.pdf", "out": "open [REDACTED_PATH]"}
+{"mode": "telemetry", "in": "open \"{HOME}/My Docs/hopdong.pdf\"", "out": "open \"[REDACTED_PATH]\""}
+{"mode": "telemetry", "in": "open {WINHOME}\\hopdong.pdf", "out": "open [REDACTED_PATH]"}
+{"mode": "telemetry", "in": "ip 203.0.113.7:443", "out": "ip [REDACTED_IP]:443"}
+{"mode": "telemetry", "in": "ip 2001:db8::8a2e:370:7334", "out": "ip [REDACTED_IP]"}
+{"mode": "telemetry", "in": "from 203.0.113.7.", "out": "from [REDACTED_IP]."}
+{"mode": "telemetry", "in": "Cookie: theme=dark; sid=hunter2", "leak": "hunter2"}
+{"mode": "telemetry", "in": "", "out": ""}
+{"mode": "telemetry", "in": "batch:6F9619FF-8B86-D011-B42D-001099012345 item:3", "out": "batch:6F9619FF-8B86-D011-B42D-001099012345 item:3"}
+{"mode": "telemetry", "in": "api:/v1/orders/create status=ACCEPTED", "out": "api:/v1/orders/create status=ACCEPTED"}
+{"mode": "telemetry", "in": "wf=wf-1798714100123 at 2026-12-31T04:38:21Z", "out": "wf=wf-1798714100123 at 2026-12-31T04:38:21Z"}
+{"mode": "telemetry", "in": "t=1798714100 ns=1798714100017689000", "out": "t=1798714100 ns=1798714100017689000"}
+{"mode": "telemetry", "in": "order 4111 1111 1111 1112", "out": "order 4111 1111 1111 1112"}
+{"mode": "telemetry", "in": "v1.12.3 build 20261231 server http://127.0.0.1:18080 took 09:37:11", "out": "v1.12.3 build 20261231 server http://127.0.0.1:18080 took 09:37:11"}
+{"mode": "telemetry", "in": "x-main-page-card", "out": "x-main-page-card"}
+{"mode": "telemetry", "in": "deterministic-enhancer", "out": "deterministic-enhancer"}
+{"mode": "telemetry", "in": "Alpha::Core", "out": "Alpha::Core"}
+{"mode": "telemetry", "in": "{\"max_tokens\":4096}", "out": "{\"max_tokens\":4096}"}
+{"mode": "telemetry", "in": "ratio 0.98765 task-management", "out": "ratio 0.98765 task-management"}
+{"mode": "telemetry", "in": "listen [::1]:80", "out": "listen [::1]:80"}
+{"mode": "telemetry", "in": "ip 192.168.001.010", "out": "ip [REDACTED_IP]"}

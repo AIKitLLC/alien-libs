@@ -1,0 +1,3 @@
+build/
+.alien-deps/
+.DS_Store

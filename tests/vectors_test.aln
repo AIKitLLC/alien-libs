@@ -1,0 +1,41 @@
+;;; tests/vectors_test.aln -- Runs vectors/redact.jsonl, the contract shared with every other implementation.
+(import sjson :as j)
+(import redact :as r)
+
+(def- lines ((s str) (i i64)) -> (list str)
+  (let ((e (bytes-find-byte s i 10)))
+    (if (fx< e 0) nil (cons (sub s i e) (lines s (fx+ e 1))))))
+
+(def- contains? ((s str) (x str) (i i64)) -> bool
+  (cond ((fx> (fx+ i (len x)) (len s)) nil) ((string-eq-at s i x) t) (t (contains? s x (fx+ i 1)))))
+
+(def- replace ((s str) (x str) (y str) (i i64) (from i64) (sb !strbuf)) -> str
+  (cond
+    ((fx> (fx+ i (len x)) (len s)) (strbuf-to-str (strbuf-push-slice! sb s from (len s))))
+    ((string-eq-at s i x)
+     (let (((b !strbuf) (strbuf-push-slice! sb s from i)))
+       (replace s x y (fx+ i (len x)) (fx+ i (len x)) (strbuf-push-str! b y))))
+    (t (replace s x y (fx+ i 1) from sb))))
+
+;; Placeholders keep literal home directories out of every repository.
+(def- expand ((s str)) -> str
+  (replace (replace s "{HOME}" (cat "/Users" "/alice") 0 0 (strbuf-new 64)) "{WINHOME}" (cat "C:\\Users" "\\alice") 0 0 (strbuf-new 64)))
+
+(def- run-one ((line str)) -> i64 !io
+  (let* ((d (cdr (j/decode line)))
+         (mode (get d "mode")) (in (expand (get d "in")))
+         (got (if (equal mode "secrets") (r/redact-secrets in) (r/redact-telemetry in)))
+         (strict (r/redact-telemetry in))
+         (ok (and (or (not (has d "out")) (equal got (get d "out")))
+                  (or (not (has d "leak")) (and (not (contains? got (get d "leak") 0)) (not (contains? strict (get d "leak") 0))))
+                  (equal (r/redact-telemetry strict) strict))))
+    (if ok 0 (progn (print (cat "[FAIL] " line "\n   got " got)) 1))))
+
+(def- run-all ((ls (list str)) (n i64) (bad i64)) -> i64 !io
+  (cond
+    ((not (null ls)) (run-all (cdr ls) (fx+ n 1) (fx+ bad (run-one (car ls)))))
+    ((and (fx= bad 0) (fx> n 50)) (progn (print (cat "PASS vectors_test " (str n) " vectors")) 0))
+    (t (error (cat "vectors_test failed " (str bad) "/" (str n))))))
+
+(def xa-cli-main () -> i64 (!io !fs-ro)
+  (run-all (lines (read-file "vectors/redact.jsonl") 0) 0 0))

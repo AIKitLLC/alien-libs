@@ -149,8 +149,11 @@
     (let* ((k (p-str s i)) (v (p-str s (eat s (cdr k) 58 ":"))) (j (cdr v)))
       (if (fx= (peek s j) 44) (skip-meta s (fx+ j 1)) (eat s j 125 "}"))))
 
+  ;; MLX writes null when there is no metadata.
   (def- p-meta ((s str) (i i64)) -> i64
-    (let ((j (eat s i 123 "{"))) (if (fx= (peek s j) 125) (ws s (fx+ j 1)) (skip-meta s j))))
+    (if (and (fx<= (fx+ i 4) (len s)) (string-eq-at s i "null"))
+      (ws s (fx+ i 4))
+      (let ((j (eat s i 123 "{"))) (if (fx= (peek s j) 125) (ws s (fx+ j 1)) (skip-meta s j)))))
 
   (def- entries-loop ((s str) (i i64) (base i64) (size i64) (acc (list Entry))) -> (pair (list Entry) i64)
     (let* ((k (p-str s i)) (v (eat s (cdr k) 58 ":")) (meta (equal (car k) "__metadata__"))

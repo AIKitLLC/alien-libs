@@ -1,0 +1,35 @@
+;;; tests/membudget_test.aln -- Hand-computed budgets, saturation at 2^60 - 1 and the admission gate. No stdlib imports.
+(import membudget :as mb)
+(def- eqi ((what str) (got i64) (want i64)) -> i64 !io
+  (if (fx= got want) 0 (progn (print (cat "[FAIL] " what " got=" (str got) " want=" (str want))) 1)))
+(def- yes ((what str) (ok bool)) -> i64 !io (if ok 0 (progn (print (cat "[FAIL] " what)) 1)))
+(def- sum ((xs (list i64)) (a i64)) -> i64 (if (null xs) a (sum (cdr xs) (fx+ a (car xs)))))
+
+;; 4e9 parameters at 8 bits, 36 layers, 8 KV heads of 128, FP16 KV.
+(def- spec () -> mb/ModelSpec (mb/make-ModelSpec 4000000000 800 36 0 8 128 256 200 0 0 0 1000))
+(def- mx () -> i64 1152921504606846975)
+
+(def- all () -> i64 !io
+  (let ((b (mb/mb-account-budget (spec) 1024 2 500)))
+  (sum (list
+    (eqi "weights" (mb/mb-weight-bytes 4000000000 800) 4000000000) (eqi "weights round up" (mb/mb-weight-bytes 1 450) 1)
+    (eqi "kv block" (mb/mb-kv-bytes-per-block 8 128 256 200) 1048576)
+    (eqi "kv" (mb/mb-paged-kv-bytes 36 8 128 256 1024 1 200) 150994944)
+    (eqi "kv partial block" (mb/mb-paged-kv-bytes 36 8 128 256 1025 1 200) 188743680)
+    (eqi "kv idle" (mb/mb-paged-kv-bytes 36 8 128 256 0 1 200) 0) (eqi "kv bad geometry" (mb/mb-paged-kv-bytes 36 0 128 256 1 1 200) (mx))
+    (eqi "total" (mb/MemBreakdown-total-bytes b) (fx+ 4000000000 (fx+ 301989888 2500)))
+    (yes "no overflow" (not (mb/MemBreakdown-overflowed b)))
+    (eqi "add saturates" (mb/mb-sat-add (mx) 1) (mx)) (eqi "add negative" (mb/mb-sat-add -1 1) (mx))
+    (eqi "mul saturates" (mb/mb-sat-mul (mx) 2) (mx)) (eqi "mul edge" (mb/mb-sat-mul (mx) 1) (mx)) (eqi "mul zero" (mb/mb-sat-mul 0 (mx)) 0)
+    (eqi "ceil" (mb/mb-sat-mul-div-ceil 7 3 2) 11) (eqi "floor" (mb/mb-sat-mul-div-floor 7 3 2) 10)
+    (eqi "ceil by zero" (mb/mb-sat-mul-div-ceil 1 1 0) (mx)) (eqi "floor by zero" (mb/mb-sat-mul-div-floor 1 1 0) 0)
+    (eqi "large ceil" (mb/mb-sat-mul-div-ceil (mx) 100 100) (mx))
+    (yes "fits exactly" (mb/mb-fits-device? 100 100)) (yes "one over" (not (mb/mb-fits-device? 101 100))) (yes "never fits saturated" (not (mb/mb-fits-device? (mx) (mx))))
+    (eqi "risk safe" (mb/mb-swap-risk-level 85 100) 0) (eqi "risk tight" (mb/mb-swap-risk-level 86 100) 1)
+    (eqi "risk danger" (mb/mb-swap-risk-level 96 100) 2) (eqi "risk oom" (mb/mb-swap-risk-level 101 100) 3)
+    (eqi "slots" (mb/mb-max-batch-slots (spec) 1024 4500000000 0 64) 3) (eqi "slots capped" (mb/mb-max-batch-slots (spec) 1024 9000000000 0 4) 4)
+    (eqi "slots none" (mb/mb-max-batch-slots (spec) 1024 3999999999 0 4) 0)
+    (eqi "roofline" (mb/mb-roofline-toks-x100 100 4000000000 0 1 0) 2500) (eqi "achieved" (mb/mb-roofline-achieved-pct-x100 1875 2500) 7500)) 0)))
+
+(def xa-cli-main () -> i64 !io
+  (let ((bad (all))) (if (fx= bad 0) (progn (print "[PASS] membudget") 0) (error "membudget: tests failed" bad))))

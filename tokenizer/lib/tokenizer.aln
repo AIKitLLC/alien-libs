@@ -1,0 +1,1463 @@
+;;; lib/tokenizer.aln -- Hugging Face tokenizer.json parser and BPE codec in pure Alien (--caps none)
+;;;
+;;; Parses standard Hugging Face `tokenizer.json` (BPE model with vocab, string or pair-array merges,
+;;; GPT-2 ByteLevel byte<->unicode mapping, pre-tokenizer splitting, and added/special tokens).
+;;; Architecture:
+;;;   - 256-byte `u8-vec` ASCII/UTF-8 Byte-Class, Start-Kind, Contraction, and Lowercase LUTs for
+;;;     O(1) branch-minimal pre-tokenization (zero multi-branch character predicates).
+;;;   - Compressed Byte-Radix Trie (`SpecialTrie`) with 256-way flat `i32-vec` transitions for
+;;;     O(max_tok_len) longest-match special-token scanning (independent of |special_tokens|).
+;;;   - Interleaved power-of-2 open-addressing `MergeTable` + cached pair-rank BPE merge loop
+;;;     reducing per-piece merge lookups from O(L^2) to O(L), with zero-alloc 1/2-byte fast paths.
+;;;   - Flat O(1) `(vec str)` decode table and 324-entry GPT-2 Unicode->Byte `i32-vec` LUT.
+;;;   - Three splitting rules: GPT-2 ByteLevel, and the Split regex shared by Qwen 2/3 (one digit per piece) and
+;;;     Llama 3 (up to three digits). Any other Split regex is rejected, never guessed.
+;;;   - NFC normalization when tokenizer.json asks for it, applied between special tokens as Hugging Face does.
+;;; Pure (--caps none), strictly typed (--strict-types).
+
+(module tokenizer
+  (import json :as json)
+  (import result :as res)
+  (import unicode_data_prop :as gc)
+  (import unicode_norm :as un)
+  (export Tokenizer make-Tokenizer
+          tokenizer-from-json tokenizer-vocab-size
+          tokenizer-bos-id tokenizer-eos-id
+          tokenizer-token-to-id tokenizer-id-to-token tokenizer-is-special?
+          tokenizer-encode tokenizer-encode-i64-vec
+          tokenizer-decode tokenizer-decode-skip-special tokenizer-decode-i64-vec
+          apply-chat-template format-chat-single
+          SpecialTrie special-trie-build special-trie-match)
+
+  ;; 256-byte ASCII pre-tokenizer lookup tables + 16 KB 2-bit packed BMP Unicode class table.
+  ;;   cls: 0=punct/symbol, 1=letter, 2=digit, 3=ws (for ASCII bytes 0..127; 0 for >=128)
+  ;;   kind: 0=punct, 1=ascii-letter, 2=ascii-digit, 3=other-ascii-ws, 4=apos, 5=space(32), 6=non-ascii
+  ;;   contr: 1 for [stmd], 101 ('e') for [rv], 108 ('l') for [l], 0 otherwise (strictly lowercase)
+  ;;   bmp-cls: 2-bit packed class (0=P, 1=L, 2=N, 3=S) for all 65,536 BMP code points (16,384 bytes)
+  (struct ByteLuts
+    (cls u8-vec)
+    (kind u8-vec)
+    (contr u8-vec)
+    (bmp-cls u8-vec))
+
+  ;; Compressed Byte-Radix Trie for O(max_tok_len) longest-match special-token scanning.
+  ;; Node 0 is root. Transition from node u on byte b uses `trans[(child-slots[u] << 8) | b]`.
+  (struct SpecialTrie
+    (has-any bool)
+    (first-mask u8-vec)
+    (edge-strs (vec str))
+    (tok-ids i64-vec)
+    (child-slots i32-vec)
+    (trans i32-vec))
+
+  ;; Interleaved power-of-2 open-addressing hash table for BPE merge pairs.
+  ;; Slot s stores key=(ia<<20)|ib at kv[2*s] (-1 if empty) and val=(rank<<20)|mid at kv[2*s+1].
+  (struct MergeTable
+    (kv i64-vec)
+    (mask i64))
+
+  ;; Pure BPE Tokenizer parsed from a Hugging Face tokenizer.json document.
+  (struct Tokenizer
+    (v-size i64)
+    (vocab (map str i64))
+    (id-to-raw (vec str))
+    (byte-to-id i64-vec)
+    (merges MergeTable)
+    (special-to-id (map str i64))
+    (special-flags u8-vec)
+    (special-trie SpecialTrie)
+    (luts ByteLuts)
+    (bos-tok i64)
+    (eos-tok i64)
+    (byte-level bool)
+    (individual-digits bool)
+    (split-digits i64)
+    (nfc bool))
+
+  ;; ---- 256-Byte ASCII LUT & 16 KB Exact BMP Unicode Class Table Construction ----
+
+  (def- ascii-letter-byte? ((b i64)) -> bool
+    (or (and (fx>= b 65) (fx<= b 90)) (and (fx>= b 97) (fx<= b 122))))
+
+  (def- digit-byte? ((b i64)) -> bool
+    (and (fx>= b 48) (fx<= b 57)))
+
+  (def- ws-byte? ((b i64)) -> bool
+    (or (fx= b 32) (and (fx>= b 9) (fx<= b 13))))
+
+  (def- gpt2-kept-byte? ((b i64)) -> bool
+    (or (and (fx>= b 33) (fx<= b 126))
+        (and (fx>= b 161) (fx<= b 255) (not (fx= b 173)))))
+
+  ;; Returns exact Unicode regex class for ASCII byte b: 0=P, 1=L, 2=N, 3=S.
+  (def- compute-ascii-cls ((b i64)) -> i64
+    (cond
+      ((ascii-letter-byte? b) 1)
+      ((digit-byte? b) 2)
+      ((ws-byte? b) 3)
+      (t 0)))
+
+  ;; Start-kind dispatch: 0=punct, 1=letter, 2=digit, 3=other-ws, 4=apos, 5=space, 6=non-ascii.
+  (def- compute-start-kind ((b i64) (c i64)) -> i64
+    (cond
+      ((fx>= b 128) 6)
+      ((fx= b 32) 5)
+      ((fx= b 39) 4)
+      (t c)))
+
+  ;; Strictly lowercase English contraction LUT matching HF GPT-2/SmolLM2 ByteLevel regex.
+  (def- build-contr-lut () -> u8-vec
+    (let* (((t0 !u8-vec) (u8-vec-make 256 0))
+           ((t1 !u8-vec) (u8-vec-set (u8-vec-set t0 115 1) 116 1))
+           ((t2 !u8-vec) (u8-vec-set (u8-vec-set t1 109 1) 100 1))
+           ((t3 !u8-vec) (u8-vec-set (u8-vec-set t2 114 101) 118 101)))
+      (u8-vec-set t3 108 108)))
+
+  ;; RLE-encoded 2-bit Unicode class table (0=P, 1=L, 2=N, 3=S) for all 65,536 BMP code points.
+  ;; Each 4-hex-digit entry packs (class << 14) | run_len. Matches HF tokenizers ByteLevel 100%.
+  (def- bmp-cls-rle-hex () -> str
+    (cat
+      "0009c0050012c001000f800a0007401a0006401a000ac001001ac001000940010007800200014001"
+      "00038001400100018003000140170001401f000141ca0004400c000e400500074001000140010081"
+      "400500014002000240040001400100064001000140030001400100014014000140530001408b0008"
+      "40a60001402600024001000640290047401b00044004002d402b0015800a00044002000140630001"
+      "4001000f400200074002800a400300024001001040010001401e001d4059000b4001000e800a4021"
+      "000940020004400100054016000440010009400100034001001740190007400b0005401800014006"
+      "0011402a003a403600034001001240010007400a0004800a00014010000440080002400200024016"
+      "0001400700014001000340040003400100104001000d4002000140030004800a4002000280060002"
+      "400100084006000440020002401600014007000140020001400200014002001f4004000140010007"
+      "800a000240030010400900014003000140160001400700014002000140050003400100124001000f"
+      "40020004800a00094001000b4008000240020002401600014007000140020001400500034001001e"
+      "4002000140030004800a000140018006000b40010001400600034003000140040003400200014001"
+      "0001400200034002000340030003400c001640010015800d00124008000140030001401700014010"
+      "00034001001a400300024001000240020004800a0008800700014001000440080001400300014017"
+      "0001400a0001400500034001001f4002000140020004800a00014002001140090001400300014029"
+      "00024001001040010005400300018007400300048013000140060005401200034018000140090001"
+      "400100024007001f800a0011403000014002000c40070009800a0027400200014001000140050001"
+      "4018000140010001400a000140020009400100024005000140010009800a0002400400204001001f"
+      "8014000c400800014024001b40050073402b00144001800a00064006000440040003400100034002"
+      "000740030004400d000c40010001800a0006402600014001000540010002402b0001414d00014004"
+      "00024007000140010001400400024029000140040002402100014004000240070001400100014004"
+      "0002400f000140390001400400024043000e80140003401000104056000240060003426c00024011"
+      "c001401a0005404b00038003400800074012000d4013000e4012000e400d00014003000f40340023"
+      "4001000440010003800a0006800a0016800a0006405900074005000240220001400100054046000a"
+      "401f0027800a401e00024005000b402c0004401a0006800b0025401700094035002b800a0006800a"
+      "000d4001005d402f001140080003800a0029401e000d4002800a402c001a4024001c800a00034003"
+      "800a40240002400b0005402b0002400300294004000140060001400200034001000540c000404116"
+      "000240060002402600024006000240080001400100014001000140010001401f0002403500014007"
+      "00014001000340030001400700034004000240060004400d00054003000140070003c00b001dc002"
+      "0005c001002fc0010010800140010002800600054001800a0006400d00654001000440010002400a"
+      "0001400100034005000640010001400100014001000140040001400b000240040005400500044001"
+      "000180334002800502d6803c004e80160276801e046c40e500064004000340020009800100024026"
+      "00014001000540010002403800074001001040170009400700014007000140070001400700014007"
+      "0001400700014007000140070050400101d0c0010004400280010019800900074005000280034002"
+      "00044056000640030001405a000140040005402b0001405e00038004000a4020003040100020800a"
+      "001e80080001800f0020800a0027800f014059c000407fff568e0043402e0002410d00034010800a"
+      "40020014402f0010401f00024046800a002740090002406700024043000240020001400100014008"
+      "00154010000140030001400400014017000d8006000a4034000e4032001c800a0018400600034001"
+      "000140020001800a401c000a40170019401d0007402f001c4001800a000640050001400a800a4005"
+      "0001402900174003000140080004800a000640170003400100034032000140010003400200024005"
+      "0002400100014001001840030002400b00074003000c400600024006000240060009400700014007"
+      "0001402b0001400e00064073000d800a00066ba4000c4017000440312104416e0002406a00264007"
+      "000c4005000540010001400a0001400d000140050001400100014002000140020001406c0021416b"
+      "00124040000240360028400c00744005000140870013800a0007401a0006401a000b405900034006"
+      "0002400600024006000240030023"))
+
+  (def- hex-nib ((b i64)) -> i64
+    (if (fx>= b 97) (fx- b 87) (fx- b 48)))
+
+  (def- hex-u16 ((s str) (pos i64)) -> i64
+    (fxor (fxshl (hex-nib (byte s pos)) 12)
+          (fxor (fxshl (hex-nib (byte s (fx+ pos 1))) 8)
+                (fxor (fxshl (hex-nib (byte s (fx+ pos 2))) 4)
+                      (hex-nib (byte s (fx+ pos 3)))))))
+
+  (def- fill-bmp-bytes ((tbl !u8-vec) (cp i64) (end i64) (packed-byte i64)) -> !u8-vec
+    (if (fx>= cp end)
+      tbl
+      (fill-bmp-bytes (u8-vec-set tbl (fxshr cp 2) packed-byte) (fx+ cp 4) end packed-byte)))
+
+  (def- fill-bmp-run ((tbl !u8-vec) (cp i64) (end i64) (cls i64)) -> !u8-vec
+    (cond
+      ((fx>= cp end) tbl)
+      ((and (fx= (fxand cp 3) 0) (fx<= (fx+ cp 4) end))
+       (let* ((pbyte (fxor cls (fxor (fxshl cls 2) (fxor (fxshl cls 4) (fxshl cls 6)))))
+              (aligned-end (fxand end -4)))
+         (fill-bmp-run (fill-bmp-bytes tbl cp aligned-end pbyte) aligned-end end cls)))
+      (t
+       (let* ((idx (fxshr cp 2))
+              (sh (fxshl (fxand cp 3) 1))
+              (old (u8-vec-ref tbl idx))
+              (nv (fxor old (fxshl cls sh))))
+         (fill-bmp-run (u8-vec-set tbl idx nv) (fx+ cp 1) end cls)))))
+
+  (def- decode-bmp-rle ((hex str) (pos i64) (hlen i64) (cp i64) (tbl !u8-vec)) -> u8-vec
+    (if (fx>= pos hlen)
+      tbl
+      (let* ((entry (hex-u16 hex pos))
+             (cls (fxshr entry 14))
+             (rlen (fxand entry 16383))
+             (end (fx+ cp rlen)))
+        (decode-bmp-rle hex (fx+ pos 4) hlen end (if (fx= cls 0) tbl (fill-bmp-run tbl cp end cls))))))
+
+  (def- build-bmp-cls () -> u8-vec
+    (let ((hex (bmp-cls-rle-hex)))
+      (decode-bmp-rle hex 0 (len hex) 0 (u8-vec-make 16384 0))))
+
+  (def- fill-byte-luts-loop ((b i64) (cls !u8-vec) (kind !u8-vec) (contr u8-vec) (bmp u8-vec)) -> ByteLuts
+    (if (fx>= b 256)
+      (make-ByteLuts cls kind contr bmp)
+      (let* ((c (if (fx< b 128) (compute-ascii-cls b) 0))
+             (k (compute-start-kind b c))
+             ((cls1 !u8-vec) (u8-vec-set cls b c))
+             ((kind1 !u8-vec) (u8-vec-set kind b k)))
+        (fill-byte-luts-loop (fx+ b 1) cls1 kind1 contr bmp))))
+
+  (def- build-byte-luts () -> ByteLuts
+    (fill-byte-luts-loop 0 (u8-vec-make 256 0) (u8-vec-make 256 0) (build-contr-lut) (build-bmp-cls)))
+
+  ;; ---- O(1) UTF-8 Codepoint Decoding & Unicode Class Classification ----
+
+  (def- decode-utf8-2 ((s str) (i i64) (n i64) (b0 i64)) -> i64
+    (if (fx< (fx+ i 1) n)
+      (fxor (fxshl (fxand b0 31) 6) (fxand (byte s (fx+ i 1)) 63))
+      65533))
+
+  (def- decode-utf8-3 ((s str) (i i64) (n i64) (b0 i64)) -> i64
+    (if (fx< (fx+ i 2) n)
+      (fxor (fxshl (fxand b0 15) 12)
+            (fxor (fxshl (fxand (byte s (fx+ i 1)) 63) 6)
+                  (fxand (byte s (fx+ i 2)) 63)))
+      65533))
+
+  (def- decode-utf8-4 ((s str) (i i64) (n i64) (b0 i64)) -> i64
+    (if (fx< (fx+ i 3) n)
+      (fxor (fxshl (fxand b0 7) 18)
+            (fxor (fxshl (fxand (byte s (fx+ i 1)) 63) 12)
+                  (fxor (fxshl (fxand (byte s (fx+ i 2)) 63) 6)
+                        (fxand (byte s (fx+ i 3)) 63))))
+      65533))
+
+  ;; Decodes UTF-8 scalar value at s[i] (invalid/truncated sequences return U+FFFD -> class 0).
+  (def- decode-utf8-cp ((s str) (i i64) (n i64) (b0 i64)) -> i64
+    (cond
+      ((fx< b0 192) 65533)
+      ((fx< b0 224) (decode-utf8-2 s i n b0))
+      ((fx< b0 240) (decode-utf8-3 s i n b0))
+      (t (decode-utf8-4 s i n b0))))
+
+  ;; Class of a code point at or above U+10000 from its Unicode General_Category: Ll..Lu are 5..9, Nd..No 13..15.
+  (def- smp-cp-class ((cp i64)) -> i64
+    (let ((g (gc/gc-of cp)))
+      (cond
+        ((and (fx>= g 5) (fx<= g 9)) 1)
+        ((and (fx>= g 13) (fx<= g 15)) 2)
+        (t 0))))
+
+  ;; O(1) exact Unicode regex class (0=P, 1=L, 2=N, 3=S) for non-ASCII UTF-8 at s[i].
+  (def- non-ascii-cls-at ((s str) (i i64) (n i64) (b0 i64) (bmp u8-vec)) -> i64
+    (let ((cp (decode-utf8-cp s i n b0)))
+      (if (fx< cp 65536)
+        (fxand (fxshr (u8-vec-ref bmp (fxshr cp 2)) (fxshl (fxand cp 3) 1)) 3)
+        (smp-cp-class cp))))
+
+  ;; O(1) exact Unicode regex class (0=P, 1=L, 2=N, 3=S) for any UTF-8 code point at s[i].
+  (def- char-cls-at ((s str) (i i64) (n i64) (luts ByteLuts)) -> i64
+    (let ((b0 (byte s i)))
+      (if (fx< b0 128)
+        (u8-vec-ref (ByteLuts-cls luts) b0)
+        (non-ascii-cls-at s i n b0 (ByteLuts-bmp-cls luts)))))
+
+  ;; ---- UTF-8 & GPT-2 Byte-Level 324-Entry Unicode->Byte LUT ----
+
+  ;; Returns UTF-8 byte length (1..4) of the code point starting at s[i], clamped to n - i.
+  (def- utf8-char-len ((s str) (i i64) (n i64)) -> i64
+    (let* ((b (byte s i))
+           (rem (fx- n i))
+           (w (cond ((fx< b 128) 1) ((fx< b 224) 2) ((fx< b 240) 3) (t 4))))
+      (if (fx< w rem) w rem)))
+
+  ;; Builds 324-entry GPT-2 Unicode code-point -> raw byte LUT (O(1) decode without substrings).
+  (def- build-cp2b-loop ((b i64) (extra-cp i64) (tbl !i32-vec)) -> i32-vec
+    (cond
+      ((fx>= b 256) tbl)
+      ((gpt2-kept-byte? b)
+       (build-cp2b-loop (fx+ b 1) extra-cp (i32-vec-set tbl b b)))
+      (t
+       (build-cp2b-loop (fx+ b 1) (fx+ extra-cp 1) (i32-vec-set tbl extra-cp b)))))
+
+  (def- build-cp2b () -> i32-vec
+    (build-cp2b-loop 0 256 (i32-vec-make 324 -1)))
+
+  ;; Looks up a 2-byte UTF-8 sequence starting at tok[i] in the 324-entry GPT-2 cp2b LUT (-1 if absent).
+  (def- gpt2-decode-2byte ((tok str) (i i64) (n i64) (b0 i64) (cp2b i32-vec)) -> i64
+    (if (or (fx< b0 194) (fx> b0 197) (fx>= (fx+ i 1) n))
+      -1
+      (let ((cp (fxor (fxshl (fxand b0 31) 6) (fxand (byte tok (fx+ i 1)) 63))))
+        (if (fx< cp 324) (i32-vec-ref cp2b cp) -1))))
+
+  ;; Decodes a GPT-2 byte-level BPE token string into raw bytes using direct LUT lookup.
+  (def- bpe-str->raw-loop ((tok str) (i i64) (n i64) (cp2b i32-vec) (sb !strbuf)) -> str
+    (if (fx>= i n)
+      (strbuf-to-str sb)
+      (let ((b0 (byte tok i)))
+        (if (fx< b0 128)
+          (let ((mapped (i32-vec-ref cp2b b0)))
+            (bpe-str->raw-loop tok (fx+ i 1) n cp2b (strbuf-push-byte! sb (if (fx>= mapped 0) mapped b0))))
+          (let ((mapped (gpt2-decode-2byte tok i n b0 cp2b)))
+            (if (fx>= mapped 0)
+              (bpe-str->raw-loop tok (fx+ i 2) n cp2b (strbuf-push-byte! sb mapped))
+              (let ((step (utf8-char-len tok i n)))
+                (bpe-str->raw-loop tok (fx+ i step) n cp2b (strbuf-push-slice! sb tok i (fx+ i step))))))))))
+
+  (def- bpe-str->raw ((tok str) (cp2b i32-vec)) -> str
+    (bpe-str->raw-loop tok 0 (len tok) cp2b (strbuf-new (len tok))))
+
+  ;; ---- Compressed Byte-Radix Trie for Special/Added Tokens ----
+
+  ;; Build-time arena node for constructing a compressed byte-radix trie without mutual recursion.
+  (struct TrieBuildNode
+    (edge str)
+    (tid i64)
+    (kids (map i64 i64)))
+
+  (def- empty-i64-map () -> (map i64 i64)
+    (let (((m (!map i64 i64)) (map))) m))
+
+  ;; Longest common prefix length between s[sp..sn) and e[ep..en).
+  (def- common-prefix-len ((s str) (sp i64) (sn i64) (e str) (ep i64) (en i64) (acc i64)) -> i64
+    (cond
+      ((or (fx>= sp sn) (fx>= ep en)) acc)
+      ((fx= (byte s sp) (byte e ep))
+       (common-prefix-len s (fx+ sp 1) sn e (fx+ ep 1) en (fx+ acc 1)))
+      (t acc)))
+
+  ;; Splits child edge `ce` at mismatch offset `lcp` and attaches new token suffix if non-empty.
+  (def- trie-split-edge ((nodes (vec TrieBuildNode)) (parent-idx i64) (edge-byte i64) (child-idx i64)
+                         (s str) (s-rem-start i64) (slen i64) (tid i64) (lcp i64)) -> (vec TrieBuildNode)
+    (let* ((pnode (at nodes parent-idx))
+           (cnode (at nodes child-idx))
+           (ce (TrieBuildNode-edge cnode))
+           (celen (len ce))
+           (split-idx (len nodes))
+           (s-after (fx+ s-rem-start lcp))
+           (ce-b (byte ce lcp))
+           (c-short (make-TrieBuildNode (sub ce (fx+ lcp 1) celen) (TrieBuildNode-tid cnode) (TrieBuildNode-kids cnode)))
+           (nodes1 (vec-set nodes child-idx c-short))
+           (pkids1 (put (TrieBuildNode-kids pnode) edge-byte split-idx))
+           (nodes2 (vec-set nodes1 parent-idx (make-TrieBuildNode (TrieBuildNode-edge pnode) (TrieBuildNode-tid pnode) pkids1)))
+           (skids0 (put (empty-i64-map) ce-b child-idx)))
+      (if (fx>= s-after slen)
+        (vec-push nodes2 (make-TrieBuildNode (sub ce 0 lcp) tid skids0))
+        (let* ((leaf-idx (fx+ split-idx 1))
+               (s-b (byte s s-after))
+               (skids1 (put skids0 s-b leaf-idx))
+               (split-node (make-TrieBuildNode (sub ce 0 lcp) -1 skids1))
+               (leaf-node (make-TrieBuildNode (sub s (fx+ s-after 1) slen) tid (empty-i64-map))))
+          (vec-push (vec-push nodes2 split-node) leaf-node)))))
+
+  ;; Attaches a new leaf under parent-idx for unseen dispatch byte `b`.
+  (def- trie-attach-leaf ((nodes (vec TrieBuildNode)) (parent-idx i64) (b i64)
+                          (s str) (pos1 i64) (slen i64) (tid i64)) -> (vec TrieBuildNode)
+    (let* ((pnode (at nodes parent-idx))
+           (new-idx (len nodes))
+           (pkids1 (put (TrieBuildNode-kids pnode) b new-idx))
+           (nodes1 (vec-set nodes parent-idx (make-TrieBuildNode (TrieBuildNode-edge pnode) (TrieBuildNode-tid pnode) pkids1))))
+      (vec-push nodes1 (make-TrieBuildNode (sub s pos1 slen) tid (empty-i64-map)))))
+
+  ;; Tail-recursive insertion of one special token string `s` (id `tid`) into the radix arena.
+  (def- trie-insert-loop ((nodes (vec TrieBuildNode)) (node-idx i64) (s str) (pos i64) (slen i64) (tid i64))
+    -> (vec TrieBuildNode)
+    (if (fx>= pos slen)
+      (let ((nd (at nodes node-idx)))
+        (vec-set nodes node-idx (make-TrieBuildNode (TrieBuildNode-edge nd) tid (TrieBuildNode-kids nd))))
+      (let* ((nd (at nodes node-idx))
+             (b (byte s pos))
+             (child-idx (map-get-or (TrieBuildNode-kids nd) b -1))
+             (pos1 (fx+ pos 1)))
+        (if (fx< child-idx 0)
+          (trie-attach-leaf nodes node-idx b s pos1 slen tid)
+          (let* ((ce (TrieBuildNode-edge (at nodes child-idx)))
+                 (celen (len ce))
+                 (lcp (common-prefix-len s pos1 slen ce 0 celen 0)))
+            (if (fx= lcp celen)
+              (trie-insert-loop nodes child-idx s (fx+ pos1 celen) slen tid)
+              (trie-split-edge nodes node-idx b child-idx s pos1 slen tid lcp)))))))
+
+  (def- trie-insert-all ((items (list (pair str i64))) (nodes (vec TrieBuildNode))) -> (vec TrieBuildNode)
+    (if (null items)
+      nodes
+      (let* ((p (car items))
+             (s (car p))
+             (slen (len s)))
+        (if (fx> slen 0)
+          (trie-insert-all (cdr items) (trie-insert-loop nodes 0 s 0 slen (cdr p)))
+          (trie-insert-all (cdr items) nodes)))))
+
+  (def- flatten-nodes-meta ((nodes (vec TrieBuildNode)) (i i64) (n i64) (next-slot i64)
+                            (edges (!vec str)) (tids !i64-vec) (slots !i32-vec))
+    -> (tuple (vec str) i64-vec i32-vec i64)
+    (if (fx>= i n)
+      (vec edges tids slots next-slot)
+      (let* ((nd (at nodes i))
+             (has-kids (not (null (map-keys (TrieBuildNode-kids nd)))))
+             (slot (if has-kids next-slot -1))
+             ((edges1 (!vec str)) (vec-set edges i (TrieBuildNode-edge nd)))
+             ((tids1 !i64-vec) (i64-vec-set tids i (TrieBuildNode-tid nd)))
+             ((slots1 !i32-vec) (i32-vec-set slots i slot)))
+        (flatten-nodes-meta nodes (fx+ i 1) n (if has-kids (fx+ next-slot 1) next-slot) edges1 tids1 slots1))))
+
+  (def- fill-node-trans-keys ((kids (map i64 i64)) (ks (list i64)) (base i64) (trans !i32-vec)) -> !i32-vec
+    (if (null ks)
+      trans
+      (let* ((b (car ks))
+             (ch (map-get-or kids b -1)))
+        (fill-node-trans-keys kids (cdr ks) base (i32-vec-set trans (fx+ base b) ch)))))
+
+  (def- flatten-all-trans ((nodes (vec TrieBuildNode)) (slots i32-vec) (i i64) (n i64) (trans !i32-vec)) -> i32-vec
+    (if (fx>= i n)
+      trans
+      (let ((slot (i32-vec-ref slots i)))
+        (if (fx< slot 0)
+          (flatten-all-trans nodes slots (fx+ i 1) n trans)
+          (let ((kids (TrieBuildNode-kids (at nodes i))))
+            (flatten-all-trans nodes slots (fx+ i 1) n
+                               (fill-node-trans-keys kids (map-keys kids) (fxshl slot 8) trans)))))))
+
+  (def- fill-first-mask ((ks (list i64)) (mask !u8-vec)) -> u8-vec
+    (if (null ks)
+      mask
+      (fill-first-mask (cdr ks) (u8-vec-set mask (car ks) 1))))
+
+  ;; Builds an immutable flat Compressed Byte-Radix Trie from `(token-str . token-id)` pairs.
+  (def special-trie-build ((items (list (pair str i64)))) -> SpecialTrie
+    (let* ((root (make-TrieBuildNode "" -1 (empty-i64-map)))
+           (nodes (trie-insert-all items (vec root)))
+           (nn (len nodes))
+           (root-keys (map-keys (TrieBuildNode-kids (at nodes 0))))
+           (has-any (not (null root-keys)))
+           (fmask (fill-first-mask root-keys (u8-vec-make 256 0)))
+           (meta (flatten-nodes-meta nodes 0 nn 0 (vec-make nn "") (i64-vec-make nn -1) (i32-vec-make nn -1)))
+           (edges (at meta 0))
+           (tids (at meta 1))
+           (slots (at meta 2))
+           (nslots (at meta 3))
+           (trans (flatten-all-trans nodes slots 0 nn (i32-vec-make (fx* nslots 256) -1))))
+      (make-SpecialTrie has-any fmask edges tids slots trans)))
+
+  (def- trie-next-child ((trie SpecialTrie) (node i64) (text str) (pos i64) (n i64)) -> i64
+    (if (fx>= pos n)
+      -1
+      (let ((slot (i32-vec-ref (SpecialTrie-child-slots trie) node)))
+        (if (fx< slot 0)
+          -1
+          (i32-vec-ref (SpecialTrie-trans trie) (fx+ (fxshl slot 8) (byte text pos)))))))
+
+  (def- edge-matches? ((text str) (pos1 i64) (n i64) (edge str)) -> bool
+    (let ((elen (len edge)))
+      (cond
+        ((fx= elen 0) t)
+        ((fx> (fx+ pos1 elen) n) nil)
+        (t (string-eq-at text pos1 edge)))))
+
+  (def- special-trie-walk ((trie SpecialTrie) (text str) (start i64) (pos i64) (n i64)
+                           (node i64) (best-len i64) (best-id i64)) -> (pair i64 i64)
+    (let ((child (trie-next-child trie node text pos n)))
+      (if (fx< child 0)
+        (cons best-len best-id)
+        (let* ((edge (at (SpecialTrie-edge-strs trie) child))
+               (pos1 (fx+ pos 1)))
+          (if (not (edge-matches? text pos1 n edge))
+            (cons best-len best-id)
+            (let ((next-pos (fx+ pos1 (len edge)))
+                  (tid (i64-vec-ref (SpecialTrie-tok-ids trie) child)))
+              (if (fx>= tid 0)
+                (special-trie-walk trie text start next-pos n child (fx- next-pos start) tid)
+                (special-trie-walk trie text start next-pos n child best-len best-id))))))))
+
+  ;; Finds the longest special token matching `text` at byte offset `i` in O(max_tok_len).
+  ;; Returns `(match-len . token-id)`, or `(0 . -1)` when no special token matches.
+  (def special-trie-match ((trie SpecialTrie) (text str) (i i64) (n i64)) -> (pair i64 i64)
+    (if (or (fx>= i n) (fx= (u8-vec-ref (SpecialTrie-first-mask trie) (byte text i)) 0))
+      (cons 0 -1)
+      (special-trie-walk trie text i i n 0 0 -1)))
+
+  ;; ---- JSON Schema & Metadata Helpers ----
+
+  (def- (leaf-has-type? v) ((node v) (target str)) -> bool
+    (and (mapp node) (has node "type") (equal (str (get node "type")) target)))
+
+  (def- (vec-any-type? v) ((vs (vec v)) (i i64) (n i64) (target str)) -> bool
+    (cond
+      ((fx>= i n) nil)
+      ((leaf-has-type? (at vs i) target) t)
+      (t (vec-any-type? vs (fx+ i 1) n target))))
+
+  (def- (node-has-type? v) ((node v) (target str)) -> bool
+    (cond
+      ((not (mapp node)) nil)
+      ((leaf-has-type? node target) t)
+      ((has node "pretokenizers")
+       (let ((pts (get node "pretokenizers")))
+         (if (vecp pts) (vec-any-type? pts 0 (len pts) target) nil)))
+      (t nil)))
+
+  (def- (leaf-indiv-digits? v) ((node v)) -> bool
+    (and (mapp node)
+         (has node "type")
+         (equal (str (get node "type")) "Digits")
+         (has node "individual_digits")
+         (json/json-true-p (get node "individual_digits"))))
+
+  (def- (vec-any-indiv-digits? v) ((vs (vec v)) (i i64) (n i64)) -> bool
+    (cond
+      ((fx>= i n) nil)
+      ((leaf-indiv-digits? (at vs i)) t)
+      (t (vec-any-indiv-digits? vs (fx+ i 1) n))))
+
+  (def- (node-indiv-digits? v) ((node v)) -> bool
+    (cond
+      ((not (mapp node)) nil)
+      ((leaf-indiv-digits? node) t)
+      ((has node "pretokenizers")
+       (let ((pts (get node "pretokenizers")))
+         (if (vecp pts) (vec-any-indiv-digits? pts 0 (len pts)) nil)))
+      (t nil)))
+
+  (def- (root-field-has-type? v) ((root (map str v)) (field str) (target str)) -> bool
+    (and (has root field) (node-has-type? (get root field) target)))
+
+  (def- (detect-byte-level v) ((root (map str v))) -> bool
+    (or (root-field-has-type? root "decoder" "ByteLevel")
+        (root-field-has-type? root "pre_tokenizer" "ByteLevel")))
+
+  (def- (detect-indiv-digits v) ((root (map str v))) -> bool
+    (and (has root "pre_tokenizer") (node-indiv-digits? (get root "pre_tokenizer"))))
+
+  ;; The Split regex of Qwen 2/3 and Llama 3; `digits` is the only part that differs.
+  (def- split-regex ((digits str)) -> str
+    (cat "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|" digits
+         "| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+"))
+
+  (def- regex->digits ((re str)) -> i64
+    (cond
+      ((equal re (split-regex "\\p{N}")) 1)
+      ((equal re (split-regex "\\p{N}{1,3}")) 3)
+      (t (error "tokenizer: unsupported Split regex" re))))
+
+  (def- (pattern-digits v) ((p v)) -> i64
+    (if (and (mapp p) (has p "Regex"))
+      (regex->digits (str (get p "Regex")))
+      (error "tokenizer: unsupported Split pattern")))
+
+  ;; 0 when `node` is not a Split pre-tokenizer, else its digit limit. Unknown patterns are an error.
+  (def- (split-node-digits v) ((node v)) -> i64
+    (cond
+      ((not (mapp node)) 0)
+      ((not (leaf-has-type? node "Split")) 0)
+      ((has node "pattern") (pattern-digits (get node "pattern")))
+      (t (error "tokenizer: Split has no pattern"))))
+
+  (def- (split-vec-digits v) ((vs (vec v)) (i i64) (n i64)) -> i64
+    (if (fx>= i n)
+      0
+      (let ((d (split-node-digits (at vs i))))
+        (if (fx> d 0) d (split-vec-digits vs (fx+ i 1) n)))))
+
+  (def- (pre-tokenizer-digits v) ((node v)) -> i64
+    (cond
+      ((not (mapp node)) 0)
+      ((has node "pretokenizers")
+       (let ((pts (get node "pretokenizers")))
+         (if (vecp pts) (split-vec-digits pts 0 (len pts)) 0)))
+      (t (split-node-digits node))))
+
+  ;; Digit limit of the Split regex (1 = Qwen, 3 = Llama 3), or 0 for plain GPT-2 ByteLevel splitting.
+  (def- (detect-split-digits v) ((root (map str v))) -> i64
+    (if (has root "pre_tokenizer") (pre-tokenizer-digits (get root "pre_tokenizer")) 0))
+
+  (def- (detect-nfc v) ((root (map str v))) -> bool
+    (and (has root "normalizer") (leaf-has-type? (get root "normalizer") "NFC")))
+
+  (def- (json-field-vec v) ((m (map str v)) (key str)) -> (vec v)
+    (if (has m key)
+      (let ((raw (get m key)))
+        (if (vecp raw) raw #()))
+      #()))
+
+  (def- (json-token-id v) ((val v)) -> i64
+    (let ((x (int val)))
+      (if (and (fixnump x) (fx>= x 0) (fx< x 1048576))
+        x
+        (error "tokenizer: token id out of supported range [0, 1048575]" x))))
+
+  (def- (parse-vocab-loop v) ((vmap (map str v)) (ks (list str)) (acc (!map str i64)) (mx i64))
+    -> (tuple (map str i64) i64)
+    (if (null ks)
+      (vec acc mx)
+      (let* ((k (car ks))
+             (tid (json-token-id (get vmap k)))
+             (nmx (if (fx> tid mx) tid mx)))
+        (parse-vocab-loop vmap (cdr ks) (put acc k tid) nmx))))
+
+  ;; ---- Added/Special Token Parsing ----
+
+  (def- update-bos-id ((cs str) (tid i64) (bos i64)) -> i64
+    (cond
+      ((equal cs "<|begin_of_text|>") tid)
+      ((fx>= bos 0) bos)
+      ((or (equal cs "<s>") (equal cs "<|im_start|>")) tid)
+      (t bos)))
+
+  (def- primary-eos-str? ((cs str)) -> bool
+    (or (equal cs "<|eot_id|>") (equal cs "<|im_end|>")))
+
+  (def- fallback-eos-str? ((cs str)) -> bool
+    (or (equal cs "<|endoftext|>") (equal cs "<|end_of_text|>") (equal cs "</s>")))
+
+  (def- update-eos-id ((cs str) (tid i64) (eos i64)) -> i64
+    (cond
+      ((primary-eos-str? cs) tid)
+      ((fx>= eos 0) eos)
+      ((fallback-eos-str? cs) tid)
+      (t eos)))
+
+  ;; Helper: extracts (tid . cs) from a JSON added_tokens entry, or (-1 . "") if invalid.
+  (def- (extract-added-fields v) ((entry v)) -> (pair i64 str)
+    (if (and (mapp entry) (has entry "id") (has entry "content"))
+      (cons (json-token-id (get entry "id")) (str (get entry "content")))
+      (cons -1 "")))
+
+  ;; Parses root.added_tokens into special-to-id map, (str . id) list, max-id, and bos/eos guesses.
+  (def- (parse-added-loop v) ((arr (vec v)) (i i64) (n i64)
+                              (s2i (!map str i64)) (slist (list (pair str i64)))
+                              (mx i64) (bos i64) (eos i64))
+    -> (tuple (map str i64) (list (pair str i64)) i64 i64 i64)
+    (if (fx>= i n)
+      (vec s2i (reverse slist) mx bos eos)
+      (let* ((pr (extract-added-fields (at arr i)))
+             (tid (car pr))
+             (cs (cdr pr)))
+        (if (fx< tid 0)
+          (parse-added-loop arr (fx+ i 1) n s2i slist mx bos eos)
+          (let ((nmx (if (fx> tid mx) tid mx))
+                (nbos (update-bos-id cs tid bos))
+                (neos (update-eos-id cs tid eos)))
+            (if (fx> (len cs) 0)
+              (parse-added-loop arr (fx+ i 1) n (put s2i cs tid) (cons (cons cs tid) slist) nmx nbos neos)
+              (parse-added-loop arr (fx+ i 1) n s2i slist nmx nbos neos)))))))
+
+  ;; Marks special token IDs in O(1) u8-vec flag table.
+  (def- mark-special-flags ((slist (list (pair str i64))) (flags !u8-vec)) -> u8-vec
+    (if (null slist)
+      flags
+      (mark-special-flags (cdr slist) (u8-vec-set flags (cdr (car slist)) 1))))
+
+  ;; Writes added_tokens strings into flat (!vec str) decode table.
+  (def- fill-specials-raw ((slist (list (pair str i64))) (id2raw (!vec str))) -> (vec str)
+    (if (null slist)
+      id2raw
+      (let ((p (car slist)))
+        (fill-specials-raw (cdr slist) (vec-set id2raw (cdr p) (car p))))))
+
+  (def- maybe-set-byte-id ((b2i !i64-vec) (raw str) (tid i64) (is-sp bool)) -> !i64-vec
+    (if (or is-sp (not (fx= (len raw) 1)))
+      b2i
+      (let ((b0 (byte raw 0)))
+        (if (fx< (i64-vec-ref b2i b0) 0)
+          (i64-vec-set b2i b0 tid)
+          b2i))))
+
+  ;; Populates flat O(1) id->raw vector and 256-entry byte->id table from vocab entries.
+  (def- fill-raw-loop ((ks (list str)) (vocab (map str i64)) (sp-flags u8-vec)
+                       (byte-level bool) (cp2b i32-vec)
+                       (id2raw (!vec str)) (b2i !i64-vec)
+                       (slist (list (pair str i64))))
+    -> (tuple (vec str) i64-vec)
+    (if (null ks)
+      (vec (fill-specials-raw slist id2raw) b2i)
+      (let* ((k (car ks))
+             (tid (map-get-or vocab k -1))
+             (is-sp (fx> (u8-vec-ref sp-flags tid) 0))
+             (raw (if (and byte-level (not is-sp)) (bpe-str->raw k cp2b) k))
+             ((id2raw1 (!vec str)) (vec-set id2raw tid raw))
+             ((b2i1 !i64-vec) (maybe-set-byte-id b2i raw tid is-sp)))
+        (fill-raw-loop (cdr ks) vocab sp-flags byte-level cp2b id2raw1 b2i1 slist))))
+
+  ;; Ensures all added_tokens are also present in vocab.
+  (def- apply-specials-vocab ((slist (list (pair str i64))) (vocab (map str i64))) -> (map str i64)
+    (if (null slist)
+      vocab
+      (let ((p (car slist)))
+        (apply-specials-vocab (cdr slist) (put vocab (car p) (cdr p))))))
+
+  ;; ---- Interleaved Open-Addressing BPE MergeTable ----
+
+  ;; Packs pair (id_a, id_b) into a 40-bit integer key: (id_a << 20) | id_b.
+  (def- pack-pair ((ia i64) (ib i64)) -> i64
+    (fxor (fxshl ia 20) ib))
+
+  ;; Packs merge result (rank, merged_id) into a 50-bit integer value: (rank << 20) | merged_id.
+  (def- pack-merge-val ((rank i64) (mid i64)) -> i64
+    (fxor (fxshl rank 20) mid))
+
+  (def- next-pow2 ((cap i64) (target i64)) -> i64
+    (if (fx>= cap target) cap (next-pow2 (fxshl cap 1) target)))
+
+  ;; Overflow-safe 62-bit fixnum mix hash for 40-bit packed pair keys.
+  (def- merge-hash ((key i64) (mask i64)) -> i64
+    (let* ((ia (fxshr key 20))
+           (ib (fxand key 1048575))
+           (h (fxxor (fx* ia 2654435761) (fx* ib 40503))))
+      (fxand (fxxor h (fxshr h 17)) mask)))
+
+  ;; Inserts (key -> val) if key not already present (preserves lowest/first rank).
+  (def- merge-table-put-probe ((kv !i64-vec) (mask i64) (slot i64) (key i64) (val i64)) -> !i64-vec
+    (let* ((off (fxshl slot 1))
+           (cur (i64-vec-ref kv off)))
+      (cond
+        ((fx< cur 0)
+         (i64-vec-set (i64-vec-set kv off key) (fx+ off 1) val))
+        ((fx= cur key) kv)
+        (t (merge-table-put-probe kv mask (fxand (fx+ slot 1) mask) key val)))))
+
+  (def- merge-table-get-probe ((kv i64-vec) (mask i64) (slot i64) (key i64) (default i64)) -> i64
+    (let* ((off (fxshl slot 1))
+           (cur (i64-vec-ref kv off)))
+      (cond
+        ((fx< cur 0) default)
+        ((fx= cur key) (i64-vec-ref kv (fx+ off 1)))
+        (t (merge-table-get-probe kv mask (fxand (fx+ slot 1) mask) key default)))))
+
+  (def- merge-table-get ((mt MergeTable) (ia i64) (ib i64) (default i64)) -> i64
+    (let* ((key (pack-pair ia ib))
+           (mask (MergeTable-mask mt)))
+      (merge-table-get-probe (MergeTable-kv mt) mask (merge-hash key mask) key default)))
+
+  ;; Extracts (sa . sb) from either a "a b" string or ["a", "b"] array entry; returns ("" . "") if invalid.
+  (def- (extract-merge-pair v) ((entry v)) -> (pair str str)
+    (cond
+      ((stringp entry)
+       (let* ((ms (str entry))
+              (sp (string-find ms " " 0)))
+         (if (fx> sp 0)
+           (cons (sub ms 0 sp) (sub ms (fx+ sp 1) (len ms)))
+           (cons "" ""))))
+      ((and (vecp entry) (fx>= (len entry) 2))
+       (cons (str (at entry 0)) (str (at entry 1))))
+      (t (cons "" ""))))
+
+  (def- insert-merge-pair ((sa str) (sb str) (rank i64) (vocab (map str i64)) (kv !i64-vec) (mask i64)) -> !i64-vec
+    (let ((ia (map-get-or vocab sa -1))
+          (ib (map-get-or vocab sb -1)))
+      (if (or (fx< ia 0) (fx< ib 0))
+        kv
+        (let ((iab (map-get-or vocab (cat sa sb) -1)))
+          (if (fx< iab 0)
+            kv
+            (let ((k (pack-pair ia ib)))
+              (merge-table-put-probe kv mask (merge-hash k mask) k (pack-merge-val rank iab))))))))
+
+  (def- (parse-merges-loop v) ((mvec (vec v)) (i i64) (n i64) (vocab (map str i64)) (kv !i64-vec) (mask i64))
+    -> MergeTable
+    (if (fx>= i n)
+      (make-MergeTable kv mask)
+      (let* ((pr (extract-merge-pair (at mvec i)))
+             (sa (car pr))
+             ((kv1 !i64-vec) (if (fx> (len sa) 0)
+                              (insert-merge-pair sa (cdr pr) i vocab kv mask)
+                              kv)))
+        (parse-merges-loop mvec (fx+ i 1) n vocab kv1 mask))))
+
+  (def- (build-merge-table v) ((mvec (vec v)) (vocab (map str i64))) -> MergeTable
+    (let* ((n (len mvec))
+           (cap (next-pow2 16 (fx+ (fx* n 2) 1)))
+           ((kv0 !i64-vec) (i64-vec-make (fxshl cap 1) -1)))
+      (parse-merges-loop mvec 0 n vocab kv0 (fx- cap 1))))
+
+  ;; ---- Top-Level tokenizer.json Parser ----
+
+  (def- (build-tokenizer-from-maps v) ((root (map str v)) (mdl (map str v)) (vmap (map str v))) -> Tokenizer
+    (let* ((byte-level (detect-byte-level root))
+           (indiv-digits (detect-indiv-digits root))
+           (vkeys (map-keys vmap))
+           ((v0 (!map str i64)) (map))
+           (vr (parse-vocab-loop vmap vkeys v0 -1))
+           (vocab0 (at vr 0))
+           (mx0 (at vr 1))
+           (added-arr (json-field-vec root "added_tokens"))
+           ((s2i0 (!map str i64)) (map))
+           (ar (parse-added-loop added-arr 0 (len added-arr) s2i0 nil mx0 -1 -1))
+           (s2i (at ar 0))
+           (slist (at ar 1))
+           (mx1 (at ar 2))
+           (bos-id (at ar 3))
+           (eos-id (at ar 4))
+           (vsize (fx+ mx1 1))
+           (sp-flags (mark-special-flags slist (u8-vec-make vsize 0)))
+           (sp-trie (special-trie-build slist))
+           (cp2b (if byte-level (build-cp2b) (i32-vec-make 1 -1)))
+           (fr (fill-raw-loop vkeys vocab0 sp-flags byte-level cp2b (vec-make vsize "") (i64-vec-make 256 -1) slist))
+           (vocab-final (apply-specials-vocab slist vocab0))
+           (merges (build-merge-table (json-field-vec mdl "merges") vocab-final)))
+      (make-Tokenizer vsize vocab-final (at fr 0) (at fr 1) merges
+                      s2i sp-flags sp-trie (build-byte-luts) bos-id eos-id byte-level indiv-digits (detect-split-digits root) (detect-nfc root))))
+
+  (def- (parse-tokenizer-model v) ((root (map str v))) -> Tokenizer
+    (if (not (has root "model"))
+      (error "tokenizer: tokenizer.json missing \"model\" object")
+      (let ((mdl (get root "model")))
+        (if (and (mapp mdl) (has mdl "vocab"))
+          (let ((vmap (get mdl "vocab")))
+            (if (mapp vmap)
+              (build-tokenizer-from-maps root mdl vmap)
+              (error "tokenizer: model.vocab must be a JSON object")))
+          (error "tokenizer: tokenizer.json missing \"model.vocab\" object")))))
+
+  ;; Parses a Hugging Face tokenizer.json string into an immutable Tokenizer.
+  (def tokenizer-from-json ((json-str str)) -> Tokenizer
+    (let ((parsed (json/json-parse json-str)))
+      (if (not (car parsed))
+        (error "tokenizer: invalid tokenizer.json" (cdr parsed))
+        (let ((root (cdr parsed)))
+          (if (mapp root)
+            (parse-tokenizer-model root)
+            (error "tokenizer: tokenizer.json missing \"model\" object"))))))
+
+  ;; ---- Accessors ----
+
+  (def tokenizer-vocab-size ((tok Tokenizer)) -> i64
+    (Tokenizer-v-size tok))
+
+  (def tokenizer-bos-id ((tok Tokenizer)) -> i64
+    (Tokenizer-bos-tok tok))
+
+  (def tokenizer-eos-id ((tok Tokenizer)) -> i64
+    (Tokenizer-eos-tok tok))
+
+  (def tokenizer-token-to-id ((tok Tokenizer) (token str)) -> i64
+    (let ((sp (map-get-or (Tokenizer-special-to-id tok) token -1)))
+      (if (fx>= sp 0) sp (map-get-or (Tokenizer-vocab tok) token -1))))
+
+  (def tokenizer-id-to-token ((tok Tokenizer) (tid i64)) -> str
+    (if (and (fx>= tid 0) (fx< tid (Tokenizer-v-size tok)))
+      (at (Tokenizer-id-to-raw tok) tid)
+      ""))
+
+  (def tokenizer-is-special? ((tok Tokenizer) (tid i64)) -> bool
+    (and (fx>= tid 0)
+         (fx< tid (Tokenizer-v-size tok))
+         (fx> (u8-vec-ref (Tokenizer-special-flags tok) tid) 0)))
+
+  ;; ---- O(1) LUT-Driven Pre-Tokenizer Splitting (Exact GPT-2 ByteLevel + Digits Regex) ----
+
+  ;; Matches 2-character contraction suffix ('re, 've, 'll) strictly lowercase.
+  (def- match-contraction-2 ((s str) (i2 i64) (n i64) (exp i64)) -> i64
+    (if (and (fx< i2 n) (fx= (byte s i2) exp))
+      (fx+ i2 1)
+      -1))
+
+  ;; Matches English contractions: 's 't 're 've 'm 'll 'd (strictly lowercase) via 256-byte LUT.
+  ;; Caller ensures `byte(s, i) == 39` (apostrophe).
+  (def- match-contraction ((s str) (i i64) (n i64) (contr u8-vec)) -> i64
+    (let ((i1 (fx+ i 1)))
+      (if (fx>= i1 n)
+        -1
+        (let ((tag (u8-vec-ref contr (byte s i1))))
+          (cond
+            ((fx= tag 1) (fx+ i 2))
+            ((fx> tag 1) (match-contraction-2 s (fx+ i 2) n tag))
+            (t -1))))))
+
+  (def- scan-cls-run ((s str) (i i64) (n i64) (target i64) (luts ByteLuts)) -> i64
+    (if (fx>= i n)
+      i
+      (let ((c (char-cls-at s i n luts)))
+        (if (fx= c target)
+          (scan-cls-run s (fx+ i (utf8-char-len s i n)) n target luts)
+          i))))
+
+  ;; Scans contiguous Unicode whitespace (\s) while tracking the start offset `prev` of the last ws cp.
+  (def- scan-ws-prev ((s str) (i i64) (n i64) (prev i64) (luts ByteLuts)) -> (pair i64 i64)
+    (if (fx>= i n)
+      (cons i prev)
+      (let ((c (char-cls-at s i n luts)))
+        (if (fx= c 3)
+          (scan-ws-prev s (fx+ i (utf8-char-len s i n)) n i luts)
+          (cons i prev)))))
+
+  ;; Exact GPT-2 regex `\s+(?!\S)|\s+`: keeps all ws at end-of-segment, else backs off 1 ws cp if len > 1 cp.
+  (def- next-piece-ws ((s str) (i i64) (n i64) (luts ByteLuts)) -> i64
+    (let* ((wp (scan-ws-prev s i n i luts))
+           (we (car wp))
+           (prev (cdr wp)))
+      (cond
+        ((fx>= we n) we)
+        ((fx> prev i) prev)
+        (t we))))
+
+  ;; Handles leading ASCII space ' ' followed by \p{L}+, \p{N}+, [^\s\p{L}\p{N}]+, or \s+(?!\S)|\s+.
+  (def- next-piece-space ((s str) (i i64) (n i64) (luts ByteLuts)) -> i64
+    (let ((nx (fx+ i 1)))
+      (if (fx>= nx n)
+        nx
+        (let ((c1 (char-cls-at s nx n luts)))
+          (if (fx= c1 3)
+            (next-piece-ws s i n luts)
+            (scan-cls-run s (fx+ nx (utf8-char-len s nx n)) n c1 luts))))))
+
+  (def- next-piece-apos ((s str) (i i64) (n i64) (luts ByteLuts)) -> i64
+    (let ((ce (match-contraction s i n (ByteLuts-contr luts))))
+      (if (fx> ce 0)
+        ce
+        (scan-cls-run s (fx+ i 1) n 0 luts))))
+
+  (def- next-piece-non-ascii ((s str) (i i64) (n i64) (luts ByteLuts)) -> i64
+    (let ((c (non-ascii-cls-at s i n (byte s i) (ByteLuts-bmp-cls luts)))
+          (nx (fx+ i (utf8-char-len s i n))))
+      (if (fx= c 3)
+        (next-piece-ws s i n luts)
+        (scan-cls-run s nx n c luts))))
+
+  ;; Computes end index (> i) of the next ByteLevel pre-tokenizer piece inside s[i..n).
+  (def- next-piece-end ((s str) (i i64) (n i64) (luts ByteLuts)) -> i64
+    (let ((kind (u8-vec-ref (ByteLuts-kind luts) (byte s i))))
+      (cond
+        ((fx= kind 5) (next-piece-space s i n luts))
+        ((fx= kind 1) (scan-cls-run s (fx+ i 1) n 1 luts))
+        ((fx= kind 6) (next-piece-non-ascii s i n luts))
+        ((fx= kind 4) (next-piece-apos s i n luts))
+        ((fx= kind 3) (next-piece-ws s i n luts))
+        (t (scan-cls-run s (fx+ i 1) n kind luts)))))
+
+  ;; ---- Qwen 2/3 and Llama 3 Split Regex ----
+
+  (def- lower ((b i64)) -> i64 (if (and (fx>= b 65) (fx<= b 90)) (fx+ b 32) b))
+
+  ;; End of (?i:'s|'t|'re|'ve|'m|'ll|'d) starting at the apostrophe s[i], or -1.
+  (def- contraction-ci ((s str) (i i64) (n i64)) -> i64
+    (let ((a (if (fx< (fx+ i 1) n) (lower (byte s (fx+ i 1))) 0))
+          (b (if (fx< (fx+ i 2) n) (lower (byte s (fx+ i 2))) 0)))
+      (cond
+        ((or (fx= a 115) (fx= a 116) (fx= a 109) (fx= a 100)) (fx+ i 2))
+        ((and (fx= b 101) (or (fx= a 114) (fx= a 118))) (fx+ i 3))
+        ((and (fx= a 108) (fx= b 108)) (fx+ i 3))
+        (t -1))))
+
+  (def- newline? ((b i64)) -> bool (or (fx= b 10) (fx= b 13)))
+
+  (def- scan-newlines ((s str) (i i64) (n i64)) -> i64
+    (if (and (fx< i n) (newline? (byte s i))) (scan-newlines s (fx+ i 1) n) i))
+
+  ;; End of at most k code points of class \p{N} from s[i].
+  (def- scan-digits ((s str) (i i64) (n i64) (k i64) (luts ByteLuts)) -> i64
+    (if (or (fx>= i n) (fx= k 0) (not (fx= (char-cls-at s i n luts) 2)))
+      i
+      (scan-digits s (fx+ i (utf8-char-len s i n)) n (fx- k 1) luts)))
+
+  ;; Offset just after the last CR or LF in s[i..e), or -1.
+  (def- after-last-newline ((s str) (i i64) (e i64)) -> i64
+    (cond
+      ((fx<= e i) -1)
+      ((newline? (byte s (fx- e 1))) e)
+      (t (after-last-newline s i (fx- e 1)))))
+
+  ;; \s*[\r\n]+ | \s+(?!\S) | \s+
+  (def- split-ws ((s str) (i i64) (n i64) (luts ByteLuts)) -> i64
+    (let ((nl (after-last-newline s i (car (scan-ws-prev s i n i luts)))))
+      (if (fx> nl i) nl (next-piece-ws s i n luts))))
+
+  ;;  ?[^\s\p{L}\p{N}]+[\r\n]* with `j` at the first symbol.
+  (def- split-symbols ((s str) (j i64) (n i64) (luts ByteLuts)) -> i64
+    (scan-newlines s (scan-cls-run s j n 0 luts) n))
+
+  ;; A symbol or whitespace at s[i]: it may lead a word, and a space may also lead symbols.
+  (def- split-lead ((s str) (i i64) (n i64) (c i64) (luts ByteLuts)) -> i64
+    (let* ((nx (fx+ i (utf8-char-len s i n)))
+           (c1 (if (fx< nx n) (char-cls-at s nx n luts) 3)))
+      (cond
+        ((and (fx= c1 1) (not (newline? (byte s i)))) (scan-cls-run s nx n 1 luts))
+        ((fx= c 0) (split-symbols s i n luts))
+        ((and (fx= c1 0) (fx= (byte s i) 32)) (split-symbols s nx n luts))
+        (t (split-ws s i n luts)))))
+
+  ;; End (> i) of the next piece under the Split regex with at most `digits` digits per piece.
+  (def- split-piece-end ((s str) (i i64) (n i64) (digits i64) (luts ByteLuts)) -> i64
+    (let ((ce (if (fx= (byte s i) 39) (contraction-ci s i n) -1))
+          (c (char-cls-at s i n luts)))
+      (cond
+        ((fx> ce 0) ce)
+        ((fx= c 1) (scan-cls-run s i n 1 luts))
+        ((fx= c 2) (scan-digits s i n digits luts))
+        (t (split-lead s i n c luts)))))
+
+  ;; ---- Cached-Rank O(L)-Lookup Priority BPE Merging ----
+
+  ;; Sentinel rank strictly larger than any valid packed `(rank << 20) | merged_id`.
+  (def- bpe-inf () -> i64 1125899906842624)
+
+  ;; Initializes cached adjacent-pair merge ranks in buf[cap .. cap + lim).
+  (def- init-ranks-loop ((buf !i64-vec) (k i64) (lim i64) (cap i64) (merges MergeTable) (inf i64)) -> !i64-vec
+    (if (fx>= k lim)
+      buf
+      (let ((rk (merge-table-get merges (i64-vec-ref buf k) (i64-vec-ref buf (fx+ k 1)) inf)))
+        (init-ranks-loop (i64-vec-set buf (fx+ cap k) rk) (fx+ k 1) lim cap merges inf))))
+
+  ;; Scans cached ranks buf[cap .. cap + lim) with ZERO hash lookups to find leftmost min rank.
+  (def- best-rank-scan ((buf &i64-vec) (cap i64) (k i64) (lim i64) (bi i64) (br i64)) -> i64
+    (if (fx>= k lim)
+      bi
+      (let ((r (i64-vec-ref buf (fx+ cap k))))
+        (if (fx< r br)
+          (best-rank-scan buf cap (fx+ k 1) lim k r)
+          (best-rank-scan buf cap (fx+ k 1) lim bi br)))))
+
+  ;; Updates cached rank at cap + w - 1 when writing token `tok` at `w`.
+  (def- update-prev-rank ((buf !i64-vec) (w i64) (r i64) (cap i64) (tok i64)
+                          (recompute bool) (merges MergeTable) (inf i64)) -> !i64-vec
+    (if (fx<= w 0)
+      buf
+      (let ((rk (if recompute
+                  (merge-table-get merges (i64-vec-ref buf (fx- w 1)) tok inf)
+                  (i64-vec-ref buf (fx+ cap (fx- r 1))))))
+        (i64-vec-set buf (fx+ cap (fx- w 1)) rk))))
+
+  ;; Compacts buf[bi..plen) merging all non-overlapping (a, b) -> mid while incrementally maintaining
+  ;; cached pair ranks (only O(1) boundary lookups per merge; untouched pairs copy cached rank!).
+  (def- apply-merge-cached ((buf !i64-vec) (r i64) (w i64) (plen i64) (cap i64)
+                            (a i64) (b i64) (mid i64) (prev-merged bool)
+                            (merges MergeTable) (inf i64)) -> !i64-vec
+    (if (fx>= r plen)
+      (i64-vec-set buf (fxshl cap 1) w)
+      (let ((t0 (i64-vec-ref buf r)))
+        (if (and (fx< (fx+ r 1) plen) (fx= t0 a) (fx= (i64-vec-ref buf (fx+ r 1)) b))
+          (let* (((b1 !i64-vec) (i64-vec-set buf w mid))
+                 ((b2 !i64-vec) (update-prev-rank b1 w r cap mid t merges inf)))
+            (apply-merge-cached b2 (fx+ r 2) (fx+ w 1) plen cap a b mid t merges inf))
+          (let* (((b1 !i64-vec) (i64-vec-set buf w t0))
+                 ((b2 !i64-vec) (update-prev-rank b1 w r cap t0 prev-merged merges inf)))
+            (apply-merge-cached b2 (fx+ r 1) (fx+ w 1) plen cap a b mid nil merges inf))))))
+
+  ;; Runs priority-ranked BPE merges in-place on buf[0..plen) with cached ranks in buf[cap..2*cap).
+  (def- bpe-merge-loop ((buf !i64-vec) (plen i64) (cap i64) (merges MergeTable) (inf i64)) -> !i64-vec
+    (if (fx<= plen 1)
+      (i64-vec-set buf (fxshl cap 1) plen)
+      (let ((bi (best-rank-scan buf cap 0 (fx- plen 1) -1 inf)))
+        (if (fx< bi 0)
+          (i64-vec-set buf (fxshl cap 1) plen)
+          (let* ((a (i64-vec-ref buf bi))
+                 (b (i64-vec-ref buf (fx+ bi 1)))
+                 (mid (fxand (i64-vec-ref buf (fx+ cap bi)) 1048575))
+                 ((b1 !i64-vec) (apply-merge-cached buf bi bi plen cap a b mid nil merges inf))
+                 (n1 (i64-vec-ref b1 (fxshl cap 1))))
+            (bpe-merge-loop b1 n1 cap merges inf))))))
+
+  ;; ---- O(L log L) Doubly-Linked List + Binary Min-Heap BPE Merging (for large pieces L > 64) ----
+  ;; Indexed heap for long pieces. The first four spans contain token,
+  ;; next, prev and heap slot by original left position (-1 if absent).
+  ;; The final 2*plen slots hold (packed rank, left position) pairs.
+  ;; Each live edge has at most one entry. No stale generations.
+  (def- bpe-hsz-slot ((plen i64)) -> i64 (fx* plen 6))
+
+  (def- earlier? ((u i64) (l i64) (v i64) (r i64)) -> bool
+    (or (fx< u v) (and (fx= u v) (fx< l r))))
+
+  ;; Store absolute offsets to avoid decoding a heap index on updates.
+  (def- place-edge ((a !i64-vec) (pos i64) (slot i64) (key i64) (l i64)) -> !i64-vec
+    (i64-vec-set (i64-vec-set (i64-vec-set a slot key) (fx+ slot 1) l) (fx+ pos l) slot))
+
+  (def- edge-up ((a !i64-vec) (pos i64) (base i64) (i i64) (key i64) (l i64)) -> !i64-vec
+    (if (fx= i base)
+      (place-edge a pos i key l)
+      (let* ((par (fx+ base (fxand -2 (fxshr (fx- (fx- i base) 2) 1))))
+             (pk (i64-vec-ref a par))
+             (pl (i64-vec-ref a (fx+ par 1))))
+        (if (earlier? key l pk pl)
+          (edge-up (place-edge a pos i pk pl) pos base par key l)
+          (place-edge a pos i key l)))))
+
+  (def- edge-down ((a !i64-vec) (pos i64) (base i64) (end i64) (i i64)
+                   (key i64) (l i64)) -> !i64-vec
+    (let ((child (fx+ (fx- (fxshl i 1) base) 2)))
+      (if (fx>= child end)
+        (place-edge a pos i key l)
+        (let* ((right (fx+ child 2))
+               (ck (i64-vec-ref a child))
+               (cl (i64-vec-ref a (fx+ child 1)))
+               (use-right (and (fx< right end)
+                            (earlier? (i64-vec-ref a right) (i64-vec-ref a (fx+ right 1)) ck cl)))
+               (j (if use-right right child))
+               (k (if use-right (i64-vec-ref a j) ck))
+               (left (if use-right (i64-vec-ref a (fx+ j 1)) cl)))
+          (if (earlier? k left key l)
+            (edge-down (place-edge a pos i k left) pos base end j key l)
+            (place-edge a pos i key l))))))
+
+  ;; Replace an existing edge, insert a new one, or remove it. The last
+  ;; entry fills a deletion hole and can move in either direction.
+  (def- set-edge ((a !i64-vec) (n i64) (l i64) (key i64) (inf i64)) -> !i64-vec
+    (let* ((pos (fx* n 3))
+           (base (fxshl n 2))
+           (size (bpe-hsz-slot n))
+           (end (i64-vec-ref a size))
+           (i (i64-vec-ref a (fx+ pos l))))
+      (cond
+        ((fx< i 0)
+         (if (fx>= key inf) a
+           (edge-up (i64-vec-set a size (fx+ end 2)) pos base end key l)))
+        ((fx>= key inf)
+         (let* ((last (fx- end 2))
+                ((a1 !i64-vec) (i64-vec-set (i64-vec-set a size last) (fx+ pos l) -1)))
+           (if (fx= i last) a1
+             (let ((k (i64-vec-ref a1 last)) (left (i64-vec-ref a1 (fx+ last 1))))
+               (if (earlier? k left (i64-vec-ref a1 i) l)
+                 (edge-up a1 pos base i k left)
+                 (edge-down a1 pos base last i k left))))))
+        ((fx< key (i64-vec-ref a i)) (edge-up a pos base i key l))
+        (t (edge-down a pos base end i key l)))))
+
+  ;; Bottom-up heap construction is linear in the number of candidates.
+  (def- heapify-edges ((a !i64-vec) (pos i64) (base i64) (end i64) (i i64)) -> !i64-vec
+    (if (fx< i base) a
+      (let ((key (i64-vec-ref a i)) (l (i64-vec-ref a (fx+ i 1))))
+        (heapify-edges (edge-down a pos base end i key l) pos base end (fx- i 2)))))
+
+  (def- init-edges ((a !i64-vec) (i i64) (n i64) (end i64) (merges MergeTable) (inf i64)) -> !i64-vec
+    (let* ((r (if (fx< (fx+ i 1) n) (fx+ i 1) -1))
+           (pos (fx* n 3))
+           (key (if (fx< r 0) inf (merge-table-get merges (i64-vec-ref a i) (i64-vec-ref a r) inf)))
+           ((a1 !i64-vec) (i64-vec-set (i64-vec-set a (fx+ n i) r) (fx+ (fx* n 2) i) (fx- i 1)))
+           ((a2 !i64-vec) (if (fx< key inf) (place-edge a1 pos end key i)
+                            (i64-vec-set a1 (fx+ pos i) -1))))
+      (if (fx< r 0)
+        (let* ((base (fxshl n 2))
+               (last-parent (fx+ base (fx- (fxshl (fxshr (fx- end base) 2) 1) 2))))
+          (heapify-edges (i64-vec-set a2 (bpe-hsz-slot n) end) pos base end last-parent))
+        (init-edges a2 r n (if (fx< key inf) (fx+ end 2) end) merges inf))))
+
+  (def- bpe-heap-merge-loop! ((a !i64-vec) (n i64) (merges MergeTable) (inf i64)) -> !i64-vec
+    (let ((base (fxshl n 2)))
+      (if (fx= (i64-vec-ref a (bpe-hsz-slot n)) base) a
+        (let* ((l (i64-vec-ref a (fx+ base 1)))
+               (mid (fxand (i64-vec-ref a base) 1048575))
+               (r (i64-vec-ref a (fx+ n l)))
+               (prev (fxshl n 1))
+               (lp (i64-vec-ref a (fx+ prev l)))
+               (rn (i64-vec-ref a (fx+ n r)))
+               (rk (if (fx< rn 0) inf (merge-table-get merges mid (i64-vec-ref a rn) inf)))
+               ((a1 !i64-vec) (set-edge a n r inf inf))
+               ((a2 !i64-vec) (set-edge a1 n l rk inf))
+               ((a3 !i64-vec) (i64-vec-set (i64-vec-set a2 l mid) (fx+ n l) rn))
+               ((a4 !i64-vec) (if (fx>= rn 0) (i64-vec-set a3 (fx+ prev rn) l) a3))
+               ((a5 !i64-vec) (if (fx< lp 0) a4
+                                (let ((pk (merge-table-get merges (i64-vec-ref a4 lp) mid inf)))
+                                  (set-edge a4 n lp pk inf)))))
+          (bpe-heap-merge-loop! a5 n merges inf)))))
+
+  (def- bpe-compact-dll! ((a !i64-vec) (k i64) (w i64) (plen i64)) -> !i64-vec
+    (if (fx< k 0)
+      (i64-vec-set a (fxshl plen 1) w)
+      (let ((t0 (i64-vec-ref a k))
+            (nk (i64-vec-ref a (fx+ plen k))))
+        (bpe-compact-dll! (i64-vec-set a w t0) nk (fx+ w 1) plen))))
+
+  (def- bpe-merge-heap ((arena !i64-vec) (plen i64) (merges MergeTable)) -> !i64-vec
+    (let* ((inf (bpe-inf))
+           ((a1 !i64-vec) (init-edges arena 0 plen (fxshl plen 2) merges inf))
+           ((a2 !i64-vec) (bpe-heap-merge-loop! a1 plen merges inf)))
+      (bpe-compact-dll! a2 0 0 plen)))
+
+  ;; A periodic piece can collapse an entire merge round at once. Check
+  ;; the competing (b,a) edge and both new boundaries before doing so,
+  ;; even for vocabularies whose rules are not in topological order.
+  (def- period-two? ((a &i64-vec) (i i64) (n i64) (x i64) (y i64)) -> bool
+    (cond
+      ((fx>= i n) t)
+      ((not (fx= (i64-vec-ref a i) x)) nil)
+      ((fx= (fx+ i 1) n) t)
+      ((not (fx= (i64-vec-ref a (fx+ i 1)) y)) nil)
+      (t (period-two? a (fx+ i 2) n x y))))
+
+  (def- repeat-id ((a !i64-vec) (i i64) (n i64) (id i64)) -> !i64-vec
+    (if (fx>= i n) a
+      (repeat-id (i64-vec-set a i id) (fx+ i 1) n id)))
+
+  (def- bpe-long ((a !i64-vec) (n i64) (cap i64) (merges MergeTable)) -> !i64-vec
+    (if (fx<= n 1) (i64-vec-set a (fxshl cap 1) n)
+      (let* ((x (i64-vec-ref a 0))
+             (y (i64-vec-ref a 1))
+             (inf (bpe-inf))
+             (periodic (period-two? a 2 n x y))
+             (key (if periodic (merge-table-get merges x y inf) inf))
+             (mid (fxand key 1048575)))
+        (cond
+          ((and periodic (fx= key inf) (fx= (merge-table-get merges y x inf) inf))
+           (i64-vec-set a (fxshl cap 1) n))
+          ((and (fx< key inf)
+                (not (fx< (merge-table-get merges y x inf) key))
+                (fx> (merge-table-get merges mid x inf) key)
+                (fx> (merge-table-get merges mid mid inf) key))
+           (let* ((pairs (fxshr n 1))
+                  (odd (fxand n 1))
+                  ((b !i64-vec) (repeat-id a 0 pairs mid))
+                  ((c !i64-vec) (if (fx= odd 0) b (i64-vec-set b pairs x))))
+             (bpe-long c (fx+ pairs odd) cap merges)))
+          (t
+           (let* (((out !i64-vec) (bpe-merge-heap a n merges))
+                  (size (i64-vec-ref out (fxshl n 1))))
+             (i64-vec-set out (fxshl cap 1) size)))))))
+
+  (def- bpe-merge-vec ((buf !i64-vec) (plen i64) (cap i64) (merges MergeTable)) -> !i64-vec
+    (let* ((inf (bpe-inf))
+           ((b0 !i64-vec) (init-ranks-loop buf 0 (fx- plen 1) cap merges inf)))
+      (bpe-merge-loop b0 plen cap merges inf)))
+
+  ;; Pushes buf[0..plen) onto reversed token accumulator acc.
+  (def- push-buf-onto ((buf &i64-vec) (k i64) (plen i64) (acc (list i64))) -> (list i64)
+    (if (fx>= k plen) acc (push-buf-onto buf (fx+ k 1) plen (cons (i64-vec-ref buf k) acc))))
+
+  (def- byte-tok-id ((b2i i64-vec) (b i64)) -> i64
+    (let ((tid (i64-vec-ref b2i b)))
+      (if (fx>= tid 0) tid 0)))
+
+  ;; Fills buf[0..plen) with raw byte token IDs for s[start..start+plen).
+  (def- fill-piece-bytes ((s str) (start i64) (k i64) (plen i64) (b2i i64-vec) (buf !i64-vec)) -> !i64-vec
+    (if (fx>= k plen)
+      buf
+      (fill-piece-bytes s start (fx+ k 1) plen b2i
+                        (i64-vec-set buf k (byte-tok-id b2i (byte s (fx+ start k)))))))
+
+  ;; Converts s[start..end) into initial token IDs for non-byte-level BPE (UTF-8 char -> vocab lookup).
+  (def- piece-char-ids ((s str) (i i64) (end i64) (vocab (map str i64)) (b2i i64-vec) (acc (list i64))) -> (list i64)
+    (if (fx>= i end)
+      (reverse acc)
+      (let* ((step (utf8-char-len s i end))
+             (tid0 (map-get-or vocab (sub s i (fx+ i step)) -1))
+             (tid (if (fx>= tid0 0) tid0 (byte-tok-id b2i (byte s i)))))
+        (piece-char-ids s (fx+ i step) end vocab b2i (cons tid acc)))))
+
+  (def- fill-list-into-vec ((xs (list i64)) (k i64) (buf !i64-vec)) -> !i64-vec
+    (if (null xs) buf (fill-list-into-vec (cdr xs) (fx+ k 1) (i64-vec-set buf k (car xs)))))
+
+  ;; Zero-alloc fast path for 2-byte pieces in byte-level BPE.
+  (def- encode-piece-2bytes ((tok Tokenizer) (s str) (start i64) (acc (list i64))) -> (list i64)
+    (let* ((b2i (Tokenizer-byte-to-id tok))
+           (t0 (byte-tok-id b2i (byte s start)))
+           (t1 (byte-tok-id b2i (byte s (fx+ start 1))))
+           (mv (merge-table-get (Tokenizer-merges tok) t0 t1 -1)))
+      (if (fx>= mv 0)
+        (cons (fxand mv 1048575) acc)
+        (cons t1 (cons t0 acc)))))
+
+  ;; Byte-level piece encoding with zero-alloc 1/2-byte fast paths and O(L log L) heap for L > 64.
+  (def- encode-piece-byte-level ((tok Tokenizer) (s str) (start i64) (plen i64) (acc (list i64))) -> (list i64)
+    (cond
+      ((fx= plen 1)
+       (cons (byte-tok-id (Tokenizer-byte-to-id tok) (byte s start)) acc))
+      ((fx= plen 2)
+       (encode-piece-2bytes tok s start acc))
+      ((fx> plen 64)
+       (let* (((a0 !i64-vec) (fill-piece-bytes s start 0 plen (Tokenizer-byte-to-id tok)
+                                               (i64-vec-make (fx+ (bpe-hsz-slot plen) 1) 0)))
+              ((a1 !i64-vec) (bpe-long a0 plen plen (Tokenizer-merges tok)))
+              (out-len (i64-vec-ref a1 (fxshl plen 1))))
+         (push-buf-onto a1 0 out-len acc)))
+      (t
+       (let* (((buf0 !i64-vec) (fill-piece-bytes s start 0 plen (Tokenizer-byte-to-id tok)
+                                                 (i64-vec-make (fx+ (fxshl plen 1) 1) 0)))
+              ((buf1 !i64-vec) (bpe-merge-vec buf0 plen plen (Tokenizer-merges tok)))
+              (out-len (i64-vec-ref buf1 (fxshl plen 1))))
+         (push-buf-onto buf1 0 out-len acc)))))
+
+  ;; Non-byte-level piece encoding with O(L log L) heap for L > 64.
+  (def- encode-piece-char-level ((tok Tokenizer) (s str) (start i64) (end i64) (acc (list i64))) -> (list i64)
+    (let* ((ids (piece-char-ids s start end (Tokenizer-vocab tok) (Tokenizer-byte-to-id tok) nil))
+           (cnt (len ids)))
+      (cond
+        ((fx<= cnt 1)
+         (if (null ids) acc (cons (car ids) acc)))
+        ((fx> cnt 64)
+         (let* (((a0 !i64-vec) (fill-list-into-vec ids 0 (i64-vec-make (fx+ (bpe-hsz-slot cnt) 1) 0)))
+                ((a1 !i64-vec) (bpe-long a0 cnt cnt (Tokenizer-merges tok)))
+                (out-len (i64-vec-ref a1 (fxshl cnt 1))))
+           (push-buf-onto a1 0 out-len acc)))
+        (t
+         (let* (((buf0 !i64-vec) (fill-list-into-vec ids 0 (i64-vec-make (fx+ (fxshl cnt 1) 1) 0)))
+                ((buf1 !i64-vec) (bpe-merge-vec buf0 cnt cnt (Tokenizer-merges tok)))
+                (out-len (i64-vec-ref buf1 (fxshl cnt 1))))
+           (push-buf-onto buf1 0 out-len acc))))))
+
+  ;; Encodes one pre-tokenized piece s[start..end) and prepends resulting IDs (in reverse) onto acc.
+  (def- encode-piece ((tok Tokenizer) (s str) (start i64) (end i64) (acc (list i64))) -> (list i64)
+    (let ((plen (fx- end start)))
+      (cond
+        ((fx<= plen 0) acc)
+        ((Tokenizer-byte-level tok) (encode-piece-byte-level tok s start plen acc))
+        (t (encode-piece-char-level tok s start end acc)))))
+
+  ;; Applies ByteLevel regex pre-tokenizer + BPE encoding to a single segment s[i..end).
+  (def- encode-bl-seg ((tok Tokenizer) (s str) (i i64) (end i64) (acc (list i64))) -> (list i64)
+    (if (fx>= i end)
+      acc
+      (let* ((pe (next-piece-end s i end (Tokenizer-luts tok)))
+             (pe1 (if (fx> pe i) pe (fx+ i 1))))
+        (encode-bl-seg tok s pe1 end (encode-piece tok s i pe1 acc)))))
+
+  (def- encode-split-seg ((tok Tokenizer) (s str) (i i64) (end i64) (acc (list i64))) -> (list i64)
+    (if (fx>= i end)
+      acc
+      (let ((pe (split-piece-end s i end (Tokenizer-split-digits tok) (Tokenizer-luts tok))))
+        (encode-split-seg tok s pe end (encode-piece tok s i pe acc)))))
+
+  ;; Finds the byte offset of the next Unicode \p{N} code point in s[i..end), or `end`.
+  (def- find-next-digit ((s str) (i i64) (end i64) (luts ByteLuts)) -> i64
+    (cond
+      ((fx>= i end) end)
+      ((fx= (char-cls-at s i end luts) 2) i)
+      (t (find-next-digit s (fx+ i (utf8-char-len s i end)) end luts))))
+
+  ;; Matches HF Sequence([Digits(individual_digits=true), ByteLevel(use_regex=true)]):
+  ;; splits around every Unicode \p{N} char BEFORE running ByteLevel so multi-space runs before digits stay intact.
+  (def- encode-digits-then-bl ((tok Tokenizer) (s str) (i i64) (end i64) (acc (list i64))) -> (list i64)
+    (if (fx>= i end)
+      acc
+      (let* ((luts (Tokenizer-luts tok))
+             (dpos (find-next-digit s i end luts))
+             (acc1 (if (fx< i dpos) (encode-bl-seg tok s i dpos acc) acc)))
+        (if (fx>= dpos end)
+          acc1
+          (let ((dnext (fx+ dpos (utf8-char-len s dpos end))))
+            (encode-digits-then-bl tok s dnext end (encode-piece tok s dpos dnext acc1)))))))
+
+  ;; Splits a non-special text segment s[i..end) into pre-tokenizer pieces and BPE-encodes each.
+  (def- encode-raw-segment ((tok Tokenizer) (s str) (i i64) (end i64) (acc (list i64))) -> (list i64)
+    (cond
+      ((fx>= i end) acc)
+      ((not (Tokenizer-byte-level tok)) (encode-piece tok s i end acc))
+      ((fx> (Tokenizer-split-digits tok) 0) (encode-split-seg tok s i end acc))
+      ((Tokenizer-individual-digits tok) (encode-digits-then-bl tok s i end acc))
+      (t (encode-bl-seg tok s i end acc))))
+
+  ;; NFC form of s. Input that is not valid UTF-8 is kept as it is.
+  (def- nfc ((s str)) -> str
+    (match (un/normalize s 0)
+      ((res/Ok r) r)
+      (_ s)))
+
+  ;; Normalizes a segment first when tokenizer.json asks for NFC. Special tokens never reach this.
+  (def- encode-segment ((tok Tokenizer) (s str) (i i64) (end i64) (acc (list i64))) -> (list i64)
+    (if (not (Tokenizer-nfc tok))
+      (encode-raw-segment tok s i end acc)
+      (let ((z (nfc (sub s i end))))
+        (encode-raw-segment tok z 0 (len z) acc))))
+
+  ;; Tight 4-arg scan advancing `i` to the next candidate special-token first byte (or `n`).
+  (def- scan-to-special-first ((text str) (i i64) (n i64) (first-mask u8-vec)) -> i64
+    (if (or (fx>= i n) (fx> (u8-vec-ref first-mask (byte text i)) 0))
+      i
+      (scan-to-special-first text (fx+ i 1) n first-mask)))
+
+  ;; Scans text[i..n) splitting around special tokens via O(max_tok_len) Compressed Byte-Radix Trie.
+  (def- encode-scan ((tok Tokenizer) (trie SpecialTrie) (text str)
+                     (seg-start i64) (i i64) (n i64) (acc (list i64))) -> (list i64)
+    (let ((cand (scan-to-special-first text i n (SpecialTrie-first-mask trie))))
+      (if (fx>= cand n)
+        (reverse (if (fx< seg-start n) (encode-segment tok text seg-start n acc) acc))
+        (let* ((m (special-trie-walk trie text cand cand n 0 0 -1))
+               (mlen (car m)))
+          (if (fx<= mlen 0)
+            (encode-scan tok trie text seg-start (fx+ cand 1) n acc)
+            (let* ((acc1 (if (fx< seg-start cand) (encode-segment tok text seg-start cand acc) acc))
+                   (next-i (fx+ cand mlen)))
+              (encode-scan tok trie text next-i next-i n (cons (cdr m) acc1))))))))
+
+  ;; Encodes UTF-8 text into a list of token IDs (preserving special tokens & BPE merges).
+  (def tokenizer-encode ((tok Tokenizer) (text str)) -> (list i64)
+    (let ((n (len text))
+          (trie (Tokenizer-special-trie tok)))
+      (cond
+        ((fx= n 0) nil)
+        ((SpecialTrie-has-any trie) (encode-scan tok trie text 0 0 n nil))
+        (t (reverse (encode-segment tok text 0 n nil))))))
+
+  ;; Encodes UTF-8 text directly into an immutable i64-vec ready for llama-forward / llama-generate.
+  (def tokenizer-encode-i64-vec ((tok Tokenizer) (text str)) -> i64-vec
+    (i64-vec-from-list (tokenizer-encode tok text)))
+
+  ;; ---- O(1) Array-Indexed Decoding ----
+
+  (def- check-token-range ((tid i64) (vsize i64)) -> i64
+    (if (or (fx< tid 0) (fx>= tid vsize))
+      (error "tokenizer: token id out of range" tid vsize)
+      tid))
+
+  (def- decode-loop ((raw-vec (vec str)) (sp-flags u8-vec) (vsize i64)
+                     (ids (list i64)) (skip-special bool) (sb !strbuf)) -> str
+    (if (null ids)
+      (strbuf-to-str sb)
+      (let ((tid (check-token-range (car ids) vsize)))
+        (if (and skip-special (fx> (u8-vec-ref sp-flags tid) 0))
+          (decode-loop raw-vec sp-flags vsize (cdr ids) skip-special sb)
+          (decode-loop raw-vec sp-flags vsize (cdr ids) skip-special (strbuf-push-str! sb (at raw-vec tid)))))))
+
+  ;; Decodes a list of token IDs back into a UTF-8 string (including special tokens).
+  (def tokenizer-decode ((tok Tokenizer) (ids (list i64))) -> str
+    (decode-loop (Tokenizer-id-to-raw tok) (Tokenizer-special-flags tok)
+                 (Tokenizer-v-size tok) ids nil (strbuf-new 64)))
+
+  ;; Decodes a list of token IDs back into a UTF-8 string, omitting special tokens.
+  (def tokenizer-decode-skip-special ((tok Tokenizer) (ids (list i64))) -> str
+    (decode-loop (Tokenizer-id-to-raw tok) (Tokenizer-special-flags tok)
+                 (Tokenizer-v-size tok) ids t (strbuf-new 64)))
+
+  ;; Decodes an i64-vec of token IDs back into a UTF-8 string.
+  (def- decode-vec-loop ((raw-vec (vec str)) (vsize i64) (ids i64-vec) (i i64) (n i64) (sb !strbuf)) -> str
+    (if (fx>= i n)
+      (strbuf-to-str sb)
+      (let ((tid (check-token-range (i64-vec-ref ids i) vsize)))
+        (decode-vec-loop raw-vec vsize ids (fx+ i 1) n (strbuf-push-str! sb (at raw-vec tid))))))
+
+  (def tokenizer-decode-i64-vec ((tok Tokenizer) (ids i64-vec)) -> str
+    (decode-vec-loop (Tokenizer-id-to-raw tok) (Tokenizer-v-size tok) ids 0 (i64-vec-len ids) (strbuf-new 64)))
+
+  ;; ---- Chat Template Formatting (ChatML & Llama-3, --caps none --strict-types) ----
+
+  (def- fmt-chatml-loop ((msgs (list (tuple str str))) (sb !strbuf)) -> str
+    (if (null msgs)
+      (strbuf-to-str (strbuf-push-str! sb "<|im_start|>assistant\n"))
+      (let* ((m (car msgs))
+             (role (at m 0))
+             (content (at m 1))
+             ((sb1 !strbuf) (strbuf-push-str! sb "<|im_start|>"))
+             ((sb2 !strbuf) (strbuf-push-str! sb1 role))
+             ((sb3 !strbuf) (strbuf-push-str! sb2 "\n"))
+             ((sb4 !strbuf) (strbuf-push-str! sb3 content))
+             ((sb5 !strbuf) (strbuf-push-str! sb4 "<|im_end|>\n")))
+        (fmt-chatml-loop (cdr msgs) sb5))))
+
+  (def- fmt-llama3-loop ((msgs (list (tuple str str))) (sb !strbuf)) -> str
+    (if (null msgs)
+      (strbuf-to-str (strbuf-push-str! sb "<|start_header_id|>assistant<|end_header_id|>\n\n"))
+      (let* ((m (car msgs))
+             (role (at m 0))
+             (content (at m 1))
+             ((sb1 !strbuf) (strbuf-push-str! sb "<|start_header_id|>"))
+             ((sb2 !strbuf) (strbuf-push-str! sb1 role))
+             ((sb3 !strbuf) (strbuf-push-str! sb2 "<|end_header_id|>\n\n"))
+             ((sb4 !strbuf) (strbuf-push-str! sb3 content))
+             ((sb5 !strbuf) (strbuf-push-str! sb4 "<|eot_id|>")))
+        (fmt-llama3-loop (cdr msgs) sb5))))
+
+  ;; Formats (role, content) message pairs using "chatml" (SmolLM2/Qwen2.5) or "llama3".
+  (def apply-chat-template ((template str) (messages (list (tuple str str)))) -> str
+    (cond
+      ((equal template "chatml") (fmt-chatml-loop messages (strbuf-new 256)))
+      ((equal template "llama3")
+       (fmt-llama3-loop messages (strbuf-push-str! (strbuf-new 256) "<|begin_of_text|>")))
+      (t (error "tokenizer: unsupported chat template" template))))
+
+  ;; Convenience single-turn formatter; omits system block when system is empty.
+  (def format-chat-single ((template str) (system str) (user str)) -> str
+    (if (fx> (len system) 0)
+      (apply-chat-template template (list (vec "system" system) (vec "user" user)))
+      (apply-chat-template template (list (vec "user" user))))))

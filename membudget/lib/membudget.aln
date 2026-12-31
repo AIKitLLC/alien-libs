@@ -1,0 +1,317 @@
+;;; lib/membudget.aln -- Will a model fit? Overflow-safe unified-memory budget and bandwidth roofline (--caps none)
+;;;
+;;; Standalone zero-import pure-Alien leaf (--caps none --strict-types).
+;;; Uses strict fail-closed saturating 61-bit fixnum arithmetic (max = 2^60 - 1, zero wraparound)
+;;; for model weights, paged KV cache (including linear-attention hybrid constant state),
+;;; DFlash2 draft model, activation scratch, OS/display safety reserve, unified-memory
+;;; admission gating, and bandwidth roofline ceiling computation.
+
+(module membudget
+  (export MB-MAX-FX MB-MIB MB-GIB MB-M1MAX-32G-WS
+          MB-BPW-IQ2-M MB-BPW-Q4-0 MB-BPW-Q4-K-M MB-BPW-Q8-0 MB-BPW-FP16
+          MB-KV-FP16-X100 MB-KV-FP8-X100 MB-KV-Q8-0-X100 MB-KV-Q4-0-X100
+          MB-BW-M1MAX-GBS MB-BW-M4MAX-GBS MB-BW-M3ULTRA-GBS
+          MB-RISK-SAFE MB-RISK-TIGHT MB-RISK-DANGER MB-RISK-OOM
+          ModelSpec make-ModelSpec
+          ModelSpec-params ModelSpec-bits-x100
+          ModelSpec-n-full-attn-layers ModelSpec-n-linear-layers
+          ModelSpec-n-kv-heads ModelSpec-head-dim ModelSpec-block-size
+          ModelSpec-kv-bytes-x100 ModelSpec-linear-state-bytes-per-layer
+          ModelSpec-draft-params ModelSpec-draft-bits-x100
+          ModelSpec-scratch-bytes-per-slot
+          MemBreakdown make-MemBreakdown
+          MemBreakdown-weight-bytes MemBreakdown-kv-cache-bytes
+          MemBreakdown-linear-state-bytes MemBreakdown-draft-bytes
+          MemBreakdown-scratch-bytes MemBreakdown-reserve-bytes
+          MemBreakdown-total-bytes MemBreakdown-overflowed
+          mb-sat-add mb-sat-mul mb-sat-mul-div-ceil mb-sat-mul-div-floor
+          mb-weight-bytes mb-kv-bytes-per-block mb-paged-kv-bytes
+          mb-linear-state-bytes mb-hybrid-kv-bytes mb-reserve-bytes
+          mb-account-budget
+          mb-fits-device? mb-swap-risk-level mb-max-batch-slots
+          mb-roofline-toks-x100 mb-roofline-achieved-pct-x100)
+
+  ;; ---- Hardware, Unit & Quantization Constants ----
+
+  ;; Largest positive 61-bit Alien fixnum (2^60 - 1 = 1,152,921,504,606,846,975 bytes).
+  (def MB-MAX-FX () -> i64 1152921504606846975)
+
+  ;; Binary memory units.
+  (def MB-MIB () -> i64 1048576)
+  (def MB-GIB () -> i64 1073741824)
+
+  ;; Apple M1 Max 32 GB recommendedMaxWorkingSetSize (25,559 MiB).
+  (def MB-M1MAX-32G-WS () -> i64 26800553984)
+
+  ;; Bits-per-weight scaled by 100 (e.g. 450 = 4.50 bpw).
+  ;; Note: raw Q4_0 payload is 4.00 bpw (400); block-32 Q4_0 with FP16 scale is 18*8/32 = 4.50 bpw (450).
+  (def MB-BPW-IQ2-M () -> i64 270)
+  (def MB-BPW-Q4-0 () -> i64 400)
+  (def MB-BPW-Q4-K-M () -> i64 450)
+  (def MB-BPW-Q8-0 () -> i64 800)
+  (def MB-BPW-FP16 () -> i64 1600)
+
+  ;; KV cache bytes per element scaled by 100 (18/32=0.5625 -> 56, 34/32=1.0625 -> 106).
+  (def MB-KV-FP16-X100 () -> i64 200)
+  (def MB-KV-FP8-X100 () -> i64 100)
+  (def MB-KV-Q8-0-X100 () -> i64 106)
+  (def MB-KV-Q4-0-X100 () -> i64 56)
+
+  ;; Unified memory bandwidth constants in decimal GB/s (10^9 B/s).
+  (def MB-BW-M1MAX-GBS () -> i64 400)
+  (def MB-BW-M4MAX-GBS () -> i64 546)
+  (def MB-BW-M3ULTRA-GBS () -> i64 800)
+
+  ;; Swap risk levels returned by mb-swap-risk-level.
+  (def MB-RISK-SAFE () -> i64 0)
+  (def MB-RISK-TIGHT () -> i64 1)
+  (def MB-RISK-DANGER () -> i64 2)
+  (def MB-RISK-OOM () -> i64 3)
+
+  ;; ---- Data Structures ----
+
+  ;; Model memory geometry supporting pure-attention and linear-attention hybrid architectures.
+  (struct ModelSpec
+    (params i64)
+    (bits-x100 i64)
+    (n-full-attn-layers i64)
+    (n-linear-layers i64)
+    (n-kv-heads i64)
+    (head-dim i64)
+    (block-size i64)
+    (kv-bytes-x100 i64)
+    (linear-state-bytes-per-layer i64)
+    (draft-params i64)
+    (draft-bits-x100 i64)
+    (scratch-bytes-per-slot i64))
+
+  ;; Itemized byte accounting breakdown; overflowed is true iff any term saturated or failed closed.
+  (struct MemBreakdown
+    (weight-bytes i64)
+    (kv-cache-bytes i64)
+    (linear-state-bytes i64)
+    (draft-bytes i64)
+    (scratch-bytes i64)
+    (reserve-bytes i64)
+    (total-bytes i64)
+    (overflowed bool))
+
+  ;; ---- Fail-Closed Saturating 61-Bit Arithmetic ----
+
+  ;; Saturating addition; returns MB-MAX-FX on negative inputs or 61-bit overflow.
+  (def mb-sat-add ((a i64) (b i64)) -> i64
+    (let ((mx (MB-MAX-FX)))
+      (cond
+        ((or (fx< a 0) (fx< b 0)) mx)
+        ((fx> a (fx- mx b)) mx)
+        (t (fx+ a b)))))
+
+  ;; Saturating multiplication; returns MB-MAX-FX on negative inputs or 61-bit overflow.
+  (def mb-sat-mul ((a i64) (b i64)) -> i64
+    (let ((mx (MB-MAX-FX)))
+      (cond
+        ((or (fx< a 0) (fx< b 0)) mx)
+        ((or (fx= a 0) (fx= b 0)) 0)
+        ((fx> a (fx/ mx b)) mx)
+        (t (fx* a b)))))
+
+  ;; Exact ceil(num / denom) for num >= 0, denom > 0.
+  (def- ceil-div-pos ((num i64) (denom i64)) -> i64
+    (let* ((q (fx/ num denom))
+           (r (fx- num (fx* q denom))))
+      (if (fx> r 0) (mb-sat-add q 1) q)))
+
+  ;; Computes ceil(a * b / denom) without premature overflow; returns MB-MAX-FX on error/overflow.
+  (def mb-sat-mul-div-ceil ((a i64) (b i64) (denom i64)) -> i64
+    (let ((mx (MB-MAX-FX)))
+      (cond
+        ((or (fx< a 0) (fx< b 0) (fx<= denom 0)) mx)
+        ((or (fx= a 0) (fx= b 0)) 0)
+        ((fx<= a (fx/ mx b)) (ceil-div-pos (fx* a b) denom))
+        (t
+          (let* ((qa (fx/ a denom))
+                 (ra (fx- a (fx* qa denom)))
+                 (qb (fx/ b denom))
+                 (rb (fx- b (fx* qb denom)))
+                 (t1 (mb-sat-mul qa b))
+                 (t2 (mb-sat-mul ra qb))
+                 (t3 (cond
+                       ((or (fx= ra 0) (fx= rb 0)) 0)
+                       ((fx<= ra (fx/ mx rb)) (ceil-div-pos (fx* ra rb) denom))
+                       (t mx))))
+            (mb-sat-add (mb-sat-add t1 t2) t3))))))
+
+  ;; Computes floor(a * b / denom) without premature overflow; returns 0 on error/negative/denom<=0
+  ;; and MB-MAX-FX on true 61-bit overflow.
+  (def mb-sat-mul-div-floor ((a i64) (b i64) (denom i64)) -> i64
+    (let ((mx (MB-MAX-FX)))
+      (cond
+        ((or (fx< a 0) (fx< b 0) (fx<= denom 0)) 0)
+        ((or (fx= a 0) (fx= b 0)) 0)
+        ((fx<= a (fx/ mx b)) (fx/ (fx* a b) denom))
+        (t
+          (let* ((qa (fx/ a denom))
+                 (ra (fx- a (fx* qa denom)))
+                 (qb (fx/ b denom))
+                 (rb (fx- b (fx* qb denom)))
+                 (t1 (mb-sat-mul qa b))
+                 (t2 (mb-sat-mul ra qb))
+                 (t3 (cond
+                       ((or (fx= ra 0) (fx= rb 0)) 0)
+                       ((fx<= ra (fx/ mx rb)) (fx/ (fx* ra rb) denom))
+                       (t mx))))
+            (mb-sat-add (mb-sat-add t1 t2) t3))))))
+
+  ;; ---- Component Byte Accounting ----
+
+  ;; Model weight bytes = ceil(params * bits_x100 / 800). Negative inputs fail closed to MB-MAX-FX.
+  (def mb-weight-bytes ((params i64) (bits-x100 i64)) -> i64
+    (mb-sat-mul-div-ceil params bits-x100 800))
+
+  ;; Bytes for one paged KV block (both K and V) in one full-attention layer.
+  (def mb-kv-bytes-per-block ((n-kv-heads i64) (head-dim i64) (block-size i64) (kv-bytes-x100 i64)) -> i64
+    (if (or (fx< n-kv-heads 0) (fx< head-dim 0) (fx< block-size 0) (fx< kv-bytes-x100 0))
+      (MB-MAX-FX)
+      (let* ((kv-elems (mb-sat-mul (mb-sat-mul 2 n-kv-heads) (mb-sat-mul head-dim block-size))))
+        (mb-sat-mul-div-ceil kv-elems kv-bytes-x100 100))))
+
+  ;; Total paged KV cache bytes across all full-attention layers and batch slots.
+  ;; Fails closed to MB-MAX-FX on negative inputs or invalid zero geometry when KV is active.
+  (def mb-paged-kv-bytes ((n-full-attn-layers i64) (n-kv-heads i64) (head-dim i64)
+                          (block-size i64) (max-seq-per-slot i64) (batch-slots i64)
+                          (kv-bytes-x100 i64)) -> i64
+    (let ((mx (MB-MAX-FX)))
+      (cond
+        ((or (fx< n-full-attn-layers 0) (fx< n-kv-heads 0) (fx< head-dim 0)
+             (fx< block-size 0) (fx< max-seq-per-slot 0) (fx< batch-slots 0)
+             (fx< kv-bytes-x100 0))
+          mx)
+        ((or (fx= n-full-attn-layers 0) (fx= max-seq-per-slot 0) (fx= batch-slots 0))
+          0)
+        ((or (fx= block-size 0) (fx= n-kv-heads 0) (fx= head-dim 0) (fx= kv-bytes-x100 0))
+          mx)
+        (t
+          (let* ((blocks-per-slot (ceil-div-pos max-seq-per-slot block-size))
+                 (bpb (mb-kv-bytes-per-block n-kv-heads head-dim block-size kv-bytes-x100))
+                 (per-layer (mb-sat-mul blocks-per-slot bpb))
+                 (per-slot (mb-sat-mul per-layer n-full-attn-layers)))
+            (mb-sat-mul per-slot batch-slots))))))
+
+  ;; Constant recurrent/SSM state bytes for linear-attention layers (independent of seq length).
+  (def mb-linear-state-bytes ((n-linear-layers i64) (state-bytes-per-layer i64) (batch-slots i64)) -> i64
+    (mb-sat-mul (mb-sat-mul n-linear-layers state-bytes-per-layer) batch-slots))
+
+  ;; Combined KV + constant linear-state bytes for hybrid full+linear attention models.
+  (def mb-hybrid-kv-bytes ((n-full-attn-layers i64) (n-linear-layers i64)
+                           (n-kv-heads i64) (head-dim i64) (block-size i64)
+                           (max-seq-per-slot i64) (batch-slots i64)
+                           (kv-bytes-x100 i64) (linear-state-bytes-per-layer i64)) -> i64
+    (mb-sat-add
+      (mb-paged-kv-bytes n-full-attn-layers n-kv-heads head-dim block-size
+                         max-seq-per-slot batch-slots kv-bytes-x100)
+      (mb-linear-state-bytes n-linear-layers linear-state-bytes-per-layer batch-slots)))
+
+  ;; OS/display safety reserve margin computed as ceil(budget_bytes * reserve_pct / 100).
+  (def mb-reserve-bytes ((budget-bytes i64) (reserve-pct i64)) -> i64
+    (mb-sat-mul-div-ceil budget-bytes reserve-pct 100))
+
+  ;; Produces complete itemized memory breakdown for a model, sequence length, batch size, and reserve.
+  (def mb-account-budget ((spec ModelSpec) (max-seq-per-slot i64)
+                          (batch-slots i64) (reserve-bytes i64)) -> MemBreakdown
+    (let* ((mx (MB-MAX-FX))
+           (w (mb-weight-bytes (ModelSpec-params spec) (ModelSpec-bits-x100 spec)))
+           (kv (mb-paged-kv-bytes (ModelSpec-n-full-attn-layers spec)
+                                  (ModelSpec-n-kv-heads spec)
+                                  (ModelSpec-head-dim spec)
+                                  (ModelSpec-block-size spec)
+                                  max-seq-per-slot
+                                  batch-slots
+                                  (ModelSpec-kv-bytes-x100 spec)))
+           (lin (mb-linear-state-bytes (ModelSpec-n-linear-layers spec)
+                                       (ModelSpec-linear-state-bytes-per-layer spec)
+                                       batch-slots))
+           (draft (mb-weight-bytes (ModelSpec-draft-params spec)
+                                   (ModelSpec-draft-bits-x100 spec)))
+           (scratch (mb-sat-mul (ModelSpec-scratch-bytes-per-slot spec) batch-slots))
+           (res (if (fx< reserve-bytes 0) mx reserve-bytes))
+           (total (mb-sat-add (mb-sat-add (mb-sat-add w kv) (mb-sat-add lin draft))
+                              (mb-sat-add scratch res))))
+      (make-MemBreakdown w kv lin draft scratch res total (fx= total mx))))
+
+  ;; ---- Unified Memory Admission Gate ----
+
+  ;; True iff total bytes strictly fit inside device-limit-bytes without overflow or negative inputs.
+  (def mb-fits-device? ((total-bytes i64) (device-limit-bytes i64)) -> bool
+    (and (fx>= total-bytes 0)
+         (fx> device-limit-bytes 0)
+         (fx< total-bytes (MB-MAX-FX))
+         (fx<= total-bytes device-limit-bytes)))
+
+  ;; Classifies swap pressure: 0=SAFE (<=85%), 1=TIGHT (<=95%), 2=DANGER (<=100%), 3=OOM/OVER.
+  (def mb-swap-risk-level ((total-bytes i64) (device-limit-bytes i64)) -> i64
+    (if (not (mb-fits-device? total-bytes device-limit-bytes))
+      (MB-RISK-OOM)
+      (let ((safe-lim (mb-sat-mul-div-floor device-limit-bytes 85 100))
+            (tight-lim (mb-sat-mul-div-floor device-limit-bytes 95 100)))
+        (cond
+          ((fx<= total-bytes safe-lim) (MB-RISK-SAFE))
+          ((fx<= total-bytes tight-lim) (MB-RISK-TIGHT))
+          (t (MB-RISK-DANGER))))))
+
+  ;; Exact maximum batch slots in [0..cap-slots] fitting within device-limit-bytes (0 on fail/OOM).
+  (def mb-max-batch-slots ((spec ModelSpec) (max-seq-per-slot i64)
+                           (device-limit-bytes i64) (reserve-bytes i64) (cap-slots i64)) -> i64
+    (let ((mx (MB-MAX-FX)))
+      (if (or (fx<= device-limit-bytes 0) (fx<= cap-slots 0)
+              (fx< max-seq-per-slot 0) (fx< reserve-bytes 0))
+        0
+        (let* ((base (mb-account-budget spec max-seq-per-slot 0 reserve-bytes))
+               (fixed (MemBreakdown-total-bytes base)))
+          (if (or (MemBreakdown-overflowed base) (fx> fixed device-limit-bytes))
+            0
+            (let* ((kv1 (mb-paged-kv-bytes (ModelSpec-n-full-attn-layers spec)
+                                           (ModelSpec-n-kv-heads spec)
+                                           (ModelSpec-head-dim spec)
+                                           (ModelSpec-block-size spec)
+                                           max-seq-per-slot
+                                           1
+                                           (ModelSpec-kv-bytes-x100 spec)))
+                   (lin1 (mb-linear-state-bytes (ModelSpec-n-linear-layers spec)
+                                                (ModelSpec-linear-state-bytes-per-layer spec)
+                                                1))
+                   (scr1 (let ((s (ModelSpec-scratch-bytes-per-slot spec)))
+                           (if (fx< s 0) mx s)))
+                   (per-slot (mb-sat-add (mb-sat-add kv1 lin1) scr1))
+                   (headroom (fx- device-limit-bytes fixed)))
+              (cond
+                ((fx= per-slot mx) 0)
+                ((fx= per-slot 0) cap-slots)
+                (t
+                  (let ((fit (fx/ headroom per-slot)))
+                    (if (fx> fit cap-slots) cap-slots fit))))))))))
+
+  ;; ---- Bandwidth Roofline Calculator ----
+
+  ;; Theoretical decode ceiling scaled by 100 (e.g. 2370 = 23.70 tok/s).
+  ;; Formula: toks = B * (1 + a) * bw_gbs * 10^9 / (active_weight_bytes + kv_bytes_read).
+  ;; accepted-a-x100 is expected DFlash2 accepted draft tokens * 100 (e.g. 350 = 3.50 tokens).
+  (def mb-roofline-toks-x100 ((bw-gbs i64) (active-weight-bytes i64) (kv-bytes-read i64)
+                              (batch-b i64) (accepted-a-x100 i64)) -> i64
+    (let* ((mx (MB-MAX-FX))
+           (bytes-per-pass (mb-sat-add active-weight-bytes kv-bytes-read)))
+      (if (or (fx<= bw-gbs 0) (fx<= batch-b 0) (fx< accepted-a-x100 0)
+              (fx<= bytes-per-pass 0) (fx= bytes-per-pass mx))
+        0
+        (let* ((bw-bps (mb-sat-mul bw-gbs 1000000000))
+               (tpp-x100 (mb-sat-mul batch-b (mb-sat-add 100 accepted-a-x100))))
+          (if (or (fx= bw-bps mx) (fx= tpp-x100 mx))
+            0
+            (mb-sat-mul-div-floor tpp-x100 bw-bps bytes-per-pass))))))
+
+  ;; Achieved percentage of roofline ceiling scaled by 100 (e.g. 7500 = 75.00%).
+  (def mb-roofline-achieved-pct-x100 ((achieved-toks-x100 i64) (ceiling-toks-x100 i64)) -> i64
+    (let ((mx (MB-MAX-FX)))
+      (if (or (fx< achieved-toks-x100 0) (fx<= ceiling-toks-x100 0)
+              (fx= achieved-toks-x100 mx) (fx= ceiling-toks-x100 mx))
+        0
+        (mb-sat-mul-div-floor achieved-toks-x100 10000 ceiling-toks-x100)))))

@@ -1,0 +1,68 @@
+;;; lib/flowmatch.aln -- Flow-matching schedule for few-step image models, in pure Alien (--caps none).
+;;;
+;;; A flow model predicts the velocity from data to noise. Sampling starts at sigma 1 (noise) and takes Euler steps to
+;;; sigma 0 (data). Large pictures need more of the steps near the noise end, so the schedule is shifted by `mu`, which
+;;; depends on the number of image tokens. The constants are those published with FLUX.2.
+
+(module flowmatch
+  (import ml.math_pure :as m)
+  (export shift linear-mu empirical-mu shifted-sigmas euler-step time-embedding)
+
+  ;; e^mu / (e^mu + 1/t - 1) for t in (0, 1]; 0 stays 0.
+  (def shift ((mu f64) (s f64)) -> f64
+    (if (not (f64> s 0.0))
+      0.0
+      (let ((e (m/exp mu))) (f64/ e (f64+ e (f64- (f64/ 1.0 s) 1.0))))))
+
+  ;; FLUX.1 rule: mu grows linearly from 0.5 at 256 tokens to 1.15 at 4096 tokens.
+  (def linear-mu ((tokens i64)) -> f64
+    (let* ((slope (f64/ 0.65 3840.0)))
+      (f64+ (f64* slope (f64 tokens)) (f64- 0.5 (f64* slope 256.0)))))
+
+  ;; FLUX.2 rule: fitted at 10 and 200 steps and interpolated between them; above 4300 tokens only the second fit counts.
+  (def empirical-mu ((tokens i64) (steps i64)) -> f64
+    (let* ((n (f64 tokens))
+           (m200 (f64+ (f64* 0.00016927 n) 0.45666666))
+           (m10 (f64+ (f64* 0.0000873809524 n) 1.89833333))
+           (slope (f64/ (f64- m200 m10) 190.0)))
+      (if (fx> tokens 4300)
+        m200
+        (f64+ (f64* slope (f64 steps)) (f64- m200 (f64* 200.0 slope))))))
+
+  (def- sig-loop ((mu f64) (i i64) (n i64) (out !f64-vec)) -> f64-vec
+    (if (fx>= i n)
+      out
+      (sig-loop mu (fx+ i 1) n
+                (f64-vec-set out i (shift mu (f64- 1.0 (f64/ (f64 i) (f64 n))))))))
+
+  ;; steps + 1 sigmas from 1 down to 0. The model's timestep at step i is 1000 times sigma i.
+  (def shifted-sigmas ((mu f64) (steps i64)) -> f64-vec
+    (if (fx< steps 1)
+      (error "flowmatch: at least one step is needed" steps)
+      (sig-loop mu 0 steps (f64-vec-make (fx+ steps 1) 0.0))))
+
+  (def- step-loop ((x f32-vec) (v f32-vec) (d f64) (i i64) (n i64) (out !f32-vec)) -> f32-vec
+    (if (fx>= i n)
+      out
+      (step-loop x v d (fx+ i 1) n
+                 (f32-vec-set out i (f64+ (f32-vec-ref x i) (f64* d (f32-vec-ref v i)))))))
+
+  ;; One Euler step from sigma `from` to sigma `to`: x + (to - from) * velocity.
+  (def euler-step ((x f32-vec) (velocity f32-vec) (from f64) (to f64)) -> f32-vec
+    (let ((n (len x)))
+      (if (fx= n (len velocity))
+        (step-loop x velocity (f64- to from) 0 n (f32-vec-make n 0.0))
+        (error "flowmatch: sample and velocity differ in length" n (len velocity)))))
+
+  (def- emb-loop ((t f64) (half i64) (i i64) (out !f32-vec)) -> f32-vec
+    (if (fx>= i half)
+      out
+      (let* ((a (f64* t (m/exp (f64/ (f64* -9.210340371976184 (f64 i)) (f64 half)))))
+             ((o1 !f32-vec) (f32-vec-set out i (m/cos a))))
+        (emb-loop t half (fx+ i 1) (f32-vec-set o1 (fx+ half i) (m/sin a))))))
+
+  ;; Sinusoidal embedding of a timestep: dim/2 cosines, then dim/2 sines, with periods up to 10000.
+  (def time-embedding ((t f64) (dim i64)) -> f32-vec
+    (if (or (fx< dim 2) (fx= (fxmod dim 2) 1))
+      (error "flowmatch: embedding size must be even" dim)
+      (emb-loop t (fx/ dim 2) 0 (f32-vec-make dim 0.0)))))

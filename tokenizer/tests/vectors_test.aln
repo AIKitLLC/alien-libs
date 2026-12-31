@@ -1,0 +1,46 @@
+;;; tests/vectors_test.aln -- Same ids as Hugging Face `tokenizers` for three small tokenizers, and decoding back.
+;;; vectors/<name>.txt: one case per line, "<text in hex>|<ids separated by spaces>".
+(import tokenizer :as tk)
+(import unicode_norm :as un)
+(import result :as res)
+
+(def- nib ((b i64)) -> i64 (if (fx>= b 97) (fx- b 87) (fx- b 48)))
+(def- unhex ((s str) (i i64) (e i64) (sb !strbuf)) -> str
+  (if (fx>= i e) (strbuf-to-str sb)
+    (unhex s (fx+ i 2) e (strbuf-push-byte! sb (fx+ (fx* 16 (nib (byte s i))) (nib (byte s (fx+ i 1))))))))
+(def- find ((s str) (i i64) (c i64)) -> i64 (if (or (fx>= i (len s)) (fx= (byte s i) c)) i (find s (fx+ i 1) c)))
+(def- join ((xs (list i64)) (sb !strbuf)) -> str
+  (cond ((null xs) (strbuf-to-str sb))
+        ((null (cdr xs)) (strbuf-to-str (strbuf-push-str! sb (str (car xs)))))
+        (t (join (cdr xs) (strbuf-push-str! (strbuf-push-str! sb (str (car xs))) " ")))))
+(def- nfc ((s str)) -> str (match (un/normalize s 0) ((res/Ok r) r) (_ s)))
+
+(def- one ((tok tk/Tokenizer) (name str) (text str) (want str) (norm bool)) -> i64 !io
+  (let* ((ids (tk/tokenizer-encode tok text)) (got (join ids (strbuf-new 64))) (back (tk/tokenizer-decode tok ids)))
+    (if (and (equal got want) (equal back (if norm (nfc text) text)))
+      0
+      (progn (print (cat "[FAIL] " name " \"" text "\" got=" got " want=" want)) 1))))
+
+(def- lines ((tok tk/Tokenizer) (name str) (norm bool) (s str) (i i64) (n i64) (bad i64)) -> (pair i64 i64) !io
+  (if (fx>= i (len s))
+    (cons n bad)
+    (let* ((e (find s i 10)) (b (find s i 124)))
+      (lines tok name norm s (fx+ e 1) (fx+ n 1)
+             (fx+ bad (one tok name (unhex s i b (strbuf-new 64)) (sub s (fx+ b 1) e) norm))))))
+
+(def- run ((name str) (norm bool)) -> i64 (!io !fs-ro)
+  (let* ((tok (tk/tokenizer-from-json (read-file (cat "vectors/" name ".json"))))
+         (r (lines tok name norm (read-file (cat "vectors/" name ".txt")) 0 0 0)))
+    (progn (print (cat name ": " (str (car r)) " cases, " (str (cdr r)) " wrong"))
+           (if (fx< (car r) 100) (error "tokenizer: vectors are missing" name) (cdr r)))))
+
+;; A Split regex this package does not know must be refused, not approximated.
+(def- unknown-refused? () -> bool !try
+  (not (eq (at (xa-try (lambda () -> i64
+    (tk/tokenizer-vocab-size
+      (tk/tokenizer-from-json
+        "{\"model\":{\"type\":\"BPE\",\"vocab\":{\"a\":0},\"merges\":[]},\"pre_tokenizer\":{\"type\":\"Split\",\"pattern\":{\"Regex\":\"x+\"}}}")))) 0) 'ok)))
+
+(def xa-cli-main () -> i64 (!io !fs-ro !try)
+  (let ((bad (fx+ (fx+ (run "gpt2" nil) (run "qwen" t)) (fx+ (run "llama3" nil) (if (unknown-refused?) 0 1)))))
+    (if (fx= bad 0) (progn (print "[PASS] tokenizer") 0) (error "tokenizer: tests failed" bad))))

@@ -1,0 +1,29 @@
+;;; tests/rope_test.aln -- Values from mflux 0.18 (Flux2PosEmbed, axes 32/32/32/32, theta 2000) and hand-made grids.
+(import rope :as r)
+(def- eq ((what str) (got i64) (want i64)) -> i64 !io
+  (if (fx= got want) 0 (progn (print (cat "[FAIL] " what " got=" (str got) " want=" (str want))) 1)))
+(def- yes ((what str) (ok bool)) -> i64 !io (if ok 0 (progn (print (cat "[FAIL] " what)) 1)))
+(def- near ((what str) (got f64) (want f64) (tol f64)) -> i64 !io
+  (if (not (f64> (if (f64< got want) (f64- want got) (f64- got want)) tol)) 0 (progn (print (cat "[FAIL] " what " got=" (str got) " want=" (str want))) 1)))
+(def- sum ((xs (list i64)) (a i64)) -> i64 (if (null xs) a (sum (cdr xs) (fx+ a (car xs)))))
+(def- axes () -> (list i64) (list 32 32 32 32))
+(def- ids () -> i64-vec (i64-vec-from-list (list 10 31 17 0 0 0 0 511)))
+(def- cs ((row i64) (c i64) (co f64) (si f64)) -> i64 !io
+  (let ((tb (r/tables (ids) (axes) 2000.0)) (k (fx+ (fx* row 64) c)))
+    (fx+ (near (cat "cos " (str k)) (f32-vec-ref (r/Rope-cos tb) k) co 0.00003) (near (cat "sin " (str k)) (f32-vec-ref (r/Rope-sin tb) k) si 0.00003))))
+(def- row ((what str) (v i64-vec) (i i64) (a i64) (b i64) (c i64) (d i64)) -> i64 !io
+  (let ((o (fx* i 4)))
+    (yes what (and (fx= (i64-vec-ref v o) a) (fx= (i64-vec-ref v (fx+ o 1)) b) (fx= (i64-vec-ref v (fx+ o 2)) c) (fx= (i64-vec-ref v (fx+ o 3)) d)))))
+(def- all () -> i64 !io
+  (let ((g (r/grid-ids 32 32 0)) (x (r/text-ids 512 4)) (tb (r/tables (ids) (axes) 2000.0)) (one (r/tables (r/text-ids 3 1) (list 128) 1000000.0)))
+  (sum (list
+    (cs 0 0 -0.839072 -0.544021) (cs 0 1 0.997909 -0.064641) (cs 0 16 0.914742 -0.404038) (cs 0 20 -0.076732 -0.997052)
+    (cs 0 32 -0.275163 -0.961397) (cs 0 48 1.0 0.0) (cs 1 48 -0.471679 0.88177) (cs 1 49 -0.894063 -0.447942) (cs 1 63 0.916773 0.399408)
+    (eq "rows" (r/Rope-rows tb) 2) (eq "cols" (r/Rope-cols tb) 64) (eq "one axis cols" (r/Rope-cols one) 64)
+    (near "one axis" (f32-vec-ref (r/Rope-sin one) 128) 0.9092974 0.000001)
+    (row "grid 33" g 33 0 1 1 0) (row "grid last" g 1023 0 31 31 0) (row "text 5" x 5 0 0 0 5)
+    (row "wide grid" (r/grid-ids 2 3 20) 4 20 1 1 0)
+    (row "joined" (r/concat-ids x g) 545 0 1 1 0) (eq "joined size" (len (r/concat-ids x g)) 6144)) 0)))
+(def xa-cli-main () -> i64 !io
+  (let ((bad (all)))
+    (progn (print (if (fx= bad 0) "[PASS] rope" (cat "[FAIL] rope: " (str bad)))) (if (fx= bad 0) 0 (error "rope: tests failed" bad)))))

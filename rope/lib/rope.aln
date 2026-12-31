@@ -1,0 +1,81 @@
+;;; lib/rope.aln -- Rotary position tables for text (one axis) and pictures (several axes), in pure Alien (--caps none).
+;;;
+;;; Each axis owns `dim` channels of a head and turns dim/2 channel pairs by position * theta^(-2k/dim). The tables hold
+;;; one row per token with the cosines (or sines) of all axes side by side, ready to upload to an accelerator.
+
+(module rope
+  (import ml.math_pure :as m)
+  (export Rope Rope-cos Rope-sin Rope-rows Rope-cols
+          tables text-ids grid-ids concat-ids)
+
+  ;; Row-major tables, rows * cols each. cols is half the head size.
+  (struct Rope (cos f32-vec) (sin f32-vec) (rows i64) (cols i64))
+
+  (def- half-sum ((axes (list i64)) (acc i64)) -> i64
+    (cond
+      ((null axes) acc)
+      ((or (fx< (car axes) 2) (fx= (fxmod (car axes) 2) 1)) (error "rope: axis size must be even" (car axes)))
+      (t (half-sum (cdr axes) (fx+ acc (fx/ (car axes) 2))))))
+
+  ;; Angular frequency of every column.
+  (def- freq-loop ((axes (list i64)) (theta f64) (k i64) (col i64) (out !f64-vec)) -> f64-vec
+    (cond
+      ((null axes) out)
+      ((fx>= (fx* 2 k) (car axes)) (freq-loop (cdr axes) theta 0 col out))
+      (t (freq-loop axes theta (fx+ k 1) (fx+ col 1)
+                    (f64-vec-set out col (f64/ 1.0 (m/pow theta (f64/ (f64 (fx* 2 k)) (f64 (car axes))))))))))
+
+  ;; Axis index of every column.
+  (def- axis-loop ((axes (list i64)) (a i64) (k i64) (col i64) (out !i64-vec)) -> i64-vec
+    (cond
+      ((null axes) out)
+      ((fx>= (fx* 2 k) (car axes)) (axis-loop (cdr axes) (fx+ a 1) 0 col out))
+      (t (axis-loop axes a (fx+ k 1) (fx+ col 1) (i64-vec-set out col a)))))
+
+  (def- fill ((ids i64-vec) (na i64) (freq f64-vec) (axis i64-vec) (cols i64) (sine bool)
+              (i i64) (n i64) (out !f32-vec)) -> f32-vec
+    (if (fx>= i n)
+      out
+      (let* ((row (fx/ i cols)) (c (fx- i (fx* row cols)))
+             (x (f64* (f64 (i64-vec-ref ids (fx+ (fx* row na) (i64-vec-ref axis c)))) (f64-vec-ref freq c))))
+        (fill ids na freq axis cols sine (fx+ i 1) n (f32-vec-set out i (if sine (m/sin x) (m/cos x)))))))
+
+  ;; Tables for `ids`, which holds one position per axis for each token (row-major).
+  (def tables ((ids i64-vec) (axes (list i64)) (theta f64)) -> Rope
+    (let ((na (len axes)) (cols (half-sum axes 0)))
+      (if (or (fx= na 0) (not (fx= (fxmod (len ids) na) 0)))
+        (error "rope: ids do not match the axes" (len ids) na)
+        (let* ((rows (fx/ (len ids) na)) (n (fx* rows cols))
+               (freq (freq-loop axes theta 0 0 (f64-vec-make cols 0.0)))
+               (axis (axis-loop axes 0 0 0 (i64-vec-make cols 0))))
+          (make-Rope (fill ids na freq axis cols nil 0 n (f32-vec-make n 0.0))
+                     (fill ids na freq axis cols t 0 n (f32-vec-make n 0.0)) rows cols)))))
+
+  (def- text-loop ((i i64) (n i64) (na i64) (out !i64-vec)) -> i64-vec
+    (if (fx>= i n) out
+      (text-loop (fx+ i 1) n na (i64-vec-set out (fx+ (fx* i na) (fx- na 1)) i))))
+
+  ;; n text tokens: position i on the last of `na` axes, 0 on the others.
+  (def text-ids ((n i64) (na i64)) -> i64-vec (text-loop 0 n na (i64-vec-make (fx* n na) 0)))
+
+  (def- grid-loop ((i i64) (n i64) (w i64) (frame i64) (out !i64-vec)) -> i64-vec
+    (if (fx>= i n)
+      out
+      (let* ((o (fx* i 4)) (y (fx/ i w))
+             ((a !i64-vec) (i64-vec-set out o frame))
+             ((b !i64-vec) (i64-vec-set a (fx+ o 1) y)))
+        (grid-loop (fx+ i 1) n w frame (i64-vec-set b (fx+ o 2) (fx- i (fx* y w)))))))
+
+  ;; h * w image tokens as (frame, row, column, 0), row by row. FLUX.2 uses frame 0 for the picture being drawn and
+  ;; 10, 20, ... for reference pictures.
+  (def grid-ids ((h i64) (w i64) (frame i64)) -> i64-vec
+    (if (or (fx< h 1) (fx< w 1))
+      (error "rope: grid must have at least one cell" h w)
+      (grid-loop 0 (fx* h w) w frame (i64-vec-make (fx* 4 (fx* h w)) 0))))
+
+  (def- copy ((src i64-vec) (i i64) (at i64) (out !i64-vec)) -> !i64-vec
+    (if (fx>= i (len src)) out (copy src (fx+ i 1) at (i64-vec-set out (fx+ at i) (i64-vec-ref src i)))))
+
+  ;; Ids of a, then ids of b.
+  (def concat-ids ((a i64-vec) (b i64-vec)) -> i64-vec
+    (copy b 0 (len a) (copy a 0 0 (i64-vec-make (fx+ (len a) (len b)) 0)))))

@@ -10,7 +10,6 @@ own.
 | [`fbank/`](fbank/) | `alien-fbank` | Kaldi/Whisper log-mel filterbanks, real FFT/STFT, resampler and VAD DSP |
 | [`flowmatch/`](flowmatch/) | `alien-flowmatch` | Flow-matching schedule for few-step image models |
 | [`gaussian/`](gaussian/) | `alien-gaussian` | Repeatable Box-Muller Gaussian noise from a seed (`xoshiro128++`) |
-| [`goap/`](goap/) | `alien-goap` | Bounded 64-bit bitset GOAP A* planner |
 | [`membudget/`](membudget/) | `alien-membudget` | Will a model fit in memory, and how fast can it run at best |
 | [`quant/`](quant/) | `alien-quant` | Weight quantization kernels (`Q4_0`/`Q4_K`, `Q8_0`, `NF4`/`NF4-DQ`) |
 | [`redact/`](redact/) | `alien-redact` | Masks credentials and personal data in free text |

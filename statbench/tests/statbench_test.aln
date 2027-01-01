@@ -1,0 +1,127 @@
+;;; tests/statbench_test.aln -- Deterministic Statistical Benchmark Test Suite
+
+(import statbench :as sb)
+
+(def- check ((label str) (ok bool)) -> i64 !io
+  (if ok
+    (progn (print (cat "[PASS] " label)) 1)
+    (progn (print (cat "[FAIL] " label)) 0)))
+
+(def- all-ok ((xs (list bool))) -> bool
+  (cond
+    ((null xs) t)
+    ((car xs) (all-ok (cdr xs)))
+    (t nil)))
+
+(def- err-i? ((r (or (tuple 'ok i64) (tuple 'err str)))) -> bool
+  (not (equal (at r 0) 'ok)))
+
+(def- abs-f64 ((x f64)) -> f64
+  (if (f64< x 0.0) (f64- 0.0 x) x))
+
+(def- approx? ((a f64) (b f64) (tol f64)) -> bool
+  (and (sb/sb-finite? a) (sb/sb-finite? b) (not (f64> (abs-f64 (f64- a b)) tol))))
+
+(def- list->f64-vec-loop ((xs (list f64)) (i i64) (out !f64-vec)) -> f64-vec
+  (if (null xs)
+    out
+    (list->f64-vec-loop (cdr xs) (fx+ i 1) (f64-vec-set out i (car xs)))))
+
+(def- list->f64-vec ((xs (list f64))) -> f64-vec
+  (list->f64-vec-loop xs 0 (f64-vec-make (len xs) 0.0)))
+
+(def- test-sort-and-summary () -> i64 !io
+  (let* ((xs (list->f64-vec (list 9.0 1.0 5.0 3.0 7.0 2.0 8.0 4.0 6.0 10.0)))
+         (s (sb/sb-sort-f64 xs))
+         (st (sb/sb-summarize xs))
+         (s1 (sb/sb-summarize (list->f64-vec (list 42.0))))
+         (q0 (sb/sb-quantile s 0.0))
+         (q1 (sb/sb-quantile s 1.0))
+         (ok (all-ok (list (fx= (sb/SB-MAX-RESAMPLES) 100000)
+                           (approx? (f64-vec-ref s 0) 1.0 1e-12)
+                           (approx? (f64-vec-ref s 9) 10.0 1e-12)
+                           (fx= (sb/SummaryStats-n st) 10)
+                           (approx? (sb/SummaryStats-mean st) 5.5 1e-12)
+                           (approx? (sb/SummaryStats-median st) 5.5 1e-12)
+                           (approx? (sb/SummaryStats-p50 st) 5.5 1e-12)
+                           (approx? (sb/SummaryStats-p95 st) 9.55 1e-12)
+                           (approx? (sb/SummaryStats-p99 st) 9.91 1e-12)
+                           (approx? (sb/SummaryStats-min-val st) 1.0 1e-12)
+                           (approx? (sb/SummaryStats-max-val st) 10.0 1e-12)
+                           (approx? q0 1.0 1e-12)
+                           (approx? q1 10.0 1e-12)
+                           (approx? (sb/SummaryStats-median s1) 42.0 1e-12)))))
+    (check "1. heapsort, quantiles (q=0, p50, p95, p99, q=1) & SummaryStats" ok)))
+
+(def- test-bootstrap-and-perm () -> i64 !io
+  (let* (;; Clear positive effect: b = a + ~10.0 across 12 pairs
+         (a (list->f64-vec (list 10.0 11.0 12.0 13.0 14.0 15.0 16.0 17.0 18.0 19.0 20.0 21.0)))
+         (b (list->f64-vec (list 20.2 20.8 22.1 23.0 24.3 24.7 26.2 27.1 27.9 29.2 30.1 30.9)))
+         ;; Null effect: identical pairs
+         (ci1 (sb/sb-paired-bootstrap-ci a b 2000 0.05 (u64 42)))
+         (ci2 (sb/sb-paired-bootstrap-ci a b 2000 0.05 (u64 42)))
+         (p-sig (sb/sb-sign-flip-pvalue a b 4000 (u64 42)))
+         (p-sig2 (sb/sb-sign-flip-pvalue a b 4000 (u64 42)))
+         (p-null (sb/sb-sign-flip-pvalue a a 1000 (u64 99)))
+         ;; Exact boundary n=1, resamples=1, perms=1
+         (s1a (list->f64-vec (list 1.0)))
+         (s1b (list->f64-vec (list 3.0)))
+         (ci-1 (sb/sb-paired-bootstrap-ci s1a s1b 1 0.05 (u64 7)))
+         (p-1 (sb/sb-sign-flip-pvalue s1a s1b 1 (u64 7)))
+         (ok (all-ok (list ;; Determinism across identical seeds
+                           (approx? (sb/BootstrapCi-mean-diff ci1) (sb/BootstrapCi-mean-diff ci2) 1e-15)
+                           (approx? (sb/BootstrapCi-ci-lo ci1) (sb/BootstrapCi-ci-lo ci2) 1e-15)
+                           (approx? (sb/BootstrapCi-ci-hi ci1) (sb/BootstrapCi-ci-hi ci2) 1e-15)
+                           (fx= (sb/BootstrapCi-resamples ci1) 2000)
+                           ;; CI tightly brackets ~10.04 and excludes 0
+                           (f64> (sb/BootstrapCi-ci-lo ci1) 9.5)
+                           (f64< (sb/BootstrapCi-ci-hi ci1) 10.5)
+                           (f64< (sb/BootstrapCi-ci-lo ci1) (sb/BootstrapCi-mean-diff ci1))
+                           (f64> (sb/BootstrapCi-ci-hi ci1) (sb/BootstrapCi-mean-diff ci1))
+                           ;; Permutation test: significant effect -> p < 0.01; null -> p == 1.0
+                           (approx? (sb/PermTestResult-p-value p-sig) (sb/PermTestResult-p-value p-sig2) 1e-15)
+                           (f64< (sb/PermTestResult-p-value p-sig) 0.01)
+                           (fx= (sb/PermTestResult-perms p-sig) 4000)
+                           (approx? (sb/PermTestResult-obs-mean-diff p-null) 0.0 1e-15)
+                           (approx? (sb/PermTestResult-p-value p-null) 1.0 1e-12)
+                           (fx= (sb/PermTestResult-extreme-count p-null) 1000)
+                           (approx? (sb/BootstrapCi-mean-diff ci-1) 2.0 1e-12)
+                           (fx= (sb/PermTestResult-perms p-1) 1)))))
+    (check "2. deterministic paired bootstrap CI & sign-flip permutation p-value" ok)))
+
+(def- test-fail-closed () -> i64 (!io !try)
+  (let* ((nan (f64/ 0.0 0.0))
+         (inf (f64/ 1.0 0.0))
+         (empty (f64-vec-make 0 0.0))
+         (v1 (list->f64-vec (list 1.0 2.0)))
+         (v3 (list->f64-vec (list 1.0 2.0 3.0)))
+         (vnan (list->f64-vec (list 1.0 nan)))
+         (vinf (list->f64-vec (list 1.0 inf)))
+         (ok (all-ok
+              (list (err-i? (xa-try (lambda () -> i64 (let ((_ (sb/sb-sort-f64 empty))) 0))))
+                    (err-i? (xa-try (lambda () -> i64 (let ((_ (sb/sb-sort-f64 vnan))) 0))))
+                    (err-i? (xa-try (lambda () -> i64 (let ((_ (sb/sb-sort-f64 vinf))) 0))))
+                    (err-i? (xa-try (lambda () -> i64 (let ((_ (sb/sb-quantile empty 0.5))) 0))))
+                    (err-i? (xa-try (lambda () -> i64 (let ((_ (sb/sb-quantile v1 -0.01))) 0))))
+                    (err-i? (xa-try (lambda () -> i64 (let ((_ (sb/sb-quantile v1 1.01))) 0))))
+                    (err-i? (xa-try (lambda () -> i64 (let ((_ (sb/sb-quantile v1 nan))) 0))))
+                    (err-i? (xa-try (lambda () -> i64 (let ((_ (sb/sb-paired-bootstrap-ci empty empty 10 0.05 (u64 1)))) 0))))
+                    (err-i? (xa-try (lambda () -> i64 (let ((_ (sb/sb-paired-bootstrap-ci v1 v3 10 0.05 (u64 1)))) 0))))
+                    (err-i? (xa-try (lambda () -> i64 (let ((_ (sb/sb-paired-bootstrap-ci v1 vnan 10 0.05 (u64 1)))) 0))))
+                    (err-i? (xa-try (lambda () -> i64 (let ((_ (sb/sb-paired-bootstrap-ci vnan v1 10 0.05 (u64 1)))) 0))))
+                    (err-i? (xa-try (lambda () -> i64 (let ((_ (sb/sb-paired-bootstrap-ci v1 v1 0 0.05 (u64 1)))) 0))))
+                    (err-i? (xa-try (lambda () -> i64 (let ((_ (sb/sb-paired-bootstrap-ci v1 v1 100001 0.05 (u64 1)))) 0))))
+                    (err-i? (xa-try (lambda () -> i64 (let ((_ (sb/sb-paired-bootstrap-ci v1 v1 10 0.0 (u64 1)))) 0))))
+                    (err-i? (xa-try (lambda () -> i64 (let ((_ (sb/sb-paired-bootstrap-ci v1 v1 10 1.0 (u64 1)))) 0))))
+                    (err-i? (xa-try (lambda () -> i64 (let ((_ (sb/sb-sign-flip-pvalue v1 v1 0 (u64 1)))) 0))))
+                    (err-i? (xa-try (lambda () -> i64 (let ((_ (sb/sb-sign-flip-pvalue v1 v1 100001 (u64 1)))) 0))))))))
+    (check "3. fail-closed validation (empty, NaN/Inf, len mismatch, bad alpha/resamples/perms)" ok)))
+
+(def xa-cli-main () -> i64 (!io !try)
+  (let* ((_ (print "=== STAT BENCH TEST SUITE ==="))
+         (p1 (test-sort-and-summary))
+         (p2 (test-bootstrap-and-perm))
+         (p3 (test-fail-closed))
+         (passed (fx+ (fx+ p1 p2) p3))
+         (_ (print (cat "SUMMARY: " (str passed) "/3 groups passed"))))
+    (if (fx= passed 3) 0 1)))

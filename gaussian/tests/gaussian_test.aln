@@ -1,0 +1,49 @@
+;;; tests/gaussian_test.aln -- Determinism, symmetry and distribution checks for gaussian.
+
+(import gaussian :as g)
+
+(def- check ((label str) (ok bool)) -> i64 !io
+  (if ok 0 (progn (print (cat "FAIL: " label)) 1)))
+
+(def- sum-f32 ((v f32-vec) (i i64) (n i64) (acc f64)) -> f64
+  (if (fx>= i n) acc (sum-f32 v (fx+ i 1) n (f64+ acc (f32-vec-ref v i)))))
+
+(def- sum-sq ((v f32-vec) (i i64) (n i64) (mean f64) (acc f64)) -> f64
+  (if (fx>= i n) acc
+    (let ((d (f64- (f32-vec-ref v i) mean)))
+      (sum-sq v (fx+ i 1) n mean (f64+ acc (f64* d d))))))
+
+(def- all-finite? ((v f32-vec) (i i64) (n i64)) -> bool
+  (cond
+    ((fx>= i n) t)
+    ((f64= (f64- (f32-vec-ref v i) (f32-vec-ref v i)) 0.0) (all-finite? v (fx+ i 1) n))
+    (t nil)))
+
+(def- eq-vec? ((a f32-vec) (b f32-vec) (i i64) (n i64)) -> bool
+  (cond
+    ((fx>= i n) t)
+    ((f64= (f32-vec-ref a i) (f32-vec-ref b i)) (eq-vec? a b (fx+ i 1) n))
+    (t nil)))
+
+(def- abs-f ((x f64)) -> f64 (if (f64< x 0.0) (f64- 0.0 x) x))
+
+(def xa-cli-main () -> i64 (!io)
+  (let* ((n 20000)
+         (a (g/gaussian 42 n))
+         (b (g/gaussian 42 n))
+         (c (g/gaussian 43 64))
+         (odd (g/gaussian 7 17))
+         (empty (g/gaussian 0 0))
+         (mean (f64/ (sum-f32 a 0 n 0.0) (f64 n)))
+         (var (f64/ (sum-sq a 0 n mean 0.0) (f64 n)))
+         (fails (fx+ (check "len even" (fx= (f32-vec-len a) n))
+                (fx+ (check "len odd" (fx= (f32-vec-len odd) 17))
+                (fx+ (check "len zero" (fx= (f32-vec-len empty) 0))
+                (fx+ (check "all finite" (all-finite? a 0 n))
+                (fx+ (check "repeatable same seed" (eq-vec? a b 0 n))
+                (fx+ (check "distinct seeds differ" (not (eq-vec? a c 0 64)))
+                (fx+ (check "mean near 0" (f64< (abs-f mean) 0.03))
+                     (check "variance near 1" (f64< (abs-f (f64- var 1.0)) 0.05)))))))))))
+    (if (fx= fails 0)
+      (progn (print "[PASS] gaussian") 0)
+      (progn (print (cat "[FAIL] gaussian: " (str fails) " checks failed")) 1))))

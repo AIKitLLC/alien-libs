@@ -1,0 +1,367 @@
+;;; tests/goap_test.aln -- Pure-Alien GOAP A* Planner Test Suite
+;;;
+;;; Verifies:
+;;;   1. Constants, IEEE-754 finiteness, 64-bit gp-bit & SWAR gp-popcount (bits 0..63).
+;;;   2. Goal satisfaction, action applicability, action application (add/del masks).
+;;;   3. Fail-closed validation: NaN/Inf/negative cost, invalid masks, bad bounds, duplicate IDs.
+;;;   4. Admissible heuristic (gp-min-cost-per-bit, gp-heuristic) & step-by-step admissibility.
+;;;   5. Optimality (diamond graph, re-opening / better-g path, zero-cost actions).
+;;;   6. Deterministic tie-breaking by lowest action-id (independent of input action order).
+;;;   7. Cycles, self-loops, dead-ends, depth limits, budget exhaustion (PlanBudgetExceeded).
+;;;   8. High-bit (bits 32..63) state planning, buffer/hash-table growth, and 64-action scale.
+
+(import goap :as gp)
+
+(def- check ((label str) (ok bool)) -> i64 !io
+  (if ok
+    (progn (print (cat "[PASS] " label)) 1)
+    (progn (print (cat "[FAIL] " label)) 0)))
+
+(def- all-ok ((xs (list bool))) -> bool
+  (cond
+    ((null xs) t)
+    ((car xs) (all-ok (cdr xs)))
+    (t nil)))
+
+(def- err-i? ((r (or (tuple 'ok i64) (tuple 'err str)))) -> bool
+  (not (equal (at r 0) 'ok)))
+
+(def- abs-f64 ((x f64)) -> f64
+  (if (f64< x 0.0) (f64- 0.0 x) x))
+
+(def- approx? ((a f64) (b f64) (tol f64)) -> bool
+  (and (gp/gp-finite? a) (gp/gp-finite? b) (not (f64> (abs-f64 (f64- a b)) tol))))
+
+(def- status-tag ((st gp/PlanStatus)) -> i64
+  (match st
+    ((gp/PlanFound) 1)
+    ((gp/PlanAlreadySatisfied) 2)
+    ((gp/PlanNotFound) 3)
+    ((gp/PlanBudgetExceeded) 4)))
+
+(def- i64-vec-eq-list? ((v &i64-vec) (xs (list i64)) (i i64)) -> bool
+  (cond
+    ((and (null xs) (fx= i (i64-vec-len v))) t)
+    ((or (null xs) (fx>= i (i64-vec-len v))) nil)
+    ((fx= (i64-vec-ref v i) (car xs)) (i64-vec-eq-list? v (cdr xs) (fx+ i 1)))
+    (t nil)))
+
+;; ---- 1. Constants & Bitset Primitives ----
+
+(def- test-primitives () -> i64 (!io !try)
+  (let* ((nan (f64/ 0.0 0.0))
+         (pinf (f64/ 1.0 0.0))
+         (ninf (f64/ -1.0 0.0))
+         (b0 (gp/gp-bit 0))
+         (b31 (gp/gp-bit 31))
+         (b32 (gp/gp-bit 32))
+         (b63 (gp/gp-bit 63))
+         (all1 (u64-not (u64 0)))
+         (alt1 (u64 6148914691236517205))
+         (ok-const (all-ok (list (fx= (gp/GP-MAX-ACTIONS) 64)
+                                 (fx= (gp/GP-MAX-DEPTH) 16)
+                                 (fx= (gp/GP-MAX-EXPANSIONS) 512)
+                                 (fx= (gp/GP-MAX-FACTS) 64))))
+         (ok-fin (all-ok (list (gp/gp-finite? 0.0)
+                               (gp/gp-finite? -0.0)
+                               (gp/gp-finite? 12345.678)
+                               (not (gp/gp-finite? nan))
+                               (not (gp/gp-finite? pinf))
+                               (not (gp/gp-finite? ninf)))))
+         (ok-pop (all-ok (list (fx= (gp/gp-popcount (u64 0)) 0)
+                               (fx= (gp/gp-popcount b0) 1)
+                               (fx= (gp/gp-popcount b31) 1)
+                               (fx= (gp/gp-popcount b32) 1)
+                               (fx= (gp/gp-popcount b63) 1)
+                               (fx= (gp/gp-popcount (u64-or b0 b63)) 2)
+                               (fx= (gp/gp-popcount alt1) 32)
+                               (fx= (gp/gp-popcount all1) 64))))
+         (ok-bit-err (all-ok (list (err-i? (xa-try (lambda () -> i64 (let ((_ (gp/gp-bit -1))) 0))))
+                                   (err-i? (xa-try (lambda () -> i64 (let ((_ (gp/gp-bit 64))) 0)))))))
+         (a1 (gp/gp-make-action 7 (u64-or b0 b63) b63 b32 b63 1.5))
+         (s0 b63)
+         (s1 (gp/gp-apply-action s0 a1))
+         (ok-ops (all-ok (list (gp/gp-action-applicable? s0 a1)
+                               (not (gp/gp-action-applicable? (u64 0) a1))
+                               (not (gp/gp-action-applicable? (u64-or b0 b63) a1))
+                               (u64= s1 b32)
+                               (gp/gp-goal-satisfied? s1 (gp/gp-make-goal (u64-or b32 b63) b32))
+                               (not (gp/gp-goal-satisfied? s0 (gp/gp-make-goal b32 b32)))))))
+    (check "1. constants, finiteness, 64-bit bitset & SWAR popcount"
+           (and ok-const ok-fin ok-pop ok-bit-err ok-ops))))
+
+;; ---- 2. Fail-Closed Validation ----
+
+(def- build-n-actions ((i i64) (n i64) (out (vec gp/GoapAction))) -> (vec gp/GoapAction)
+  (if (fx>= i n)
+    out
+    (let ((bit (gp/gp-bit (fxand i 63))))
+      (build-n-actions (fx+ i 1) n
+                       (vec-set out i (gp/gp-make-action i (u64 0) (u64 0) bit (u64 0) 1.0))))))
+
+(def- test-fail-closed () -> i64 (!io !try)
+  (let* ((nan (f64/ 0.0 0.0))
+         (pinf (f64/ 1.0 0.0))
+         (ninf (f64/ -1.0 0.0))
+         (b0 (gp/gp-bit 0))
+         (b1 (gp/gp-bit 1))
+         (cfg (gp/gp-make-config 8 64))
+         (goal (gp/gp-make-goal b0 b0))
+         (a0 (gp/gp-make-action 0 (u64 0) (u64 0) b0 (u64 0) 1.0))
+         (too-many (build-n-actions 0 65 (vec-make 65 a0)))
+         (dups (vec (gp/gp-make-action 5 (u64 0) (u64 0) b0 (u64 0) 1.0)
+                    (gp/gp-make-action 5 (u64 0) (u64 0) b1 (u64 0) 2.0)))
+         (ok-act (all-ok
+                  (list (err-i? (xa-try (lambda () -> i64 (let ((_ (gp/gp-make-action -1 (u64 0) (u64 0) b0 (u64 0) 1.0))) 0))))
+                        (err-i? (xa-try (lambda () -> i64 (let ((_ (gp/gp-make-action 0 b0 b1 b0 (u64 0) 1.0))) 0))))
+                        (err-i? (xa-try (lambda () -> i64 (let ((_ (gp/gp-make-action 0 (u64 0) (u64 0) b0 b0 1.0))) 0))))
+                        (err-i? (xa-try (lambda () -> i64 (let ((_ (gp/gp-make-action 0 (u64 0) (u64 0) b0 (u64 0) -0.01))) 0))))
+                        (err-i? (xa-try (lambda () -> i64 (let ((_ (gp/gp-make-action 0 (u64 0) (u64 0) b0 (u64 0) nan))) 0))))
+                        (err-i? (xa-try (lambda () -> i64 (let ((_ (gp/gp-make-action 0 (u64 0) (u64 0) b0 (u64 0) pinf))) 0))))
+                        (err-i? (xa-try (lambda () -> i64 (let ((_ (gp/gp-make-action 0 (u64 0) (u64 0) b0 (u64 0) ninf))) 0)))))))
+         (ok-goal (err-i? (xa-try (lambda () -> i64 (let ((_ (gp/gp-make-goal b0 (u64-or b0 b1)))) 0)))))
+         (ok-cfg (all-ok
+                  (list (fx= (gp/GoapConfig-max-depth (gp/gp-make-config 1 1)) 1)
+                        (fx= (gp/GoapConfig-max-expansions (gp/gp-make-config 1 1)) 1)
+                        (fx= (gp/GoapConfig-max-depth (gp/gp-make-config 16 512)) 16)
+                        (err-i? (xa-try (lambda () -> i64 (let ((_ (gp/gp-make-config 0 10))) 0))))
+                        (err-i? (xa-try (lambda () -> i64 (let ((_ (gp/gp-make-config 17 10))) 0))))
+                        (err-i? (xa-try (lambda () -> i64 (let ((_ (gp/gp-make-config 8 0))) 0))))
+                        (err-i? (xa-try (lambda () -> i64 (let ((_ (gp/gp-make-config 8 513))) 0)))))))
+         (ok-plan (all-ok
+                   (list (err-i? (xa-try (lambda () -> i64 (let ((_ (gp/gp-plan (u64 0) goal too-many cfg))) 0))))
+                         (err-i? (xa-try (lambda () -> i64 (let ((_ (gp/gp-plan (u64 0) goal dups cfg))) 0))))
+                         ;; Raw invalid struct passed directly to gp-plan must still fail closed
+                         (err-i? (xa-try (lambda () -> i64 (let ((_ (gp/gp-plan (u64 0) (gp/make-GoapGoal b0 b1) (vec a0) cfg))) 0))))
+                         (err-i? (xa-try (lambda () -> i64 (let ((_ (gp/gp-plan (u64 0) goal (vec a0) (gp/make-GoapConfig 0 10)))) 0))))
+                         (err-i? (xa-try (lambda () -> i64 (let ((_ (gp/gp-plan (u64 0) goal
+                                                                                (vec (gp/make-GoapAction 0 (u64 0) (u64 0) b0 (u64 0) nan))
+                                                                                cfg))) 0))))))))
+    (check "2. fail-closed validation (NaN/Inf/neg-cost, masks, bounds, dup IDs)"
+           (and ok-act ok-goal ok-cfg ok-plan))))
+
+;; ---- 3. Admissible Heuristic & Optimality ----
+
+(def- test-heuristic-and-optimality () -> i64 !io
+  (let* ((b0 (gp/gp-bit 0))
+         (b1 (gp/gp-bit 1))
+         (b2 (gp/gp-bit 2))
+         (b3 (gp/gp-bit 3))
+         ;; Action 10: sets b0+b1 (2 bits) for cost 4.0 -> 2.0/bit
+         ;; Action 20: sets b2 (1 bit) for cost 1.5 -> 1.5/bit (min!)
+         ;; Action 30: no-op (0 bits) for cost 0.1 -> ignored for min-cpb
+         (a10 (gp/gp-make-action 10 (u64 0) (u64 0) (u64-or b0 b1) (u64 0) 4.0))
+         (a20 (gp/gp-make-action 20 b0 b0 b2 (u64 0) 1.5))
+         (a30 (gp/gp-make-action 30 (u64 0) (u64 0) (u64 0) (u64 0) 0.1))
+         (acts-h (vec a10 a20 a30))
+         (mcpb (gp/gp-min-cost-per-bit acts-h))
+         (goal-h (gp/gp-make-goal (u64-or (u64-or b0 b1) b2) (u64-or (u64-or b0 b1) b2)))
+         (h0 (gp/gp-heuristic (u64 0) goal-h mcpb))
+         (h1 (gp/gp-heuristic (u64-or b0 b1) goal-h mcpb))
+         (h-done (gp/gp-heuristic (u64-or (u64-or b0 b1) b2) goal-h mcpb))
+         (ok-h (all-ok (list (approx? mcpb 1.5 1e-12)
+                             (approx? h0 4.5 1e-12)    ;; 3 bits * 1.5 = 4.5 <= true optimal 5.5
+                             (approx? h1 1.5 1e-12)    ;; 1 bit * 1.5 = 1.5 <= true remaining 1.5
+                             (approx? h-done 0.0 1e-12)
+                             (approx? (gp/gp-min-cost-per-bit (vec)) 0.0 1e-12)
+                             (approx? (gp/gp-min-cost-per-bit (vec a30)) 0.0 1e-12))))
+         ;; Diamond graph: direct expensive (id=1, cost 5.0) vs 2-step cheap (id=2 cost 1.2 + id=3 cost 1.3 = 2.5)
+         (d1 (gp/gp-make-action 1 (u64 0) (u64 0) b2 (u64 0) 5.0))
+         (d2 (gp/gp-make-action 2 (u64 0) (u64 0) b0 (u64 0) 1.2))
+         (d3 (gp/gp-make-action 3 b0 b0 b2 (u64 0) 1.3))
+         (cfg (gp/gp-make-config 8 128))
+         (res-d (gp/gp-plan (u64 0) (gp/gp-make-goal b2 b2) (vec d1 d2 d3) cfg))
+         (ok-diamond (all-ok (list (fx= (status-tag (gp/PlanResult-status res-d)) 1)
+                                   (i64-vec-eq-list? (gp/PlanResult-actions res-d) (list 2 3) 0)
+                                   (approx? (gp/PlanResult-total-cost res-d) 2.5 1e-12)
+                                   (u64= (gp/PlanResult-final-state res-d) (u64-or b0 b2)))))
+         ;; Better-g re-opening test:
+         ;; Direct 0 -> b1 (cost 10.0), or 0 -> b0 (cost 1.0) -> b1 (del b0, add b1, cost 1.0), then b1 -> b3 (cost 1.0)
+         (r1 (gp/gp-make-action 1 (u64 0) (u64 0) b1 (u64 0) 10.0))
+         (r2 (gp/gp-make-action 2 (u64 0) (u64 0) b0 (u64 0) 1.0))
+         (r3 (gp/gp-make-action 3 b0 b0 b1 b0 1.0))
+         (r4 (gp/gp-make-action 4 b1 b1 b3 (u64 0) 1.0))
+         (res-r (gp/gp-plan (u64 0) (gp/gp-make-goal b3 b3) (vec r1 r2 r3 r4) cfg))
+         (ok-reopen (all-ok (list (fx= (status-tag (gp/PlanResult-status res-r)) 1)
+                                  (i64-vec-eq-list? (gp/PlanResult-actions res-r) (list 2 3 4) 0)
+                                  (approx? (gp/PlanResult-total-cost res-r) 3.0 1e-12)
+                                  (fx= (gp/PlanResult-expansions res-r) 3))))
+         ;; Heap sift-down right-child-better & multi-branch ordering + action-id tie-breaking in heap:
+         ;; 4 branches from 0 to distinct intermediate bits b0..b3, each leading to goal b4=bit4.
+         ;; Branch costs: b0(id=40, 1.0)->b4(id=41, 1.0)=2.0, b1(id=20, 1.0)->b4(id=21, 1.0)=2.0,
+         ;;               b2(id=30, 3.0)->b4(id=31, 1.0)=4.0, b3(id=10, 5.0)->b4(id=11, 1.0)=6.0.
+         ;; In heap after expanding root: b1 (id=20, f=2.0) MUST beat b0 (id=40, f=2.0) by lower action-id!
+         (b4 (gp/gp-bit 4))
+         (hb1 (gp/gp-make-action 40 (u64 0) (u64 0) b0 (u64 0) 1.0))
+         (hb2 (gp/gp-make-action 41 b0 b0 b4 (u64 0) 1.0))
+         (hb3 (gp/gp-make-action 20 (u64 0) (u64 0) b1 (u64 0) 1.0))
+         (hb4 (gp/gp-make-action 21 b1 b1 b4 (u64 0) 1.0))
+         (hb5 (gp/gp-make-action 30 (u64 0) (u64 0) b2 (u64 0) 3.0))
+         (hb6 (gp/gp-make-action 31 b2 b2 b4 (u64 0) 1.0))
+         (hb7 (gp/gp-make-action 10 (u64 0) (u64 0) b3 (u64 0) 5.0))
+         (hb8 (gp/gp-make-action 11 b3 b3 b4 (u64 0) 1.0))
+         (res-hb (gp/gp-plan (u64 0) (gp/gp-make-goal b4 b4)
+                             (vec hb1 hb2 hb3 hb4 hb5 hb6 hb7 hb8) (gp/gp-make-config 4 2)))
+         ;; Right-child-better sift-down test: dead-end cheapest branch (id=20, cost 0.5) is popped first,
+         ;; forcing heap-sift-down where right child (id=30, cost 1.5) beats left child (id=40, cost 3.0)!
+         (rc1 (gp/gp-make-action 10 (u64 0) (u64 0) b3 (u64 0) 5.0))
+         (rc2 (gp/gp-make-action 20 (u64 0) (u64 0) b1 (u64 0) 0.5))
+         (rc3 (gp/gp-make-action 30 (u64 0) (u64 0) b2 (u64 0) 1.5))
+         (rc4 (gp/gp-make-action 31 b2 b2 b4 (u64 0) 1.0))
+         (rc5 (gp/gp-make-action 40 (u64 0) (u64 0) b0 (u64 0) 3.0))
+         (rc6 (gp/gp-make-action 41 b0 b0 b4 (u64 0) 1.0))
+         (res-rc (gp/gp-plan (u64 0) (gp/gp-make-goal b4 b4)
+                             (vec rc1 rc2 rc3 rc4 rc5 rc6) (gp/gp-make-config 4 3)))
+         ;; Same-f, same-g, same-action-id tie-break (exercises node-better? node-id fallback):
+         ;; tb1 sets b0|b3 (id=10), tb2 sets b1|b3 (id=20); tb3 (id=5, pre b3=1 & b2=0 -> add b2);
+         ;; tb4 (id=60, pre b2=1 -> add b4). Both b0|b2|b3|b4 and b1|b2|b3|b4 enter heap via id=60
+         ;; with identical f=3.0, g=3.0; lowest node-id breaks tie -> [10, 5, 60].
+         (tb1 (gp/gp-make-action 10 (u64 0) (u64 0) (u64-or b0 b3) (u64 0) 1.0))
+         (tb2 (gp/gp-make-action 20 (u64 0) (u64 0) (u64-or b1 b3) (u64 0) 1.0))
+         (tb3 (gp/gp-make-action 5 (u64-or b2 b3) b3 b2 (u64 0) 1.0))
+         (tb4 (gp/gp-make-action 60 b2 b2 b4 (u64 0) 1.0))
+         (res-tb (gp/gp-plan (u64 0) (gp/gp-make-goal b4 b4)
+                             (vec tb1 tb2 tb3 tb4) (gp/gp-make-config 4 8)))
+         (ok-heap (all-ok (list (fx= (status-tag (gp/PlanResult-status res-hb)) 1)
+                                (i64-vec-eq-list? (gp/PlanResult-actions res-hb) (list 20 21) 0)
+                                (approx? (gp/PlanResult-total-cost res-hb) 2.0 1e-12)
+                                (fx= (gp/PlanResult-expansions res-hb) 2)
+                                (fx= (status-tag (gp/PlanResult-status res-rc)) 1)
+                                (i64-vec-eq-list? (gp/PlanResult-actions res-rc) (list 30 31) 0)
+                                (approx? (gp/PlanResult-total-cost res-rc) 2.5 1e-12)
+                                (fx= (gp/PlanResult-expansions res-rc) 3)
+                                (fx= (status-tag (gp/PlanResult-status res-tb)) 1)
+                                (i64-vec-eq-list? (gp/PlanResult-actions res-tb) (list 10 5 60) 0)
+                                (approx? (gp/PlanResult-total-cost res-tb) 3.0 1e-12))))
+         ;; Zero-cost action optimality
+         (z1 (gp/gp-make-action 1 (u64 0) (u64 0) b0 (u64 0) 0.0))
+         (z2 (gp/gp-make-action 2 b0 b0 b1 (u64 0) 0.0))
+         (res-z (gp/gp-plan (u64 0) (gp/gp-make-goal b1 b1) (vec z1 z2) cfg))
+         (ok-zero (all-ok (list (fx= (status-tag (gp/PlanResult-status res-z)) 1)
+                                (i64-vec-eq-list? (gp/PlanResult-actions res-z) (list 1 2) 0)
+                                (approx? (gp/PlanResult-total-cost res-z) 0.0 1e-12)))))
+    (check "3. admissible heuristic, diamond optimality, better-g reopen, heap tiebreak & zero-cost"
+           (and ok-h ok-diamond ok-reopen ok-heap ok-zero))))
+
+;; ---- 4. Deterministic Tie-Breaking & Status Variants ----
+
+(def- test-tiebreak-and-statuses () -> i64 !io
+  (let* ((b0 (gp/gp-bit 0))
+         (b1 (gp/gp-bit 1))
+         (b62 (gp/gp-bit 62))
+         (b63 (gp/gp-bit 63))
+         (cfg (gp/gp-make-config 8 64))
+         ;; Already satisfied
+         (res-sat (gp/gp-plan b0 (gp/gp-make-goal b0 b0) (vec) cfg))
+         (ok-sat (all-ok (list (fx= (status-tag (gp/PlanResult-status res-sat)) 2)
+                               (fx= (i64-vec-len (gp/PlanResult-actions res-sat)) 0)
+                               (approx? (gp/PlanResult-total-cost res-sat) 0.0 1e-12)
+                               (fx= (gp/PlanResult-expansions res-sat) 0)
+                               (u64= (gp/PlanResult-final-state res-sat) b0))))
+         ;; Empty actions when goal not satisfied -> PlanNotFound
+         (res-empty (gp/gp-plan (u64 0) (gp/gp-make-goal b0 b0) (vec) cfg))
+         (ok-empty (fx= (status-tag (gp/PlanResult-status res-empty)) 3))
+         ;; Tie-breaking: actions passed in reverse order (id=30, id=10, id=20), all cost 2.0
+         (t30 (gp/gp-make-action 30 (u64 0) (u64 0) b0 (u64 0) 2.0))
+         (t10 (gp/gp-make-action 10 (u64 0) (u64 0) b0 (u64 0) 2.0))
+         (t20 (gp/gp-make-action 20 (u64 0) (u64 0) b0 (u64 0) 2.0))
+         (res-tie1 (gp/gp-plan (u64 0) (gp/gp-make-goal b0 b0) (vec t30 t10 t20) cfg))
+         (res-tie2 (gp/gp-plan (u64 0) (gp/gp-make-goal b0 b0) (vec t20 t30 t10) cfg))
+         (ok-tie (all-ok (list (fx= (status-tag (gp/PlanResult-status res-tie1)) 1)
+                               (i64-vec-eq-list? (gp/PlanResult-actions res-tie1) (list 10) 0)
+                               (i64-vec-eq-list? (gp/PlanResult-actions res-tie2) (list 10) 0))))
+         ;; High-bit planning (bits 62 and 63)
+         (h1 (gp/gp-make-action 1 (u64 0) (u64 0) b62 (u64 0) 1.0))
+         (h2 (gp/gp-make-action 2 b62 b62 b63 b62 2.0))
+         (res-hi (gp/gp-plan (u64 0) (gp/gp-make-goal (u64-or b62 b63) b63) (vec h2 h1) cfg))
+         (ok-hi (all-ok (list (fx= (status-tag (gp/PlanResult-status res-hi)) 1)
+                              (i64-vec-eq-list? (gp/PlanResult-actions res-hi) (list 1 2) 0)
+                              (approx? (gp/PlanResult-total-cost res-hi) 3.0 1e-12)
+                              (u64= (gp/PlanResult-final-state res-hi) b63)))))
+    (check "4. PlanAlreadySatisfied, PlanNotFound, lowest-action-id tiebreak & high bits 62..63"
+           (and ok-sat ok-empty ok-tie ok-hi))))
+
+;; ---- 5. Cycles, Dead-Ends, Depth Limits & Budget Exhaustion ----
+
+(def- test-cycles-depth-budget () -> i64 !io
+  (let* ((b0 (gp/gp-bit 0))
+         (b1 (gp/gp-bit 1))
+         (b2 (gp/gp-bit 2))
+         (b3 (gp/gp-bit 3))
+         (b4 (gp/gp-bit 4))
+         ;; Cycle: 0 <-> b0 <-> b1, unreachable goal b4
+         (c1 (gp/gp-make-action 1 (u64 0) (u64 0) b0 (u64 0) 1.0))
+         (c2 (gp/gp-make-action 2 b0 b0 b1 b0 1.0))
+         (c3 (gp/gp-make-action 3 b1 b1 (u64 0) b1 1.0))
+         (c-noop (gp/gp-make-action 4 (u64 0) (u64 0) (u64 0) (u64 0) 0.5))
+         (res-cyc (gp/gp-plan (u64 0) (gp/gp-make-goal b4 b4)
+                              (vec c1 c2 c3 c-noop) (gp/gp-make-config 16 128)))
+         (ok-cyc (all-ok (list (fx= (status-tag (gp/PlanResult-status res-cyc)) 3)
+                               (fx<= (gp/PlanResult-expansions res-cyc) 4))))
+         ;; 3-step chain: 0 -> b0 -> b1 -> b2
+         (s1 (gp/gp-make-action 1 (u64 0) (u64 0) b0 (u64 0) 1.0))
+         (s2 (gp/gp-make-action 2 b0 b0 b1 (u64 0) 1.0))
+         (s3 (gp/gp-make-action 3 b1 b1 b2 (u64 0) 1.0))
+         (chain (vec s1 s2 s3))
+         (res-d2 (gp/gp-plan (u64 0) (gp/gp-make-goal b2 b2) chain (gp/gp-make-config 2 64)))
+         (res-d3 (gp/gp-plan (u64 0) (gp/gp-make-goal b2 b2) chain (gp/gp-make-config 3 64)))
+         (ok-depth (all-ok (list (fx= (status-tag (gp/PlanResult-status res-d2)) 3)
+                                 (fx= (status-tag (gp/PlanResult-status res-d3)) 1)
+                                 (i64-vec-eq-list? (gp/PlanResult-actions res-d3) (list 1 2 3) 0))))
+         ;; Budget exhaustion: max-expansions=2 on 3-step chain -> PlanBudgetExceeded
+         (res-b2 (gp/gp-plan (u64 0) (gp/gp-make-goal b2 b2) chain (gp/gp-make-config 8 2)))
+         (ok-budget (all-ok (list (fx= (status-tag (gp/PlanResult-status res-b2)) 4)
+                                  (fx= (gp/PlanResult-expansions res-b2) 2)))))
+    (check "5. cycles, dead-ends, depth-limit boundary & PlanBudgetExceeded"
+           (and ok-cyc ok-depth ok-budget))))
+
+;; ---- 6. Buffer/Hash-Table Growth & 64-Action Scale ----
+
+(def- build-toggle-actions ((i i64) (n i64) (out (vec gp/GoapAction))) -> (vec gp/GoapAction)
+  (if (fx>= i n)
+    out
+    (let ((bit (gp/gp-bit i)))
+      (build-toggle-actions (fx+ i 1) n
+                            (vec-set out i (gp/gp-make-action i bit (u64 0) bit (u64 0)
+                                                              (f64+ 1.0 (f64* (f64 i) 0.05))))))))
+
+(def- test-growth-and-64-actions () -> i64 !io
+  (let* ((a0 (gp/gp-make-action 0 (u64 0) (u64 0) (gp/gp-bit 0) (u64 0) 1.0))
+         ;; 16 independent toggle actions -> huge state space (2^16); unreachable bit 63 forces
+         ;; >256 nodes and >256 hash-table entries (exercises pool grow + hash rehash!)
+         (acts16 (build-toggle-actions 0 16 (vec-make 16 a0)))
+         (res-grow (gp/gp-plan (u64 0) (gp/gp-make-goal (gp/gp-bit 63) (gp/gp-bit 63))
+                               acts16 (gp/gp-make-config 8 300)))
+         (ok-grow (all-ok (list (fx= (status-tag (gp/PlanResult-status res-grow)) 4)
+                                (fx= (gp/PlanResult-expansions res-grow) 300))))
+         ;; 64 actions (max GP-MAX-ACTIONS): 4-step chain 0->15->31->63 (cost 1.0 each) + 60 distractors (cost >= 1.5)
+         (acts64-base (build-toggle-actions 0 64 (vec-make 64 a0)))
+         (acts64-1 (vec-set acts64-base 0 (gp/gp-make-action 0 (u64 0) (u64 0) (gp/gp-bit 0) (u64 0) 1.0)))
+         (acts64-2 (vec-set acts64-1 15 (gp/gp-make-action 15 (gp/gp-bit 0) (gp/gp-bit 0) (gp/gp-bit 15) (u64 0) 1.0)))
+         (acts64-3 (vec-set acts64-2 31 (gp/gp-make-action 31 (gp/gp-bit 15) (gp/gp-bit 15) (gp/gp-bit 31) (u64 0) 1.0)))
+         (acts64 (vec-set acts64-3 63 (gp/gp-make-action 63 (gp/gp-bit 31) (gp/gp-bit 31) (gp/gp-bit 63) (u64 0) 1.0)))
+         (gmask (u64-or (u64-or (gp/gp-bit 0) (gp/gp-bit 15))
+                        (u64-or (gp/gp-bit 31) (gp/gp-bit 63))))
+         (res64 (gp/gp-plan (u64 0) (gp/gp-make-goal gmask gmask)
+                            acts64 (gp/gp-make-config 16 512)))
+         (ok64 (all-ok (list (fx= (status-tag (gp/PlanResult-status res64)) 1)
+                             (i64-vec-eq-list? (gp/PlanResult-actions res64) (list 0 15 31 63) 0)
+                             (approx? (gp/PlanResult-total-cost res64) 4.0 1e-11)
+                             (u64= (gp/PlanResult-final-state res64) gmask)))))
+    (check "6. pool/hash-table dynamic growth & 64-action optimal planning"
+           (and ok-grow ok64))))
+
+;; ---- Entrypoint ----
+
+(def xa-cli-main () -> i64 (!io !try)
+  (let* ((_ (print "=== GOAP A* PLANNER TEST SUITE ==="))
+         (p1 (test-primitives))
+         (p2 (test-fail-closed))
+         (p3 (test-heuristic-and-optimality))
+         (p4 (test-tiebreak-and-statuses))
+         (p5 (test-cycles-depth-budget))
+         (p6 (test-growth-and-64-actions))
+         (passed (fx+ (fx+ (fx+ p1 p2) (fx+ p3 p4)) (fx+ p5 p6)))
+         (total 6)
+         (_ (print (cat "SUMMARY: " (str passed) "/" (str total) " groups passed"))))
+    (if (fx= passed total) 0 1)))

@@ -1,0 +1,150 @@
+;;; lib/fbank/resample.aln -- Windowed-sinc resampler (Hann, 16 zero crossings) and polyphase wrapper.
+;;; Pure (--strict-types --caps none) conversion supporting 1..768 kHz -> 16 kHz conversion.
+
+(module fbank.resample
+  (export resample-to-16k resample-poly)
+
+  (import result :as res)
+  (import ml.math_pure :as mp)
+  (import num.dsp :as nd)
+  (import fbank.math :as am)
+
+  ;; Greatest common divisor via Euclid's algorithm for reducing rational resampling factors.
+  (def- gcd-i64 ((a i64) (b i64)) -> i64
+    (requires (and (> a 0) (>= b 0)))
+    (ensures (> result 0))
+    (decreases b)
+    (if (fx= b 0) a (gcd-i64 b (fxmod a b))))
+
+  ;; Converts an f32-vec into a freshly allocated f64-vec for num.dsp interop.
+  (def- f32v->f64v ((src f32-vec) (dst !f64-vec) (i i64) (n i64)) -> f64-vec
+    (requires (and (>= i 0) (<= i n) (<= n (f32-vec-len src))))
+    (decreases (- n i))
+    (if (fx>= i n) dst
+      (f32v->f64v src (f64-vec-set dst i (f32-vec-ref src i)) (fx+ i 1) n)))
+
+  ;; Converts an f64-vec back to an f32-vec with IEEE-754 binary32 rounding.
+  (def- f64v->f32v ((src f64-vec) (dst !f32-vec) (i i64) (n i64)) -> f32-vec
+    (requires (and (>= i 0) (<= i n) (<= n (f64-vec-len src))))
+    (decreases (- n i))
+    (if (fx>= i n) dst
+      (f64v->f32v src (f32-vec-set dst i (f32-round (f64-vec-ref src i))) (fx+ i 1) n)))
+
+  ;; Computes unnormalized Hann-windowed sinc weights for one fractional phase.
+  (def- fill-sinc-raw ((w !f64-vec) (j i64) (taps i64) (half i64) (frac f64) (cutoff f64))
+      -> f64-vec
+    (if (fx>= j taps) w
+      (let* ((dist (f64- (f64+ (f64- (f64 j) (f64 half)) 1.0) frac))
+             (x (f64* dist cutoff))
+             (ax (if (f64< x 0.0) (f64- 0.0 x) x))
+             (sinc (if (f64< ax 1.0e-9)
+                     1.0
+                     (let ((px (f64* (am/pi-f64) x)))
+                       (f64/ (mp/sin px) px))))
+             (win-raw (f64+ 0.5 (f64* 0.5 (mp/cos (f64/ (f64* (am/pi-f64) dist) (f64 half))))))
+             (win (if (f64> win-raw 0.0) win-raw 0.0))
+             (wt (f64* sinc win)))
+        (fill-sinc-raw (f64-vec-set w j wt) (fx+ j 1) taps half frac cutoff))))
+
+  ;; Sums tap weights across one phase row for DC unity normalization.
+  (def- sum-f64 ((w f64-vec) (j i64) (taps i64) (acc f64)) -> f64
+    (requires (and (>= j 0) (<= j taps) (<= taps (f64-vec-len w))))
+    (decreases (- taps j))
+    (if (fx>= j taps) acc
+      (sum-f64 w (fx+ j 1) taps (f64+ acc (f64-vec-ref w j)))))
+
+  ;; Normalizes one phase row and stores it as binary32 entries inside the flat table.
+  (def- store-phase-row ((w f64-vec) (tbl !f32-vec) (base i64) (j i64) (taps i64) (inv-norm f64))
+      -> !f32-vec
+    (if (fx>= j taps) tbl
+      (let ((v (f32-round (f64* (f64-vec-ref w j) inv-norm))))
+        (store-phase-row w (f32-vec-set tbl (fx+ base j) v) base (fx+ j 1) taps inv-norm))))
+
+  ;; Builds the full polyphase Hann windowed-sinc coefficient table [phases * taps].
+  (def- build-sinc-table ((tbl !f32-vec) (ph i64) (phases i64) (taps i64) (half i64) (cutoff f64))
+      -> f32-vec
+    (if (fx>= ph phases) tbl
+      (let* ((frac (f64/ (f64 ph) (f64 phases)))
+             (w (fill-sinc-raw (f64-vec-make taps 0.0) 0 taps half frac cutoff))
+             (norm (sum-f64 w 0 taps 0.0))
+             (anorm (if (f64< norm 0.0) (f64- 0.0 norm) norm))
+             (inv (if (f64> anorm 1.0e-12) (f64/ 1.0 norm) 0.0))
+             ((tbl1 !f32-vec) (store-phase-row w tbl (fx* ph taps) 0 taps inv)))
+        (build-sinc-table tbl1 (fx+ ph 1) phases taps half cutoff))))
+
+  ;; Fast interior dot product over full tap support with zero bounds checks per tap.
+  (def- sinc-dot-fast ((pcm f32-vec) (tbl f32-vec) (s0 i64) (t0 i64) (j i64) (taps i64) (acc f64)) -> f64
+    (if (fx>= j taps) acc
+      (let ((p (f32-round (f64* (f32-vec-ref pcm (fx+ s0 j)) (f32-vec-ref tbl (fx+ t0 j))))))
+        (sinc-dot-fast pcm tbl s0 t0 (fx+ j 1) taps (f32-round (f64+ acc p))))))
+
+  ;; Edge dot product dropping out-of-bounds taps and renormalizing over in-bounds weights.
+  (def- sinc-dot-edge ((pcm f32-vec) (n i64) (tbl f32-vec) (start i64) (t0 i64)
+                       (j i64) (taps i64) (acc f64) (norm f64)) -> f64
+    (if (fx>= j taps)
+      (if (f64> (if (f64< norm 0.0) (f64- 0.0 norm) norm) 1.0e-9) (f32-round (f64/ acc norm)) 0.0)
+      (let ((idx (fx+ start j)))
+        (if (and (fx>= idx 0) (fx< idx n))
+          (let* ((w (f32-vec-ref tbl (fx+ t0 j)))
+                 (p (f32-round (f64* w (f32-vec-ref pcm idx)))))
+            (sinc-dot-edge pcm n tbl start t0 (fx+ j 1) taps
+                           (f32-round (f64+ acc p)) (f32-round (f64+ norm w))))
+          (sinc-dot-edge pcm n tbl start t0 (fx+ j 1) taps acc norm)))))
+
+  ;; Evaluates every output sample o in [0, out-len) from the precomputed phase table.
+  (def- resample-loop ((pcm f32-vec) (n i64) (tbl f32-vec) (up i64) (down i64)
+                       (phases i64) (half i64) (taps i64) (out !f32-vec) (o i64) (out-len i64))
+      -> f32-vec
+    (if (fx>= o out-len) out
+      (let* ((pos (fx* o down))
+             (c (fx/ pos up))
+             (rem (fxmod pos up))
+             (ph (fx/ (fx* rem phases) up))
+             (t0 (fx* ph taps))
+             (start (fx+ (fx- c half) 1))
+             (val (if (and (fx>= start 0) (fx<= (fx+ start taps) n))
+                    (sinc-dot-fast pcm tbl start t0 0 taps 0.0)
+                    (sinc-dot-edge pcm n tbl start t0 0 taps 0.0 0.0))))
+        (resample-loop pcm n tbl up down phases half taps (f32-vec-set out o val) (fx+ o 1) out-len))))
+
+  ;; Computes integer ceiling for positive floating-point filter half-width.
+  (def- ceil-pos ((x f64)) -> i64
+    (let ((t-val (f64->int x)))
+      (if (f64> x (f64 t-val)) (fx+ t-val 1) t-val)))
+
+  ;; Resamples mono PCM from src-rate (1000..768000 Hz) to 16 kHz via Hann 16-zero-crossing sinc.
+  (def resample-to-16k ((pcm f32-vec) (src-rate i64)) -> (res/Result f32-vec str)
+    (cond
+      ((or (fx< src-rate 1000) (fx> src-rate 768000))
+       (res/Err "resample: rate out of range"))
+      ((or (fx= src-rate 16000) (fx= (f32-vec-len pcm) 0))
+       (res/Ok pcm))
+      (t (let* ((n (f32-vec-len pcm))
+                (g (gcd-i64 src-rate 16000))
+                (up (fx/ 16000 g))
+                (down (fx/ src-rate g))
+                (ratio (f64/ 16000.0 (f64 src-rate)))
+                (cutoff (if (f64< ratio 1.0) ratio 1.0))
+                (half (ceil-pos (f64/ 16.0 cutoff)))
+                (taps (fx* 2 half))
+                (phases (if (fx< up 4096) up 4096))
+                (out-len (fx/ (fx* n up) down)))
+           (if (fx<= out-len 0)
+             (res/Ok (f32-vec-make 0 0.0))
+             (let ((tbl (build-sinc-table (f32-vec-make (fx* phases taps) 0.0)
+                                          0 phases taps half cutoff)))
+               (res/Ok (resample-loop pcm n tbl up down phases half taps
+                                      (f32-vec-make out-len 0.0) 0 out-len))))))))
+
+  ;; High-quality rational Kaiser polyphase resampler delegating directly to num.dsp.
+  (def resample-poly ((pcm f32-vec) (up i64) (down i64) (beta f64)) -> (res/Result f32-vec str)
+    (let ((n (f32-vec-len pcm)))
+      (cond
+        ((or (fx< up 1) (fx< down 1)) (res/Err "resample: up and down must be >= 1"))
+        ((fx= n 0) (res/Ok (f32-vec-make 0 0.0)))
+        (t (let ((x64 (f32v->f64v pcm (f64-vec-make n 0.0) 0 n)))
+             (match (nd/dsp-resample-poly-kaiser x64 up down 16 beta)
+               ((res/Err e) (res/Err e))
+               ((res/Ok y64)
+                (let ((m (f64-vec-len y64)))
+                  (res/Ok (f64v->f32v y64 (f32-vec-make m 0.0) 0 m)))))))))))

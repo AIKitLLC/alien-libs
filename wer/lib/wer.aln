@@ -1,0 +1,522 @@
+;;; lib/wer.aln -- Pure speech evaluation metrics (WER, CER, RTFx, CI).
+;;; OWSM/NeMo exact S/D/I edit ops, timestamp MAE/RMSE, hallucination rate, bootstrap CI.
+
+(module wer
+  (import result :as res)
+  (export EditCounts make-editcounts
+          editcounts-subs editcounts-dels editcounts-ins editcounts-ref-len editcounts-hyp-len
+          CorpusStats make-corpusstats
+          corpusstats-micro-rate corpusstats-macro-rate
+          corpusstats-total-subs corpusstats-total-dels corpusstats-total-ins
+          corpusstats-total-ref corpusstats-total-hyp corpusstats-n-utts
+          TimestampStats make-timestampstats
+          timestampstats-mae-s timestampstats-rmse-s timestampstats-max-err-s timestampstats-n-words
+          BootstrapCI make-bootstrapci
+          bootstrapci-mean-diff bootstrapci-ci-lo bootstrapci-ci-hi bootstrapci-n-resamples
+          MAX-SEQ-LEN MAX-DP-CELLS MAX-RESAMPLES
+          tokenize-words tokenize-utf8-chars
+          token-edit-counts word-edit-counts char-edit-counts
+          edit-rate wer cer corpus-aggregate rtfx timestamp-errors
+          insertion-hallucination-p hallucination-rate paired-bootstrap-ci)
+
+
+  ;; ---- Private pure helpers (no external codec dependency) ----
+
+  (def- MAX-SAFE-FX () -> i64 1152921504606846975)
+
+  (def- checked-mul ((a i64) (b i64)) -> (res/Option i64)
+    (cond
+      ((or (fx< a 0) (fx< b 0)) (res/None))
+      ((or (fx= a 0) (fx= b 0)) (res/Some 0))
+      ((fx> a (fx/ (MAX-SAFE-FX) b)) (res/None))
+      (t (res/Some (fx* a b)))))
+
+  (def- f64-finite-p ((x f64)) -> bool
+    (f64= (f64- x x) 0.0))
+
+  (def- utf8-cont-p ((b i64)) -> bool
+    (fx= (fxand b 192) 128))
+
+  (def- utf8-valid-loop ((s str) (i i64) (n i64)) -> bool
+    (if (fx>= i n)
+      t
+      (let ((b0 (byte s i)))
+        (cond
+          ((fx< b0 128) (utf8-valid-loop s (fx+ i 1) n))
+          ((and (fx>= b0 194) (fx<= b0 223))
+           (if (and (fx<= (fx+ i 2) n) (utf8-cont-p (byte s (fx+ i 1))))
+             (utf8-valid-loop s (fx+ i 2) n)
+             nil))
+          ((and (fx>= b0 224) (fx<= b0 239))
+           (if (fx> (fx+ i 3) n)
+             nil
+             (let* ((b1 (byte s (fx+ i 1)))
+                    (b2 (byte s (fx+ i 2)))
+                    (lo (if (fx= b0 224) 160 128))
+                    (hi (if (fx= b0 237) 159 191)))
+               (if (and (fx>= b1 lo) (fx<= b1 hi) (utf8-cont-p b2))
+                 (utf8-valid-loop s (fx+ i 3) n)
+                 nil))))
+          ((and (fx>= b0 240) (fx<= b0 244))
+           (if (fx> (fx+ i 4) n)
+             nil
+             (let* ((b1 (byte s (fx+ i 1)))
+                    (b2 (byte s (fx+ i 2)))
+                    (b3 (byte s (fx+ i 3)))
+                    (lo (if (fx= b0 240) 144 128))
+                    (hi (if (fx= b0 244) 143 191)))
+               (if (and (fx>= b1 lo) (fx<= b1 hi) (utf8-cont-p b2) (utf8-cont-p b3))
+                 (utf8-valid-loop s (fx+ i 4) n)
+                 nil))))
+          (t nil)))))
+
+  (def- utf8-valid-p ((s str)) -> bool
+    (utf8-valid-loop s 0 (len s)))
+
+  (def- (fill-vec-loop a) ((xs (list a)) (dst (!vec a)) (i i64)) -> (vec a)
+    (if (null xs) dst (fill-vec-loop (cdr xs) (put dst i (car xs)) (fx+ i 1))))
+
+  (def- (list-to-vec a) ((xs (list a))) -> (vec a)
+    (if (null xs) #() (fill-vec-loop xs (vec-make (len xs) (car xs)) 0)))
+
+  ;; Exact Levenshtein alignment counts (substitutions, deletions, insertions, lengths).
+  (struct EditCounts
+    (subs i64)
+    (dels i64)
+    (ins i64)
+    (ref-len i64)
+    (hyp-len i64))
+
+  ;; Corpus-level micro/macro aggregated error rates and operation totals.
+  (struct CorpusStats
+    (micro-rate f64)
+    (macro-rate f64)
+    (total-subs i64)
+    (total-dels i64)
+    (total-ins i64)
+    (total-ref i64)
+    (total-hyp i64)
+    (n-utts i64))
+
+  ;; Word timestamp boundary error summary in seconds (over both start and end bounds).
+  (struct TimestampStats
+    (mae-s f64)
+    (rmse-s f64)
+    (max-err-s f64)
+    (n-words i64))
+
+  ;; Paired bootstrap 95% confidence interval summary for system A minus system B.
+  (struct BootstrapCI
+    (mean-diff f64)
+    (ci-lo f64)
+    (ci-hi f64)
+    (n-resamples i64))
+
+  ;; Maximum token sequence length permitted in edit-distance DP.
+  (def MAX-SEQ-LEN () -> i64
+    (ensures (= result 8192))
+    8192)
+
+  ;; Maximum DP table cell count (|ref|+1) * (|hyp|+1).
+  (def MAX-DP-CELLS () -> i64
+    (ensures (= result 4194304))
+    4194304)
+
+  ;; Maximum bootstrap resample iterations.
+  (def MAX-RESAMPLES () -> i64
+    (ensures (= result 100000))
+    100000)
+
+  ;; ---- Tokenization ----
+
+  ;; Returns t iff byte c is ASCII whitespace (space, tab, LF, CR).
+  (def- ws-byte-p ((c i64)) -> bool
+    (or (fx= c 32) (fx= c 9) (fx= c 10) (fx= c 13)))
+
+  ;; Reverses a list of strings tail-recursively.
+  (def- rev-strs ((xs (list str)) (acc (list str))) -> (list str)
+    (if (null xs) acc (rev-strs (cdr xs) (cons (car xs) acc))))
+
+  ;; Advances past ASCII whitespace bytes in s[i..n).
+  (def- skip-ws ((s str) (i i64) (n i64)) -> i64
+    (requires (and (>= i 0) (<= n (len s))))
+    (decreases (- n i))
+    (if (and (fx< i n) (ws-byte-p (byte s i)))
+      (skip-ws s (fx+ i 1) n)
+      i))
+
+  ;; Advances until ASCII whitespace or end of s[i..n).
+  (def- scan-word ((s str) (i i64) (n i64)) -> i64
+    (requires (and (>= i 0) (<= n (len s))))
+    (decreases (- n i))
+    (if (and (fx< i n) (not (ws-byte-p (byte s i))))
+      (scan-word s (fx+ i 1) n)
+      i))
+
+  ;; Tokenizes s into whitespace-delimited words.
+  (def- tok-words-loop ((s str) (i i64) (n i64) (acc (list str))) -> (vec str)
+    (let ((st (skip-ws s i n)))
+      (if (fx>= st n)
+        (list-to-vec (rev-strs acc nil))
+        (let ((ed (scan-word s st n)))
+          (tok-words-loop s ed n (cons (sub s st ed) acc))))))
+
+  ;; Splits text into non-empty tokens separated by ASCII whitespace.
+  (def tokenize-words ((s str)) -> (vec str)
+    (tok-words-loop s 0 (len s) nil))
+
+  ;; Splits a valid UTF-8 string into individual Unicode scalar substrings.
+  (def- tok-chars-loop ((s str) (i i64) (n i64) (acc (list str))) -> (vec str)
+    (if (fx>= i n)
+      (list-to-vec (rev-strs acc nil))
+      (let* ((b0 (byte s i))
+             (w (cond
+                  ((fx< b0 128) 1)
+                  ((fx< b0 224) 2)
+                  ((fx< b0 240) 3)
+                  (t 4))))
+        (tok-chars-loop s (fx+ i w) n (cons (sub s i (fx+ i w)) acc)))))
+
+  ;; Tokenizes valid UTF-8 text into Unicode characters, failing closed on bad UTF-8.
+  (def tokenize-utf8-chars ((s str)) -> (res/Result (vec str) str)
+    (if (not (utf8-valid-p s))
+      (res/Err "metrics: invalid utf-8 input")
+      (res/Ok (tok-chars-loop s 0 (len s) nil))))
+
+  ;; ---- Exact Levenshtein DP + S/D/I backtrace ----
+
+  ;; Initializes first row dp[0][j] = j for j in 0..m.
+  (def- init-row0 ((dp !i32-vec) (j i64) (m i64)) -> !i32-vec
+    (if (fx> j m)
+      dp
+      (init-row0 (i32-vec-set dp j j) (fx+ j 1) m)))
+
+  ;; Initializes first column dp[i][0] = i for i in 0..n.
+  (def- init-col0 ((dp !i32-vec) (i i64) (n i64) (cols i64)) -> !i32-vec
+    (if (fx> i n)
+      dp
+      (init-col0 (i32-vec-set dp (fx* i cols) i) (fx+ i 1) n cols)))
+
+  ;; Fills DP table cells for i in 1..n, j in 1..m.
+  (def- fill-dp ((ref (vec str)) (hyp (vec str)) (n i64) (m i64) (cols i64)
+                 (i i64) (j i64) (dp !i32-vec)) -> i32-vec
+    (cond
+      ((fx> i n) dp)
+      ((fx> j m) (fill-dp ref hyp n m cols (fx+ i 1) 1 dp))
+      (t
+       (let* ((eq-cost (if (equal (vec-ref ref (fx- i 1)) (vec-ref hyp (fx- j 1))) 0 1))
+              (diag (fx+ (i32-vec-ref dp (fx+ (fx* (fx- i 1) cols) (fx- j 1))) eq-cost))
+              (del-c (fx+ (i32-vec-ref dp (fx+ (fx* (fx- i 1) cols) j)) 1))
+              (ins-c (fx+ (i32-vec-ref dp (fx+ (fx* i cols) (fx- j 1))) 1))
+              (best (if (fx< del-c diag) del-c diag))
+              (best2 (if (fx< ins-c best) ins-c best)))
+         (fill-dp ref hyp n m cols i (fx+ j 1)
+                  (i32-vec-set dp (fx+ (fx* i cols) j) best2))))))
+
+  ;; Backtraces minimal-cost S/D/I edit counts (ties: match/sub > del > ins).
+  (def- backtrace-dp ((ref (vec str)) (hyp (vec str)) (dp i32-vec) (cols i64)
+                      (i i64) (j i64) (s i64) (d i64) (ins i64)) -> EditCounts
+    (cond
+      ((and (fx= i 0) (fx= j 0)) (make-editcounts s d ins (vec-len ref) (vec-len hyp)))
+      ((fx= i 0) (backtrace-dp ref hyp dp cols 0 (fx- j 1) s d (fx+ ins 1)))
+      ((fx= j 0) (backtrace-dp ref hyp dp cols (fx- i 1) 0 s (fx+ d 1) ins))
+      (t
+       (let* ((cur (i32-vec-ref dp (fx+ (fx* i cols) j)))
+              (eq-cost (if (equal (vec-ref ref (fx- i 1)) (vec-ref hyp (fx- j 1))) 0 1))
+              (diag (fx+ (i32-vec-ref dp (fx+ (fx* (fx- i 1) cols) (fx- j 1))) eq-cost))
+              (del-c (fx+ (i32-vec-ref dp (fx+ (fx* (fx- i 1) cols) j)) 1)))
+         (cond
+           ((fx= cur diag)
+            (backtrace-dp ref hyp dp cols (fx- i 1) (fx- j 1) (fx+ s eq-cost) d ins))
+           ((fx= cur del-c)
+            (backtrace-dp ref hyp dp cols (fx- i 1) j s (fx+ d 1) ins))
+           (t
+            (backtrace-dp ref hyp dp cols i (fx- j 1) s d (fx+ ins 1))))))))
+
+  ;; Computes exact Levenshtein S/D/I edit counts between token vectors ref and hyp.
+  (def token-edit-counts ((ref (vec str)) (hyp (vec str))) -> (res/Result EditCounts str)
+    (let ((n (vec-len ref))
+          (m (vec-len hyp)))
+      (cond
+        ((or (fx> n (MAX-SEQ-LEN)) (fx> m (MAX-SEQ-LEN)))
+         (res/Err "metrics: sequence exceeds MAX-SEQ-LEN"))
+        (t
+         (let ((rows (fx+ n 1))
+               (cols (fx+ m 1)))
+           (match (checked-mul rows cols)
+             ((res/None) (res/Err "metrics: dp size overflow"))
+             ((res/Some cells)
+              (if (fx> cells (MAX-DP-CELLS))
+                (res/Err "metrics: dp table exceeds MAX-DP-CELLS")
+                (let* (((d0 !i32-vec) (i32-vec-make cells 0))
+                       ((d1 !i32-vec) (init-row0 d0 0 m))
+                       ((d2 !i32-vec) (init-col0 d1 0 n cols))
+                       (dp (fill-dp ref hyp n m cols 1 1 d2)))
+                  (res/Ok (backtrace-dp ref hyp dp cols n m 0 0 0)))))))))))
+
+  ;; Computes exact word-level S/D/I edit counts between ref and hyp strings.
+  (def word-edit-counts ((ref str) (hyp str)) -> (res/Result EditCounts str)
+    (token-edit-counts (tokenize-words ref) (tokenize-words hyp)))
+
+  ;; Computes exact UTF-8 character-level S/D/I edit counts between ref and hyp strings.
+  (def char-edit-counts ((ref str) (hyp str)) -> (res/Result EditCounts str)
+    (match (tokenize-utf8-chars ref)
+      ((res/Err e) (res/Err e))
+      ((res/Ok rch)
+       (match (tokenize-utf8-chars hyp)
+         ((res/Err e) (res/Err e))
+         ((res/Ok hch) (token-edit-counts rch hch))))))
+
+  ;; Computes edit error rate (S+D+I)/ref_len (0.0 if empty==empty, 1.0 if ref empty and hyp non-empty).
+  (def edit-rate ((e EditCounts)) -> f64
+    (ensures (not (f64< result 0.0)))
+    (let ((errs (fx+ (editcounts-subs e) (fx+ (editcounts-dels e) (editcounts-ins e))))
+          (rl (editcounts-ref-len e))
+          (hl (editcounts-hyp-len e)))
+      (if (fx<= rl 0)
+        (if (fx= hl 0) 0.0 1.0)
+        (f64/ (f64 errs) (f64 rl)))))
+
+  ;; Computes word error rate (WER) between ref and hyp strings.
+  (def wer ((ref str) (hyp str)) -> (res/Result f64 str)
+    (match (word-edit-counts ref hyp)
+      ((res/Err e) (res/Err e))
+      ((res/Ok ec) (res/Ok (edit-rate ec)))))
+
+  ;; Computes character error rate (CER) between UTF-8 ref and hyp strings.
+  (def cer ((ref str) (hyp str)) -> (res/Result f64 str)
+    (match (char-edit-counts ref hyp)
+      ((res/Err e) (res/Err e))
+      ((res/Ok ec) (res/Ok (edit-rate ec)))))
+
+  ;; ---- Corpus aggregation, RTFx, timestamps, hallucination ----
+
+  ;; Validates EditCounts fields are all non-negative.
+  (def- edit-valid-p ((e EditCounts)) -> bool
+    (and (fx>= (editcounts-subs e) 0)
+         (fx>= (editcounts-dels e) 0)
+         (fx>= (editcounts-ins e) 0)
+         (fx>= (editcounts-ref-len e) 0)
+         (fx>= (editcounts-hyp-len e) 0)))
+
+  ;; Accumulates micro and macro totals across a vector of EditCounts.
+  (def- agg-loop ((edits (vec EditCounts)) (i i64) (n i64)
+                  (ts i64) (td i64) (ti i64) (tr i64) (th i64) (mac f64))
+    -> (res/Result CorpusStats str)
+    (if (fx>= i n)
+      (let* ((tot-err (fx+ ts (fx+ td ti)))
+             (micro (if (fx= tr 0)
+                      (if (fx= th 0) 0.0 1.0)
+                      (f64/ (f64 tot-err) (f64 tr))))
+             (macro (f64/ mac (f64 n))))
+        (res/Ok (make-corpusstats micro macro ts td ti tr th n)))
+      (let ((e (vec-ref edits i)))
+        (if (not (edit-valid-p e))
+          (res/Err "metrics: negative edit count")
+          (agg-loop edits (fx+ i 1) n
+                    (fx+ ts (editcounts-subs e))
+                    (fx+ td (editcounts-dels e))
+                    (fx+ ti (editcounts-ins e))
+                    (fx+ tr (editcounts-ref-len e))
+                    (fx+ th (editcounts-hyp-len e))
+                    (f64+ mac (edit-rate e)))))))
+
+  ;; Aggregates micro and macro corpus error rates from per-utterance EditCounts.
+  (def corpus-aggregate ((edits (vec EditCounts))) -> (res/Result CorpusStats str)
+    (let ((n (vec-len edits)))
+      (if (fx= n 0)
+        (res/Err "metrics: empty corpus")
+        (agg-loop edits 0 n 0 0 0 0 0 0.0))))
+
+  ;; Computes inverse real-time factor RTFx = audio_s / wall_s (higher is faster).
+  (def rtfx ((audio-s f64) (wall-s f64)) -> (res/Result f64 str)
+    (cond
+      ((or (not (f64-finite-p audio-s)) (not (f64-finite-p wall-s)))
+       (res/Err "metrics: non-finite rtfx input"))
+      ((f64< audio-s 0.0) (res/Err "metrics: negative audio duration"))
+      ((not (f64> wall-s 0.0)) (res/Err "metrics: non-positive wall time"))
+      (t (res/Ok (f64/ audio-s wall-s)))))
+
+  ;; Absolute value helper for f64.
+  (def- fabs-f64 ((x f64)) -> f64
+    (if (f64< x 0.0) (f64- 0.0 x) x))
+
+  ;; Newton iteration computing sqrt(x) for non-negative finite x.
+  (def- sqrt-iter ((x f64) (g f64) (k i64)) -> f64
+    (requires (>= k 0))
+    (decreases k)
+    (if (fx= k 0) g (sqrt-iter x (f64* 0.5 (f64+ g (f64/ x g))) (fx- k 1))))
+
+  ;; Pure square root returning 0.0 for x <= 0.0.
+  (def- sqrt-f64 ((x f64)) -> f64
+    (if (not (f64> x 0.0))
+      0.0
+      (let ((init (if (f64> x 1.0) x 1.0)))
+        (sqrt-iter x init 32))))
+
+  ;; Accumulates MAE, squared error, and max abs error over start and end word bounds.
+  (def- ts-loop ((rs (vec f64)) (re (vec f64)) (hs (vec f64)) (he (vec f64))
+                 (i i64) (n i64) (ae f64) (se f64) (mx f64))
+    -> (res/Result TimestampStats str)
+    (if (fx>= i n)
+      (let ((nb (f64 (fx* 2 n))))
+        (res/Ok (make-timestampstats (f64/ ae nb) (sqrt-f64 (f64/ se nb)) mx n)))
+      (let ((a (vec-ref rs i))
+            (b0 (vec-ref re i))
+            (c (vec-ref hs i))
+            (d (vec-ref he i)))
+        (cond
+          ((or (not (f64-finite-p a)) (not (f64-finite-p b0))
+               (not (f64-finite-p c)) (not (f64-finite-p d)))
+           (res/Err "metrics: non-finite timestamp"))
+          ((or (f64< b0 a) (f64< d c))
+           (res/Err "metrics: timestamp end before start"))
+          (t
+           (let* ((es (fabs-f64 (f64- a c)))
+                  (ee (fabs-f64 (f64- b0 d)))
+                  (mx1 (if (f64> es mx) es mx))
+                  (mx2 (if (f64> ee mx1) ee mx1)))
+             (ts-loop rs re hs he (fx+ i 1) n
+                      (f64+ ae (f64+ es ee))
+                      (f64+ se (f64+ (f64* es es) (f64* ee ee)))
+                      mx2)))))))
+
+  ;; Computes boundary MAE, RMSE, and max error over aligned word start/end vectors.
+  (def timestamp-errors ((ref-starts (vec f64)) (ref-ends (vec f64))
+                         (hyp-starts (vec f64)) (hyp-ends (vec f64)))
+    -> (res/Result TimestampStats str)
+    (let ((n (vec-len ref-starts)))
+      (cond
+        ((fx= n 0) (res/Err "metrics: empty timestamp vectors"))
+        ((or (not (fx= (vec-len ref-ends) n))
+             (not (fx= (vec-len hyp-starts) n))
+             (not (fx= (vec-len hyp-ends) n)))
+         (res/Err "metrics: timestamp vector length mismatch"))
+        (t (ts-loop ref-starts ref-ends hyp-starts hyp-ends 0 n 0.0 0.0 0.0)))))
+
+  ;; Returns t iff an utterance exhibits runaway insertion hallucination.
+  (def insertion-hallucination-p ((e EditCounts) (ratio-thresh f64)) -> bool
+    (let ((rl (editcounts-ref-len e))
+          (hl (editcounts-hyp-len e)))
+      (if (fx= rl 0)
+        (fx> hl 0)
+        (f64> (f64 hl) (f64* (f64 rl) ratio-thresh)))))
+
+  ;; Counts hallucinated utterances across edits.
+  (def- hall-loop ((edits (vec EditCounts)) (i i64) (n i64) (rt f64) (hits i64))
+    -> (res/Result f64 str)
+    (if (fx>= i n)
+      (res/Ok (f64/ (f64 hits) (f64 n)))
+      (let ((e (vec-ref edits i)))
+        (if (not (edit-valid-p e))
+          (res/Err "metrics: negative edit count")
+          (hall-loop edits (fx+ i 1) n rt
+                     (if (insertion-hallucination-p e rt) (fx+ hits 1) hits))))))
+
+  ;; Computes fraction of utterances flagged as hallucinations under ratio-thresh >= 1.0.
+  (def hallucination-rate ((edits (vec EditCounts)) (ratio-thresh f64)) -> (res/Result f64 str)
+    (cond
+      ((fx= (vec-len edits) 0) (res/Err "metrics: empty corpus"))
+      ((or (not (f64-finite-p ratio-thresh)) (f64< ratio-thresh 1.0))
+       (res/Err "metrics: invalid hallucination ratio threshold"))
+      (t (hall-loop edits 0 (vec-len edits) ratio-thresh 0))))
+
+  ;; ---- Deterministic paired bootstrap 95% CI (INT61-safe MINSTD PRNG) ----
+
+  ;; Advances MINSTD Lehmer PRNG state mod 2147483647 (max product 1.036e14 < MAX-SAFE-FX).
+  (def- rng-step ((state i64)) -> i64
+    (requires (and (>= state 1) (< state 2147483647)))
+    (ensures (and (>= result 1) (< result 2147483647)))
+    (fxmod (fx* state 48271) 2147483647))
+
+  ;; Normalizes arbitrary integer seed into valid MINSTD range [1, 2147483646].
+  (def- rng-init ((seed i64)) -> i64
+    (ensures (and (>= result 1) (< result 2147483647)))
+    (let* ((m (fxmod seed 2147483647))
+           (s (if (fx< m 0) (fx+ m 2147483647) m)))
+      (if (fx= s 0) 1 s)))
+
+  ;; Validates paired EditCounts vectors share non-negative counts and matching ref-len.
+  (def- check-paired ((a (vec EditCounts)) (b (vec EditCounts)) (i i64) (n i64)
+                      (ea i64) (eb i64) (rt i64)) -> (res/Result f64 str)
+    (if (fx>= i n)
+      (res/Ok (if (fx= rt 0) 0.0 (f64/ (f64 (fx- ea eb)) (f64 rt))))
+      (let ((xa (vec-ref a i))
+            (xb (vec-ref b i)))
+        (cond
+          ((or (not (edit-valid-p xa)) (not (edit-valid-p xb)))
+           (res/Err "metrics: negative edit count"))
+          ((not (fx= (editcounts-ref-len xa) (editcounts-ref-len xb)))
+           (res/Err "metrics: paired ref-len mismatch"))
+          (t
+           (let ((da (fx+ (editcounts-subs xa) (fx+ (editcounts-dels xa) (editcounts-ins xa))))
+                 (db (fx+ (editcounts-subs xb) (fx+ (editcounts-dels xb) (editcounts-ins xb)))))
+             (check-paired a b (fx+ i 1) n (fx+ ea da) (fx+ eb db)
+                           (fx+ rt (editcounts-ref-len xa)))))))))
+
+  ;; Draws one bootstrap resample micro-rate difference (sysA - sysB).
+  (def- resample-once ((a (vec EditCounts)) (b (vec EditCounts)) (n i64)
+                       (k i64) (rng i64) (ea i64) (eb i64) (rt i64))
+    -> (pair f64 i64)
+    (if (fx>= k n)
+      (cons (if (fx= rt 0) 0.0 (f64/ (f64 (fx- ea eb)) (f64 rt))) rng)
+      (let* ((r2 (rng-step rng))
+             (idx (fxmod r2 n))
+             (xa (vec-ref a idx))
+             (xb (vec-ref b idx))
+             (da (fx+ (editcounts-subs xa) (fx+ (editcounts-dels xa) (editcounts-ins xa))))
+             (db (fx+ (editcounts-subs xb) (fx+ (editcounts-dels xb) (editcounts-ins xb)))))
+        (resample-once a b n (fx+ k 1) r2 (fx+ ea da) (fx+ eb db)
+                       (fx+ rt (editcounts-ref-len xa))))))
+
+  ;; Runs n-resamples paired bootstrap trials.
+  (def- bootstrap-loop ((a (vec EditCounts)) (b (vec EditCounts)) (n i64)
+                        (r i64) (nr i64) (rng i64) (acc (list f64))) -> (list f64)
+    (if (fx>= r nr)
+      acc
+      (let ((res-p (resample-once a b n 0 rng 0 0 0)))
+        (bootstrap-loop a b n (fx+ r 1) nr (cdr res-p) (cons (car res-p) acc)))))
+
+  ;; Reverses a list of f64 tail-recursively.
+  (def- rev-f64 ((xs (list f64)) (acc (list f64))) -> (list f64)
+    (if (null xs) acc (rev-f64 (cdr xs) (cons (car xs) acc))))
+
+  ;; Splits f64 list into alternating halves.
+  (def- split-f64 ((xs (list f64)) (a (list f64)) (b (list f64))) -> (pair (list f64) (list f64))
+    (if (null xs) (cons a b) (split-f64 (cdr xs) b (cons (car xs) a))))
+
+  ;; Merges two ascending f64 lists tail-recursively.
+  (def- merge-f64 ((a (list f64)) (b (list f64)) (acc (list f64))) -> (list f64)
+    (cond
+      ((null a) (rev-f64 acc b))
+      ((null b) (rev-f64 acc a))
+      ((not (f64> (car a) (car b))) (merge-f64 (cdr a) b (cons (car a) acc)))
+      (t (merge-f64 a (cdr b) (cons (car b) acc)))))
+
+  ;; Deterministic O(B log B) merge sort for bootstrap differences.
+  (def- sort-f64 ((xs (list f64))) -> (list f64)
+    (if (or (null xs) (null (cdr xs)))
+      xs
+      (let ((hp (split-f64 xs nil nil)))
+        (merge-f64 (sort-f64 (car hp)) (sort-f64 (cdr hp)) nil))))
+
+  ;; Computes deterministic paired bootstrap 95% CI for micro-rate(sys-a) - micro-rate(sys-b).
+  (def paired-bootstrap-ci ((sys-a (vec EditCounts)) (sys-b (vec EditCounts))
+                            (n-resamples i64) (seed i64))
+    -> (res/Result BootstrapCI str)
+    (let ((n (vec-len sys-a)))
+      (cond
+        ((fx= n 0) (res/Err "metrics: empty corpus"))
+        ((not (fx= n (vec-len sys-b))) (res/Err "metrics: paired length mismatch"))
+        ((or (fx<= n-resamples 0) (fx> n-resamples (MAX-RESAMPLES)))
+         (res/Err "metrics: n-resamples out of range"))
+        (t
+         (match (check-paired sys-a sys-b 0 n 0 0 0)
+           ((res/Err e) (res/Err e))
+           ((res/Ok obs-diff)
+            (let* ((diffs (sort-f64 (bootstrap-loop sys-a sys-b n 0 n-resamples (rng-init seed) nil)))
+                   (dv (list-to-vec diffs))
+                   (span (fx- n-resamples 1))
+                   (lo-i (fx/ (fx* 25 span) 1000))
+                   (hi-i (fx/ (fx* 975 span) 1000)))
+              (res/Ok (make-bootstrapci obs-diff (vec-ref dv lo-i) (vec-ref dv hi-i) n-resamples))))))))))

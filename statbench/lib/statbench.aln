@@ -1,0 +1,262 @@
+;;; lib/statbench.aln -- Deterministic Statistical Benchmark Engine
+;;;
+;;; Standalone zero-import pure-Alien leaf (--caps none --strict-types, 0 SCCs).
+;;; Implements deterministic statistical inference for benchmark comparisons:
+;;;   1. IEEE-754 finiteness guard & O(n log n) in-place heapsort over !f64-vec.
+;;;   2. Linear-interpolation quantiles (median/p50, p95, p99) & SummaryStats.
+;;;   3. SplitMix64 deterministic PRNG (zero global state, 64-bit u64 arithmetic).
+;;;   4. Paired bootstrap confidence interval (default 10,000 resamples).
+;;;   5. Two-sided paired sign-flip permutation p-value (default 20,000 permutations,
+;;;      Phipson-Smyth conservative (extreme + 1) / (perms + 1)).
+
+(module statbench
+  (export SB-MAX-RESAMPLES
+          SummaryStats make-SummaryStats
+          SummaryStats-n SummaryStats-mean SummaryStats-median
+          SummaryStats-p50 SummaryStats-p95 SummaryStats-p99
+          SummaryStats-min-val SummaryStats-max-val
+          BootstrapCi make-BootstrapCi
+          BootstrapCi-mean-diff BootstrapCi-ci-lo BootstrapCi-ci-hi BootstrapCi-resamples
+          PermTestResult make-PermTestResult
+          PermTestResult-obs-mean-diff PermTestResult-p-value
+          PermTestResult-perms PermTestResult-extreme-count
+          sb-finite? sb-splitmix64
+          sb-sort-f64 sb-quantile sb-summarize
+          sb-paired-bootstrap-ci sb-sign-flip-pvalue)
+
+  ;; ---- Constants ----
+
+  (def SB-MAX-RESAMPLES () -> i64 100000)
+
+  ;; ---- Structs ----
+
+  (struct SummaryStats
+    (n i64)
+    (mean f64)
+    (median f64)
+    (p50 f64)
+    (p95 f64)
+    (p99 f64)
+    (min-val f64)
+    (max-val f64))
+
+  (struct BootstrapCi
+    (mean-diff f64)
+    (ci-lo f64)
+    (ci-hi f64)
+    (resamples i64))
+
+  (struct PermTestResult
+    (obs-mean-diff f64)
+    (p-value f64)
+    (perms i64)
+    (extreme-count i64))
+
+  ;; ---- Numeric & PRNG Primitives ----
+
+  ;; Branchless IEEE-754 finiteness test: |bits| < 0x7ff0000000000000.
+  (def sb-finite? ((x f64)) -> bool
+    (u64< (u64-and (f64->bits x) 9223372036854775807) 9218868437227405312))
+
+  (def- abs-f64 ((x f64)) -> f64
+    (if (f64< x 0.0) (f64- 0.0 x) x))
+
+  ;; SplitMix64 step: returns (next-state, output-u64).
+  (def sb-splitmix64 ((state int)) -> (tuple int int)
+    (let* ((s1 (u64+ state (u64 11400714819323198485)))
+           (z1 (u64* (u64-xor s1 (u64-shr s1 30)) (u64 13787848793156543929)))
+           (z2 (u64* (u64-xor z1 (u64-shr z1 27)) (u64 10723151780598845931)))
+           (z3 (u64-xor z2 (u64-shr z2 31))))
+      (vec s1 z3)))
+
+  ;; ---- O(n log n) In-Place Heapsort over !f64-vec ----
+
+  (def- validate-copy-loop ((src &f64-vec) (i i64) (n i64) (dst !f64-vec)) -> !f64-vec
+    (if (fx= i n)
+      dst
+      (let ((v (f64-vec-ref src i)))
+        (if (not (sb-finite? v))
+          (error "statbench: non-finite sample value" i v)
+          (validate-copy-loop src (fx+ i 1) n (f64-vec-set dst i v))))))
+
+  (def- sift-down-max ((a !f64-vec) (idx i64) (end i64)) -> !f64-vec
+    (let ((left (fx+ (fx* idx 2) 1))
+          (right (fx+ (fx* idx 2) 2)))
+      (if (fx>= left end)
+        a
+        (let* ((cur (f64-vec-ref a idx))
+               (lv (f64-vec-ref a left))
+               (best (if (f64> lv cur) left idx))
+               (bv (f64-vec-ref a best))
+               (best2 (if (and (fx< right end) (f64> (f64-vec-ref a right) bv)) right best)))
+          (if (fx= best2 idx)
+            a
+            (let* ((sv (f64-vec-ref a best2))
+                   ((a1 !f64-vec) (f64-vec-set a idx sv))
+                   ((a2 !f64-vec) (f64-vec-set a1 best2 cur)))
+              (sift-down-max a2 best2 end)))))))
+
+  (def- heapify-loop ((a !f64-vec) (i i64) (n i64)) -> !f64-vec
+    (if (fx< i 0)
+      a
+      (heapify-loop (sift-down-max a i n) (fx- i 1) n)))
+
+  (def- heapsort-pop-loop ((a !f64-vec) (end i64)) -> f64-vec
+    (if (fx= end 1)
+      a
+      (let* ((last (fx- end 1))
+             (top (f64-vec-ref a 0))
+             (lv (f64-vec-ref a last))
+             ((a1 !f64-vec) (f64-vec-set a 0 lv))
+             ((a2 !f64-vec) (f64-vec-set a1 last top))
+             ((a3 !f64-vec) (sift-down-max a2 0 last)))
+        (heapsort-pop-loop a3 last))))
+
+  ;; Returns a sorted copy of xs (ascending); fail-closed on empty or non-finite values.
+  (def sb-sort-f64 ((xs &f64-vec)) -> f64-vec
+    (let ((n (f64-vec-len xs)))
+      (if (fx< n 1)
+        (error "statbench: sample vector must be non-empty" n)
+        (let* (((a0 !f64-vec) (validate-copy-loop xs 0 n (f64-vec-make n 0.0)))
+               ((a1 !f64-vec) (heapify-loop a0 (fx- (fxshr n 1) 1) n)))
+          (heapsort-pop-loop a1 n)))))
+
+  ;; ---- Quantiles & Summary Statistics ----
+
+  ;; Linear-interpolation quantile q in [0, 1] on a pre-sorted non-empty f64-vec.
+  (def sb-quantile ((sorted &f64-vec) (q f64)) -> f64
+    (let ((n (f64-vec-len sorted)))
+      (cond
+        ((fx< n 1) (error "statbench: quantile requires non-empty vector" n))
+        ((or (not (sb-finite? q)) (f64< q 0.0) (f64> q 1.0))
+         (error "statbench: quantile q must be finite in [0, 1]" q))
+        ((fx= n 1) (f64-vec-ref sorted 0))
+        (t
+         (let* ((pos (f64* q (f64 (fx- n 1))))
+                (lo-f (f64-floor pos))
+                (lo-raw (u64->i64 (u64- (f64->bits (f64+ lo-f 6755399441055744.0)) 4843621399236968448)))
+                (lo (if (fixnump lo-raw) lo-raw 0))
+                (hi (if (fx< (fx+ lo 1) n) (fx+ lo 1) lo))
+                (frac (f64- pos lo-f))
+                (v0 (f64-vec-ref sorted lo))
+                (v1 (f64-vec-ref sorted hi)))
+           (f64-fma frac (f64- v1 v0) v0))))))
+
+  (def- sum-loop ((xs &f64-vec) (i i64) (n i64) (acc f64)) -> f64
+    (if (fx= i n)
+      acc
+      (sum-loop xs (fx+ i 1) n (f64+ acc (f64-vec-ref xs i)))))
+
+  ;; Computes SummaryStats (n, mean, median/p50, p95, p99, min, max).
+  (def sb-summarize ((xs &f64-vec)) -> SummaryStats
+    (let* ((sorted (sb-sort-f64 xs))
+           (n (f64-vec-len sorted))
+           (mean (f64/ (sum-loop sorted 0 n 0.0) (f64 n)))
+           (p50 (sb-quantile sorted 0.50))
+           (p95 (sb-quantile sorted 0.95))
+           (p99 (sb-quantile sorted 0.99)))
+      (make-SummaryStats n mean p50 p50 p95 p99
+                         (f64-vec-ref sorted 0)
+                         (f64-vec-ref sorted (fx- n 1)))))
+
+  ;; ---- Paired Diffs Helper ----
+
+  (def- build-diffs-loop ((a &f64-vec) (b &f64-vec) (i i64) (n i64)
+                          (dst !f64-vec)) -> f64-vec
+    (if (fx= i n)
+      dst
+      (let ((va (f64-vec-ref a i))
+            (vb (f64-vec-ref b i)))
+        (if (not (and (sb-finite? va) (sb-finite? vb)))
+          (error "statbench: non-finite value in paired samples" i)
+          (build-diffs-loop a b (fx+ i 1) n (f64-vec-set dst i (f64- vb va)))))))
+
+  (def- paired-diffs ((a &f64-vec) (b &f64-vec)) -> f64-vec
+    (let ((na (f64-vec-len a))
+          (nb (f64-vec-len b)))
+      (cond
+        ((fx< na 1) (error "statbench: paired samples must be non-empty" na))
+        ((not (fx= na nb)) (error "statbench: paired sample lengths must match" na nb))
+        (t (build-diffs-loop a b 0 na (f64-vec-make na 0.0))))))
+
+  ;; ---- Deterministic Paired Bootstrap CI ----
+
+  (def- boot-draw-sum ((diffs &f64-vec) (i i64) (n i64) (st int) (acc f64)) -> (tuple int f64)
+    (if (fx= i n)
+      (vec st acc)
+      (let* ((r (sb-splitmix64 st))
+             (st1 (at r 0))
+             (z (at r 1))
+             (z31 (u64->i64 (u64-and z (u64 2147483647))))
+             (zv (if (fixnump z31) z31 0))
+             (idx (fx- zv (fx* (fx/ zv n) n))))
+        (boot-draw-sum diffs (fx+ i 1) n st1 (f64+ acc (f64-vec-ref diffs idx))))))
+
+  (def- boot-loop ((diffs &f64-vec) (n i64) (inv-n f64) (r i64) (resamples i64)
+                   (st int) (out !f64-vec)) -> f64-vec
+    (if (fx= r resamples)
+      out
+      (let* ((draw (boot-draw-sum diffs 0 n st 0.0))
+             (st1 (at draw 0))
+             (mean-r (f64* (at draw 1) inv-n)))
+        (boot-loop diffs n inv-n (fx+ r 1) resamples st1 (f64-vec-set out r mean-r)))))
+
+  ;; Paired bootstrap confidence interval on mean(b - a) at level (1 - alpha).
+  (def sb-paired-bootstrap-ci ((a &f64-vec) (b &f64-vec) (resamples i64)
+                               (alpha f64) (seed int)) -> BootstrapCi
+    (cond
+      ((or (fx< resamples 1) (fx> resamples (SB-MAX-RESAMPLES)))
+       (error "statbench: resamples must be in [1, 100000]" resamples))
+      ((or (not (sb-finite? alpha)) (not (f64> alpha 0.0)) (not (f64< alpha 1.0)))
+       (error "statbench: alpha must be finite in (0, 1)" alpha))
+      (t
+       (let* ((diffs (paired-diffs a b))
+              (n (f64-vec-len diffs))
+              (inv-n (f64/ 1.0 (f64 n)))
+              (obs-mean (f64* (sum-loop diffs 0 n 0.0) inv-n))
+              (means (boot-loop diffs n inv-n 0 resamples seed (f64-vec-make resamples 0.0)))
+              (sorted (sb-sort-f64 means))
+              (half-a (f64* 0.5 alpha))
+              (lo (sb-quantile sorted half-a))
+              (hi (sb-quantile sorted (f64- 1.0 half-a))))
+         (make-BootstrapCi obs-mean lo hi resamples)))))
+
+  ;; ---- Deterministic Two-Sided Paired Sign-Flip Permutation Test ----
+
+  (def- perm-draw-sum ((diffs &f64-vec) (i i64) (n i64) (st int) (bits int) (rem i64)
+                       (acc f64)) -> (tuple int f64)
+    (if (fx= i n)
+      (vec st acc)
+      (let* ((need (fx= rem 0))
+             (r (if need (sb-splitmix64 st) (vec st bits)))
+             (st1 (at r 0))
+             (b1 (at r 1))
+             (rem1 (if need 64 rem))
+             (neg (u64= (u64-and b1 (u64 1)) (u64 1)))
+             (d (f64-vec-ref diffs i))
+             (acc1 (if neg (f64- acc d) (f64+ acc d))))
+        (perm-draw-sum diffs (fx+ i 1) n st1 (u64-shr b1 1) (fx- rem1 1) acc1))))
+
+  (def- perm-loop ((diffs &f64-vec) (n i64) (obs-abs-sum f64) (p i64) (perms i64)
+                   (st int) (extreme i64)) -> i64
+    (if (fx= p perms)
+      extreme
+      (let* ((draw (perm-draw-sum diffs 0 n st (u64 0) 0 0.0))
+             (st1 (at draw 0))
+             (s-abs (abs-f64 (at draw 1)))
+             (hit (not (f64< s-abs (f64- obs-abs-sum 1e-12)))))
+        (perm-loop diffs n obs-abs-sum (fx+ p 1) perms st1
+                   (if hit (fx+ extreme 1) extreme)))))
+
+  ;; Two-sided paired sign-flip permutation test on mean(b - a).
+  ;; Uses conservative Phipson-Smyth p = (extreme + 1) / (perms + 1).
+  (def sb-sign-flip-pvalue ((a &f64-vec) (b &f64-vec) (perms i64) (seed int)) -> PermTestResult
+    (if (or (fx< perms 1) (fx> perms (SB-MAX-RESAMPLES)))
+      (error "statbench: perms must be in [1, 100000]" perms)
+      (let* ((diffs (paired-diffs a b))
+             (n (f64-vec-len diffs))
+             (obs-sum (sum-loop diffs 0 n 0.0))
+             (obs-mean (f64/ obs-sum (f64 n)))
+             (extreme (perm-loop diffs n (abs-f64 obs-sum) 0 perms seed 0))
+             (pval (f64/ (f64 (fx+ extreme 1)) (f64 (fx+ perms 1)))))
+        (make-PermTestResult obs-mean pval perms extreme)))))

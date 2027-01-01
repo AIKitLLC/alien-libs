@@ -1,0 +1,395 @@
+;;; lib/fbank/fft.aln -- Specialized real FFT (512 split, 400 16x25) and 256-pt STFT magnitude.
+;;; Pure (--strict-types --caps none) binary32 transforms for audio front-end feature extraction.
+
+(module fbank.fft
+  (export
+    Fft512Plan make-fft512-plan fft512plan-p fft512plan-tw-re fft512plan-tw-im
+    rfft512-complex rfft512-power
+    Fft400Plan make-fft400-plan fft400plan-p fft400plan-hann fft400plan-tw16 fft400plan-tw25 fft400plan-tw400
+    rfft400-power stft256-mag)
+
+  (import ml.math_pure :as mp)
+  (import fbank.math :as am)
+
+  ;; Precomputed half-length twiddle factors for a 512-point real FFT (256-point split).
+  (struct Fft512Plan (tw-re f32-vec) (tw-im f32-vec))
+
+  ;; Precomputed periodic Hann window and Cooley-Tukey twiddles for a 400-point (16x25) FFT.
+  (struct Fft400Plan (hann f32-vec) (tw16 f32-vec) (tw25 f32-vec) (tw400 f32-vec))
+
+  ;; Fills cosine twiddle table for k in [0, count) in f64 before rounding to f32.
+  (def- fill-cos ((out !f32-vec) (k i64) (count i64) (n f64)) -> f32-vec
+    (if (fx>= k count) out
+      (let ((a (f64/ (f64* (f64* -2.0 (am/pi-f64)) (f64 k)) n)))
+        (fill-cos (f32-vec-set out k (f32-round (mp/cos a))) (fx+ k 1) count n))))
+
+  ;; Fills sine twiddle table for k in [0, count) in f64 before rounding to f32.
+  (def- fill-sin ((out !f32-vec) (k i64) (count i64) (n f64)) -> f32-vec
+    (if (fx>= k count) out
+      (let ((a (f64/ (f64* (f64* -2.0 (am/pi-f64)) (f64 k)) n)))
+        (fill-sin (f32-vec-set out k (f32-round (mp/sin a))) (fx+ k 1) count n))))
+
+  ;; Builds a reusable plan holding 256 cosine/sine twiddles for 512-point real FFTs.
+  (def make-fft512-plan () -> Fft512Plan
+    (make-fft512plan
+      (fill-cos (f32-vec-make 256 0.0) 0 256 512.0)
+      (fill-sin (f32-vec-make 256 0.0) 0 256 512.0)))
+
+  ;; Computes the next 256-entry bit-reversed index following the standard carry loop.
+  (def- bitrev-step ((j i64) (bit i64)) -> i64
+    (if (fx= (fxand j bit) 0)
+      (fx+ j bit)
+      (bitrev-step (fxxor j bit) (fxshr bit 1))))
+
+  ;; Packs even/odd frame samples into bit-reversed split buffer (re in 0..255, im in 256..511).
+  (def- pack-split256 ((frame f32-vec) (n i64) (buf !f32-vec) (i i64) (j i64)) -> !f32-vec
+    (if (fx>= i 256) buf
+      (let* ((e-idx (fx* 2 i))
+             (o-idx (fx+ e-idx 1))
+             (ev (if (fx< e-idx n) (f32-vec-ref frame e-idx) 0.0))
+             (ov (if (fx< o-idx n) (f32-vec-ref frame o-idx) 0.0))
+             (nj (if (fx= i 255) j (bitrev-step j 128)))
+             ((b1 !f32-vec) (f32-vec-set buf j ev))
+             ((b2 !f32-vec) (f32-vec-set b1 (fx+ 256 j) ov)))
+        (pack-split256 frame n b2 (fx+ i 1) nj))))
+
+  ;; Shared radix-2 butterfly over packed (re 0..im-off-1, im im-off..2*im-off-1).
+  ;; When tw-stride=1, tw-re/tw-im are split; when tw-stride=2, tw-re holds interleaved (c,s).
+  (def- r2-bfly ((buf !f32-vec) (im-off i64) (tw-re f32-vec) (tw-im f32-vec)
+                 (tw-stride i64) (tw-im-add i64) (base i64) (half i64) (step i64) (k i64))
+      -> !f32-vec
+    (if (fx>= k half) buf
+      (let* ((ti (fx* tw-stride (fx* k step)))
+             (c (f32-vec-ref tw-re ti))
+             (d (f32-vec-ref tw-im (fx+ ti tw-im-add)))
+             (a (fx+ base k))
+             (b (fx+ a half))
+             (ai-idx (fx+ im-off a))
+             (bi-idx (fx+ im-off b))
+             (ar (f32-vec-ref buf a))
+             (ai (f32-vec-ref buf ai-idx))
+             (br (f32-vec-ref buf b))
+             (bi (f32-vec-ref buf bi-idx))
+             (xr (f32-round (f64- (f32-round (f64* br c)) (f32-round (f64* bi d)))))
+             (xi (f32-round (f64+ (f32-round (f64* br d)) (f32-round (f64* bi c)))))
+             ((b1 !f32-vec) (f32-vec-set buf b (f32-round (f64- ar xr))))
+             ((b2 !f32-vec) (f32-vec-set b1 a (f32-round (f64+ ar xr))))
+             ((b3 !f32-vec) (f32-vec-set b2 bi-idx (f32-round (f64- ai xi))))
+             ((b4 !f32-vec) (f32-vec-set b3 ai-idx (f32-round (f64+ ai xi)))))
+        (r2-bfly b4 im-off tw-re tw-im tw-stride tw-im-add base half step (fx+ k 1)))))
+
+  ;; Iterates radix-2 blocks of size len-b across a packed size-point buffer.
+  (def- r2-stage ((buf !f32-vec) (size i64) (tw-re f32-vec) (tw-im f32-vec)
+                  (tw-stride i64) (tw-im-add i64) (len-b i64) (half i64) (step i64) (s i64))
+      -> !f32-vec
+    (if (fx>= s size) buf
+      (r2-stage (r2-bfly buf size tw-re tw-im tw-stride tw-im-add s half step 0)
+                size tw-re tw-im tw-stride tw-im-add len-b half step (fx+ s len-b))))
+
+  ;; Runs all radix-2 stages (len = 2..256) reusing even-indexed 512-point twiddles.
+  (def- fft256-stages ((buf !f32-vec) (tw-re f32-vec) (tw-im f32-vec) (len-b i64)) -> f32-vec
+    (if (fx> len-b 256) buf
+      (let* ((half (fx/ len-b 2))
+             (step (fx/ 512 len-b)))
+        (fft256-stages (r2-stage buf 256 tw-re tw-im 1 0 len-b half step 0)
+                       tw-re tw-im (fx* len-b 2)))))
+
+  ;; Unpacks split 256-point FFT into packed complex output (re in 0..256, im in 257..513).
+  (def- unpack512-c-loop ((z f32-vec) (tw-re f32-vec) (tw-im f32-vec)
+                          (out !f32-vec) (k i64)) -> f32-vec
+    (if (fx>= k 128) out
+      (let* ((nk (fx- 256 k))
+             (zr (f32-vec-ref z k))
+             (zi (f32-vec-ref z (fx+ 256 k)))
+             (znr (f32-vec-ref z nk))
+             (zni (f32-vec-ref z (fx+ 256 nk)))
+             (er (f32-round (f64* 0.5 (f32-round (f64+ zr znr)))))
+             (ei (f32-round (f64* 0.5 (f32-round (f64- zi zni)))))
+             (orv (f32-round (f64* 0.5 (f32-round (f64+ zi zni)))))
+             (oiv (f32-round (f64* 0.5 (f32-round (f64- znr zr)))))
+             (c (f32-vec-ref tw-re k))
+             (s (f32-vec-ref tw-im k))
+             (tr (f32-round (f64- (f32-round (f64* orv c)) (f32-round (f64* oiv s)))))
+             (ti (f32-round (f64+ (f32-round (f64* orv s)) (f32-round (f64* oiv c)))))
+             ((o1 !f32-vec) (f32-vec-set out k (f32-round (f64+ er tr))))
+             ((o2 !f32-vec) (f32-vec-set o1 nk (f32-round (f64- er tr))))
+             ((o3 !f32-vec) (f32-vec-set o2 (fx+ 257 k) (f32-round (f64+ ei ti))))
+             ((o4 !f32-vec) (f32-vec-set o3 (fx+ 257 nk) (f32-round (f64- ti ei)))))
+        (unpack512-c-loop z tw-re tw-im o4 (fx+ k 1)))))
+
+  ;; Copies slice [off, off + cnt) of src into dst.
+  (def- slice-f32 ((src f32-vec) (off i64) (dst !f32-vec) (i i64) (cnt i64)) -> f32-vec
+    (if (fx>= i cnt) dst
+      (slice-f32 src off (f32-vec-set dst i (f32-vec-ref src (fx+ off i))) (fx+ i 1) cnt)))
+
+  ;; Computes the 257-bin complex real FFT of a frame (zero-padded or truncated to 512 samples).
+  (def rfft512-complex ((plan Fft512Plan) (frame f32-vec)) -> (pair f32-vec f32-vec)
+    (let* ((tw-re (fft512plan-tw-re plan))
+           (tw-im (fft512plan-tw-im plan))
+           ((pk !f32-vec) (pack-split256 frame (f32-vec-len frame) (f32-vec-make 512 0.0) 0 0))
+           (z (fft256-stages pk tw-re tw-im 2))
+           (dc (f32-round (f64+ (f32-vec-ref z 0) (f32-vec-ref z 256))))
+           (ny (f32-round (f64- (f32-vec-ref z 0) (f32-vec-ref z 256))))
+           ((o0 !f32-vec) (f32-vec-set (f32-vec-make 514 0.0) 0 dc))
+           ((o1 !f32-vec) (f32-vec-set o0 256 ny))
+           ((o2 !f32-vec) (f32-vec-set o1 128 (f32-vec-ref z 128)))
+           ((o3 !f32-vec) (f32-vec-set o2 385 (f32-round (f64- 0.0 (f32-vec-ref z 384)))))
+           (packed (unpack512-c-loop z tw-re tw-im o3 1)))
+      (cons (slice-f32 packed 0 (f32-vec-make 257 0.0) 0 257)
+            (slice-f32 packed 257 (f32-vec-make 257 0.0) 0 257))))
+
+  ;; Unpacks split 256-point FFT directly into 257-bin power spectrum (Kaldi/512-point layout).
+  (def- unpack512-p-loop ((z f32-vec) (tw-re f32-vec) (tw-im f32-vec)
+                          (pw !f32-vec) (k i64)) -> f32-vec
+    (if (fx>= k 128) pw
+      (let* ((nk (fx- 256 k))
+             (zr (f32-vec-ref z k))
+             (zi (f32-vec-ref z (fx+ 256 k)))
+             (znr (f32-vec-ref z nk))
+             (zni (f32-vec-ref z (fx+ 256 nk)))
+             (er (f32-round (f64* 0.5 (f32-round (f64+ zr znr)))))
+             (ei (f32-round (f64* 0.5 (f32-round (f64- zi zni)))))
+             (orv (f32-round (f64* 0.5 (f32-round (f64+ zi zni)))))
+             (oiv (f32-round (f64* 0.5 (f32-round (f64- znr zr)))))
+             (c (f32-vec-ref tw-re k))
+             (s (f32-vec-ref tw-im k))
+             (tr (f32-round (f64- (f32-round (f64* orv c)) (f32-round (f64* oiv s)))))
+             (ti (f32-round (f64+ (f32-round (f64* orv s)) (f32-round (f64* oiv c)))))
+             (ar (f32-round (f64+ er tr)))
+             (ai (f32-round (f64+ ei ti)))
+             (br (f32-round (f64- er tr)))
+             (bi (f32-round (f64- ti ei)))
+             (pa (f32-round (f64+ (f32-round (f64* ar ar)) (f32-round (f64* ai ai)))))
+             (pb (f32-round (f64+ (f32-round (f64* br br)) (f32-round (f64* bi bi))))))
+        (unpack512-p-loop z tw-re tw-im (f32-vec-set (f32-vec-set pw k pa) nk pb) (fx+ k 1)))))
+
+  ;; Computes the 257-bin real power spectrum of a frame (zero-padded or truncated to 512 samples).
+  (def rfft512-power ((plan Fft512Plan) (frame f32-vec)) -> f32-vec
+    (let* ((tw-re (fft512plan-tw-re plan))
+           (tw-im (fft512plan-tw-im plan))
+           ((pk !f32-vec) (pack-split256 frame (f32-vec-len frame) (f32-vec-make 512 0.0) 0 0))
+           (z (fft256-stages pk tw-re tw-im 2))
+           (x0 (f32-round (f64+ (f32-vec-ref z 0) (f32-vec-ref z 256))))
+           (x256 (f32-round (f64- (f32-vec-ref z 0) (f32-vec-ref z 256))))
+           (qre (f32-vec-ref z 128))
+           (qim (f32-vec-ref z 384))
+           (pq (f32-round (f64+ (f32-round (f64* qre qre)) (f32-round (f64* qim qim)))))
+           ((pw0 !f32-vec) (f32-vec-set (f32-vec-set (f32-vec-set (f32-vec-make 257 0.0) 0 (f32-round (f64* x0 x0)))
+                                                     256 (f32-round (f64* x256 x256))) 128 pq)))
+      (unpack512-p-loop z tw-re tw-im pw0 1)))
+
+  ;; Fills interleaved (cos, sin) twiddle pairs W_n^k for k in [0, count) in f64 -> f32.
+  (def- fill-tw-interleaved ((out !f32-vec) (k i64) (count i64) (n f64)) -> f32-vec
+    (if (fx>= k count) out
+      (let* ((a (f64/ (f64* (f64* -2.0 (am/pi-f64)) (f64 k)) n))
+             (o (fx* 2 k)))
+        (fill-tw-interleaved
+          (f32-vec-set (f32-vec-set out o (f32-round (mp/cos a))) (fx+ o 1) (f32-round (mp/sin a)))
+          (fx+ k 1) count n))))
+
+  ;; Fills the 400-sample periodic Hann window (divisor 400, Whisper layout).
+  (def- fill-hann400 ((out !f32-vec) (i i64)) -> f32-vec
+    (if (fx>= i 400) out
+      (let* ((a (f64/ (f64* (f64* 2.0 (am/pi-f64)) (f64 i)) 400.0))
+             (v (f32-round (f64- 0.5 (f64* 0.5 (mp/cos a))))))
+        (fill-hann400 (f32-vec-set out i v) (fx+ i 1)))))
+
+  ;; Builds a reusable 400-point Hann-windowed 16x25 Cooley-Tukey FFT plan.
+  (def make-fft400-plan () -> Fft400Plan
+    (make-fft400plan
+      (fill-hann400 (f32-vec-make 400 0.0) 0)
+      (fill-tw-interleaved (f32-vec-make 16 0.0) 0 8 16.0)
+      (fill-tw-interleaved (f32-vec-make 50 0.0) 0 25 25.0)
+      (fill-tw-interleaved (f32-vec-make 800 0.0) 0 400 400.0)))
+
+  ;; Fixed 4-bit reversal helper for length-16 radix-2 FFT.
+  (def- bitrev16 ((i i64)) -> i64
+    (let ((b0 (fxand i 1))
+          (b1 (fxand (fxshr i 1) 1))
+          (b2 (fxand (fxshr i 2) 1))
+          (b3 (fxand (fxshr i 3) 1)))
+      (fx+ (fx+ (fxshl b0 3) (fxshl b1 2)) (fx+ (fxshl b2 1) b3))))
+
+  ;; Loads strided column n2 into bit-reversed packed 16-pt complex buffer (re 0..15, im 16..31).
+  (def- pack-col16 ((frame f32-vec) (n i64) (hann f32-vec) (c16 !f32-vec) (n2 i64) (n1 i64)) -> !f32-vec
+    (if (fx>= n1 16) c16
+      (let* ((idx (fx+ (fx* 25 n1) n2))
+             (sv (if (fx< idx n) (f32-vec-ref frame idx) 0.0))
+             (wv (f32-round (f64* sv (f32-vec-ref hann idx))))
+             (r (bitrev16 n1))
+             ((c1 !f32-vec) (f32-vec-set c16 r wv)))
+        (pack-col16 frame n hann (f32-vec-set c1 (fx+ 16 r) 0.0) n2 (fx+ n1 1)))))
+
+  ;; Executes the length-2 first radix-2 pass over real lanes 0..15 of packed 16-pt buffer.
+  (def- fft16-pass2 ((c16 !f32-vec) (s i64)) -> !f32-vec
+    (if (fx>= s 16) c16
+      (let* ((a (f32-vec-ref c16 s))
+             (b (f32-vec-ref c16 (fx+ s 1)))
+             ((c1 !f32-vec) (f32-vec-set c16 (fx+ s 1) (f32-round (f64- a b))))
+             ((c2 !f32-vec) (f32-vec-set c1 s (f32-round (f64+ a b)))))
+        (fft16-pass2 c2 (fx+ s 2)))))
+
+  ;; Runs stages 4, 8, and 16 of the 16-point FFT using shared radix-2 butterfly.
+  (def- fft16-stages ((c16 !f32-vec) (tw16 f32-vec) (len-b i64)) -> f32-vec
+    (if (fx> len-b 16) c16
+      (let* ((half (fx/ len-b 2))
+             (step (fx/ 16 len-b)))
+        (fft16-stages (r2-stage c16 16 tw16 tw16 2 1 len-b half step 0) tw16 (fx* len-b 2)))))
+
+  ;; Applies W_n^(a*b mod n) twiddle from src[k] and stores into packed grid (re 0..plane-1, im plane..).
+  (def- store-tw-col ((src f32-vec) (src-im-off i64) (tw f32-vec) (tw-mod i64)
+                      (dst !f32-vec) (plane i64) (row-stride i64) (b i64) (rows i64) (a i64))
+      -> !f32-vec
+    (if (fx>= a rows) dst
+      (let* ((to (fx* 2 (fxmod (fx* a b) tw-mod)))
+             (c (f32-vec-ref tw to))
+             (d (f32-vec-ref tw (fx+ to 1)))
+             (rk (f32-vec-ref src a))
+             (ik (f32-vec-ref src (fx+ src-im-off a)))
+             (go (fx+ (fx* a row-stride) b))
+             (vr (f32-round (f64- (f32-round (f64* rk c)) (f32-round (f64* ik d)))))
+             (vi (f32-round (f64+ (f32-round (f64* rk d)) (f32-round (f64* ik c)))))
+             ((d1 !f32-vec) (f32-vec-set dst go vr))
+             ((d2 !f32-vec) (f32-vec-set d1 (fx+ plane go) vi)))
+        (store-tw-col src src-im-off tw tw-mod d2 plane row-stride b rows (fx+ a 1)))))
+
+  ;; Stage 1 of 16x25 Cooley-Tukey: runs 25 length-16 FFTs into packed 800-float grid.
+  (def- fft400-stage1 ((frame f32-vec) (n i64) (hann f32-vec) (tw16 f32-vec) (tw400 f32-vec)
+                       (grid !f32-vec) (n2 i64)) -> f32-vec
+    (if (fx>= n2 25) grid
+      (let* (((c0 !f32-vec) (fft16-pass2 (pack-col16 frame n hann (f32-vec-make 32 0.0) n2 0) 0))
+             (c1 (fft16-stages c0 tw16 4))
+             ((g1 !f32-vec) (store-tw-col c1 16 tw400 400 grid 400 25 n2 16 0)))
+        (fft400-stage1 frame n hann tw16 tw400 g1 (fx+ n2 1)))))
+
+  ;; Cosine component of W_5^idx for compact 5-point DFT.
+  (def- w5-re ((idx i64)) -> f64
+    (cond
+      ((fx= idx 0) 1.0)
+      ((or (fx= idx 1) (fx= idx 4)) 0.309017)
+      (t -0.809017)))
+
+  ;; Sine component of W_5^idx for compact 5-point DFT.
+  (def- w5-im ((idx i64)) -> f64
+    (cond
+      ((fx= idx 0) 0.0)
+      ((fx= idx 1) -0.9510565)
+      ((fx= idx 2) -0.58778524)
+      ((fx= idx 3) 0.58778524)
+      (t 0.9510565)))
+
+  ;; Evaluates all 5 DFT bins directly into tmp (re 0..4, im 5..9) with no tuple allocation.
+  (def- dft5-fill ((buf &f32-vec) (re-off i64) (im-off i64) (tmp !f32-vec)
+                   (k i64) (m i64) (sr f64) (si f64)) -> !f32-vec
+    (cond
+      ((fx>= k 5) tmp)
+      ((fx>= m 5)
+       (let* (((t1 !f32-vec) (f32-vec-set tmp k sr))
+              ((t2 !f32-vec) (f32-vec-set t1 (fx+ 5 k) si)))
+         (dft5-fill buf re-off im-off t2 (fx+ k 1) 0 0.0 0.0)))
+      (t
+       (let* ((idx (fxmod (fx* k m) 5))
+              (c (w5-re idx))
+              (d (w5-im idx))
+              (xr (f32-vec-ref buf (fx+ re-off m)))
+              (xi (f32-vec-ref buf (fx+ im-off m)))
+              (pr (f32-round (f64- (f32-round (f64* xr c)) (f32-round (f64* xi d)))))
+              (pi (f32-round (f64+ (f32-round (f64* xr d)) (f32-round (f64* xi c))))))
+         (dft5-fill buf re-off im-off tmp k (fx+ m 1)
+                    (f32-round (f64+ sr pr)) (f32-round (f64+ si pi)))))))
+
+  ;; Copies 5-point DFT result from tmp back into buf at (re-off, im-off).
+  (def- copy-5-back ((tmp &f32-vec) (buf !f32-vec) (re-off i64) (im-off i64) (k i64)) -> !f32-vec
+    (if (fx>= k 5) buf
+      (let* (((b1 !f32-vec) (f32-vec-set buf (fx+ re-off k) (f32-vec-ref tmp k)))
+             ((b2 !f32-vec) (f32-vec-set b1 (fx+ im-off k) (f32-vec-ref tmp (fx+ 5 k)))))
+        (copy-5-back tmp b2 re-off im-off (fx+ k 1)))))
+
+  ;; Computes an in-place 5-point DFT over packed buffer (re at re-off..+4, im at im-off..+4).
+  (def- fft5-at ((buf !f32-vec) (re-off i64) (im-off i64)) -> !f32-vec
+    (let (((tmp !f32-vec) (dft5-fill buf re-off im-off (f32-vec-make 10 0.0) 0 0 0.0 0.0)))
+      (copy-5-back tmp buf re-off im-off 0)))
+
+  ;; Packs one stride-5 complex column from the 16x25 grid into a 10-float buffer.
+  (def- fill-c5-col ((grid f32-vec) (i0 i64) (i1 i64) (c !f32-vec) (q i64)) -> !f32-vec
+    (if (fx>= q 5) c
+      (let* ((off (fx* q 5))
+             ((c1 !f32-vec) (f32-vec-set c q (f32-vec-ref grid (fx+ i0 off))))
+             ((c2 !f32-vec) (f32-vec-set c1 (fx+ 5 q) (f32-vec-ref grid (fx+ i1 off)))))
+        (fill-c5-col grid i0 i1 c2 (fx+ q 1)))))
+
+  ;; Runs the 5 column 5-point FFTs for one k1 row of the packed 16x25 grid.
+  (def- fft25-cols ((grid f32-vec) (tw25 f32-vec) (base i64) (tbuf !f32-vec) (m2 i64)) -> !f32-vec
+    (if (fx>= m2 5) tbuf
+      (let* ((i0 (fx+ base m2))
+             ((c9 !f32-vec) (fill-c5-col grid i0 (fx+ 400 i0) (f32-vec-make 10 0.0) 0))
+             ((cf !f32-vec) (fft5-at c9 0 5))
+             ((tb1 !f32-vec) (store-tw-col cf 5 tw25 25 tbuf 25 5 m2 5 0)))
+        (fft25-cols grid tw25 base tb1 (fx+ m2 1)))))
+
+  ;; Writes power bins k = 16*(5*q2 + q1) + k1 < 201 from one 5-point row result.
+  (def- emit-fft25-row ((tbuf &f32-vec) (pw !f32-vec) (k1 i64) (q1 i64) (q2 i64)) -> !f32-vec
+    (if (fx>= q2 5) pw
+      (let ((k (fx+ (fx* 16 (fx+ (fx* 5 q2) q1)) k1)))
+        (if (fx>= k 201)
+          (emit-fft25-row tbuf pw k1 q1 (fx+ q2 1))
+          (let* ((idx (fx+ (fx* q1 5) q2))
+                 (rv (f32-vec-ref tbuf idx))
+                 (iv (f32-vec-ref tbuf (fx+ 25 idx)))
+                 (p (f32-round (f64+ (f32-round (f64* rv rv)) (f32-round (f64* iv iv))))))
+            (emit-fft25-row tbuf (f32-vec-set pw k p) k1 q1 (fx+ q2 1)))))))
+
+  ;; Runs the 5 row 5-point FFTs for one k1 slice and stores bins < 201.
+  (def- fft25-rows ((tbuf !f32-vec) (pw !f32-vec) (k1 i64) (q1 i64)) -> !f32-vec
+    (if (fx>= q1 5) pw
+      (let* (((tb1 !f32-vec) (fft5-at tbuf (fx* q1 5) (fx+ 25 (fx* q1 5))))
+             ((pw1 !f32-vec) (emit-fft25-row tb1 pw k1 q1 0)))
+        (fft25-rows tb1 pw1 k1 (fx+ q1 1)))))
+
+  ;; Stage 2 of 16x25 Cooley-Tukey: runs 16 length-25 FFTs over packed grid rows.
+  (def- fft400-stage2 ((grid f32-vec) (tw25 f32-vec) (pw !f32-vec) (k1 i64)) -> f32-vec
+    (if (fx>= k1 16) pw
+      (let* (((tb !f32-vec) (fft25-cols grid tw25 (fx* k1 25) (f32-vec-make 50 0.0) 0))
+             ((pw1 !f32-vec) (fft25-rows tb pw k1 0)))
+        (fft400-stage2 grid tw25 pw1 (fx+ k1 1)))))
+
+  ;; Computes the 201-bin Hann-windowed power spectrum of a 400-sample frame (Whisper 400-sample layout).
+  (def rfft400-power ((plan Fft400Plan) (frame f32-vec)) -> f32-vec
+    (let ((grid (fft400-stage1 frame (f32-vec-len frame)
+                               (fft400plan-hann plan) (fft400plan-tw16 plan) (fft400plan-tw400 plan)
+                               (f32-vec-make 800 0.0) 0)))
+      (fft400-stage2 grid (fft400plan-tw25 plan) (f32-vec-make 201 0.0) 0)))
+
+  ;; Computes the 256-tap dot product padded[p-off..] . basis[b-off..].
+  (def- dot256 ((padded f32-vec) (p-off i64) (basis f32-vec) (b-off i64) (j i64) (acc f64)) -> f64
+    (if (fx>= j 256) acc
+      (let ((prod (f32-round (f64* (f32-vec-ref padded (fx+ p-off j))
+                                   (f32-vec-ref basis (fx+ b-off j))))))
+        (dot256 padded p-off basis b-off (fx+ j 1) (f32-round (f64+ acc prod))))))
+
+  ;; Computes the 129 STFT magnitude bins for one frame at sample offset p-off.
+  (def- stft256-bins ((basis f32-vec) (padded f32-vec) (p-off i64) (out !f32-vec) (o-off i64) (k i64))
+      -> !f32-vec
+    (if (fx>= k 129) out
+      (let* ((re (dot256 padded p-off basis (fx* k 256) 0 0.0))
+             (im (dot256 padded p-off basis (fx* (fx+ 129 k) 256) 0 0.0))
+             (mag (f32-round (f64sqrt (f32-round (f64+ (f32-round (f64* re re))
+                                                       (f32-round (f64* im im))))))))
+        (stft256-bins basis padded p-off (f32-vec-set out (fx+ o-off k) mag) o-off (fx+ k 1)))))
+
+  ;; Iterates frames [t, n-frames) computing 129-bin STFT magnitudes at hop 128.
+  (def- stft256-loop ((basis f32-vec) (padded f32-vec) (out !f32-vec) (t-idx i64) (n-frames i64))
+      -> f32-vec
+    (if (fx>= t-idx n-frames) out
+      (stft256-loop basis padded
+                    (stft256-bins basis padded (fx* t-idx 128) out (fx* t-idx 129) 0)
+                    (fx+ t-idx 1) n-frames)))
+
+  ;; Computes Silero VAD STFT magnitudes [n-frames * 129] using a 258x256 basis at hop 128.
+  (def stft256-mag ((basis f32-vec) (padded f32-vec) (n-frames i64)) -> f32-vec
+    (let ((req-pad (fx+ (fx* (fx- n-frames 1) 128) 256)))
+      (if (or (fx<= n-frames 0)
+              (fx< (f32-vec-len basis) (fx* 258 256))
+              (fx< (f32-vec-len padded) req-pad))
+        (f32-vec-make 0 0.0)
+        (stft256-loop basis padded (f32-vec-make (fx* n-frames 129) 0.0) 0 n-frames)))))

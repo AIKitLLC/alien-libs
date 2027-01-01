@@ -1,0 +1,1047 @@
+;;; lib/quant/q4.aln -- Standalone Zero-Import Q4_0 / Q4_K Leaf Kernel (--caps none --strict-types)
+;;;
+;;; Pure-Alien zero-import quantized matvec/matmul leaf matching exact GGML block layouts:
+;;;   - Q4_0 (QK=32, 18 B/block): f16 d + 16 B split-half nibbles (lo -> j, hi -> j+16, bias -8).
+;;;   - Q4_K (QK=256, 144 B/super-block): f16 d, f16 dmin, 12 B 6-bit packed scales/mins
+;;;     (exact GGML get_scale_min_k4), 128 B split-half nibbles (4 groups x 32 B = 8 sub-blocks).
+;;;
+;;; Kernels provided for both formats:
+;;;   1. Exact reference dequantizers & naive per-element FP64 dot oracles.
+;;;   2. Factorized 1-way scalar GEMV/GEMM baselines (zero extra weight RAM).
+;;;   3. Factorized 4-way activation-row split GEMV/GEMM (4 output rows reuse each activation load;
+;;;      bit-exact with the 1-way factorized kernel, zero heap alloc inside block loops).
+;;;   4. Pre-unpacked fast views (Q4_0View signed-i8, Q4_KView u4 + sub_scales/sub_mins) with
+;;;      dynamic A8_32 activation quantization and unit-stride 16-wide `v.sdot` kernels:
+;;;      - Default build: portable baseline AArch64 NEON widening dot (no extra CPU flags required).
+;;;      - Opt-in `--a64-dotprod`: hardware ARMv8.2-A `sdot` instructions on +dotprod targets.
+;;;
+;;; Strict fail-closed validation on all entry points: non-zero dims, block alignment (K % 32 / 256),
+;;; 61-bit fixnum overflow guards, buffer/activation length checks, and finite f16/f32 scale &
+;;; activation guards (rejects NaN, +Inf, -Inf).
+
+(module quant.q4
+  (export Q4-MAX-FX Q4-0-BLOCK-SIZE Q4-0-BLOCK-BYTES Q4-K-BLOCK-SIZE Q4-K-BLOCK-BYTES
+          Q4_0View make-Q4_0View Q4_0View-rows Q4_0View-cols Q4_0View-scales Q4_0View-qs
+          Q4_KView make-Q4_KView Q4_KView-rows Q4_KView-cols Q4_KView-sub-scales
+          Q4_KView-sub-mins Q4_KView-qs
+          q4-0-row-bytes q4-k-row-bytes
+          q4-0-validate-raw q4-k-validate-raw q4-0-validate-view q4-k-validate-view
+          q4-0-decode-row q4-0-decode q4-0-dot-oracle
+          q4-0-gemv-scalar q4-0-gemv-4way q4-0-gemm-scalar q4-0-gemm-4way
+          q4-0-pack-view q4-0-view-gemv-sdot-1way q4-0-view-gemv-sdot-4way q4-0-view-gemm-sdot-4way
+          q4-k-get-scale-min q4-k-decode-row q4-k-decode q4-k-dot-oracle
+          q4-k-gemv-scalar q4-k-gemv-4way q4-k-gemm-scalar q4-k-gemm-4way
+          q4-k-pack-view q4-k-view-gemv-sdot-1way q4-k-view-gemv-sdot-4way q4-k-view-gemm-sdot-4way)
+
+  ;; ---- Constants ----
+
+  ;; Largest positive 61-bit signed Alien fixnum (2^60 - 1).
+  (def Q4-MAX-FX () -> i64 1152921504606846975)
+  (def Q4-0-BLOCK-SIZE () -> i64 32)
+  (def Q4-0-BLOCK-BYTES () -> i64 18)
+  (def Q4-K-BLOCK-SIZE () -> i64 256)
+  (def Q4-K-BLOCK-BYTES () -> i64 144)
+
+  ;; ---- Pre-Unpacked Fast View Structs ----
+
+  ;; Unpacked Q4_0 weights: `qs` stores signed two's-complement bytes (q - 8) in [-8..7];
+  ;; `scales` stores one f32 scale `d` per 32-weight block.
+  (struct Q4_0View
+    (rows i64)
+    (cols i64)
+    (scales f32-vec)
+    (qs u8-vec))
+
+  ;; Unpacked Q4_K weights: `qs` stores unsigned 4-bit nibbles in [0..15] (also valid signed i8);
+  ;; `sub-scales` stores d * sc[s] and `sub-mins` stores dmin * mn[s] per 32-weight sub-block.
+  (struct Q4_KView
+    (rows i64)
+    (cols i64)
+    (sub-scales f32-vec)
+    (sub-mins f32-vec)
+    (qs u8-vec))
+
+  ;; ---- Safe Arithmetic & IEEE-754 Guards ----
+
+  (def- finite-f64? ((v f64)) -> bool
+    (u64< (u64-and (f64->bits v) 9223372036854775807) 9218868437227405312))
+
+  (def- require-finite ((v f64) (what str)) -> f64
+    (if (finite-f64? v) v (error what v)))
+
+  (def- abs-f64 ((v f64)) -> f64
+    (if (f64< v 0.0) (f64- 0.0 v) v))
+
+  (def- max-f64 ((a f64) (b f64)) -> f64
+    (if (f64> a b) a b))
+
+  (def- safe-mul-pos ((a i64) (b i64) (what str)) -> i64
+    (cond
+      ((or (fx<= a 0) (fx<= b 0)) (error what a b))
+      ((fx> a (fx/ 1152921504606846975 b)) (error what a b))
+      (t (fx* a b))))
+
+  (def- check-avail ((pos i64) (need i64) (blen i64) (what str)) -> i64
+    (if (or (fx< pos 0) (fx< need 0) (fx> pos blen) (fx> need (fx- blen pos)))
+      (error what pos need blen)
+      pos))
+
+  (def- rd-f16 ((buf u8-vec) (pos i64) (what str)) -> f64
+    (require-finite (f16-bits->f32 (u8-vec-u16-at buf pos)) what))
+
+  (def- check-f32-range-finite ((src f32-vec) (off i64) (i i64) (len i64) (what str)) -> i64
+    (cond
+      ((fx>= i len) len)
+      ((not (finite-f64? (f32-vec-ref src (fx+ off i)))) (error what (fx+ off i)))
+      (t (check-f32-range-finite src off (fx+ i 1) len what))))
+
+  (def- require-act-len ((x f32-vec) (m i64) (cols i64) (what str)) -> i64
+    (let ((need (safe-mul-pos m cols what)))
+      (if (not (fx= (f32-vec-len x) need))
+        (error what (f32-vec-len x) need)
+        need)))
+
+  ;; ---- Geometry & Fail-Closed Validation ----
+
+  (def q4-0-row-bytes ((cols i64)) -> i64
+    (cond
+      ((fx<= cols 0) (error "q4_0: cols must be > 0" cols))
+      ((not (fx= (fxand cols 31) 0)) (error "q4_0: cols must be multiple of 32" cols))
+      (t (safe-mul-pos (fxshr cols 5) 18 "q4_0: row byte overflow"))))
+
+  (def q4-k-row-bytes ((cols i64)) -> i64
+    (cond
+      ((fx<= cols 0) (error "q4_k: cols must be > 0" cols))
+      ((not (fx= (fxand cols 255) 0)) (error "q4_k: cols must be multiple of 256" cols))
+      (t (safe-mul-pos (fxshr cols 8) 144 "q4_k: row byte overflow"))))
+
+  (def- check-q4-0-scales ((buf u8-vec) (off i64) (b i64) (total-blks i64)) -> i64
+    (if (fx>= b total-blks)
+      total-blks
+      (let ((_ (rd-f16 buf (fx+ off (fx* b 18)) "q4_0: non-finite scale d")))
+        (check-q4-0-scales buf off (fx+ b 1) total-blks))))
+
+  (def q4-0-validate-raw ((buf u8-vec) (off i64) (rows i64) (cols i64)) -> i64
+    (let* ((rb (q4-0-row-bytes cols))
+           (total (safe-mul-pos rows rb "q4_0: total byte overflow"))
+           (_ (check-avail off total (u8-vec-len buf) "q4_0: raw buffer OOB"))
+           (_ (check-q4-0-scales buf off 0 (fx* rows (fxshr cols 5)))))
+      total))
+
+  (def- q4-0-validate-raw-geom ((buf u8-vec) (off i64) (rows i64) (cols i64)) -> i64
+    (let* ((rb (q4-0-row-bytes cols))
+           (total (safe-mul-pos rows rb "q4_0: total byte overflow"))
+           (_ (check-avail off total (u8-vec-len buf) "q4_0: raw buffer OOB")))
+      rb))
+
+  (def- check-q4-k-scales ((buf u8-vec) (off i64) (b i64) (total-blks i64)) -> i64
+    (if (fx>= b total-blks)
+      total-blks
+      (let* ((boff (fx+ off (fx* b 144)))
+             (_d (rd-f16 buf boff "q4_k: non-finite scale d"))
+             (_dm (rd-f16 buf (fx+ boff 2) "q4_k: non-finite scale dmin")))
+        (check-q4-k-scales buf off (fx+ b 1) total-blks))))
+
+  (def q4-k-validate-raw ((buf u8-vec) (off i64) (rows i64) (cols i64)) -> i64
+    (let* ((rb (q4-k-row-bytes cols))
+           (total (safe-mul-pos rows rb "q4_k: total byte overflow"))
+           (_ (check-avail off total (u8-vec-len buf) "q4_k: raw buffer OOB"))
+           (_ (check-q4-k-scales buf off 0 (fx* rows (fxshr cols 8)))))
+      total))
+
+  (def- q4-k-validate-raw-geom ((buf u8-vec) (off i64) (rows i64) (cols i64)) -> i64
+    (let* ((rb (q4-k-row-bytes cols))
+           (total (safe-mul-pos rows rb "q4_k: total byte overflow"))
+           (_ (check-avail off total (u8-vec-len buf) "q4_k: raw buffer OOB")))
+      rb))
+
+  (def- q4-0-validate-view-geom ((v Q4_0View)) -> i64
+    (let* ((rows (Q4_0View-rows v))
+           (cols (Q4_0View-cols v))
+           (_rb (q4-0-row-bytes cols))
+           (nb (fxshr cols 5))
+           (nsc (safe-mul-pos rows nb "q4_0: view scale count overflow"))
+           (nqs (safe-mul-pos rows cols "q4_0: view quant count overflow")))
+      (cond
+        ((not (fx= (f32-vec-len (Q4_0View-scales v)) nsc)) (error "q4_0: view scales len mismatch"))
+        ((not (fx= (u8-vec-len (Q4_0View-qs v)) nqs)) (error "q4_0: view qs len mismatch"))
+        (t nqs))))
+
+  (def q4-0-validate-view ((v Q4_0View)) -> i64
+    (let* ((nqs (q4-0-validate-view-geom v))
+           (nsc (f32-vec-len (Q4_0View-scales v)))
+           (_ (check-f32-range-finite (Q4_0View-scales v) 0 0 nsc "q4_0: non-finite view scale")))
+      nqs))
+
+  (def- q4-k-validate-view-geom ((v Q4_KView)) -> i64
+    (let* ((rows (Q4_KView-rows v))
+           (cols (Q4_KView-cols v))
+           (_rb (q4-k-row-bytes cols))
+           (nsub (fxshr cols 5))
+           (nsc (safe-mul-pos rows nsub "q4_k: view sub-scale count overflow"))
+           (nqs (safe-mul-pos rows cols "q4_k: view quant count overflow")))
+      (cond
+        ((not (fx= (f32-vec-len (Q4_KView-sub-scales v)) nsc)) (error "q4_k: view sub-scales len mismatch"))
+        ((not (fx= (f32-vec-len (Q4_KView-sub-mins v)) nsc)) (error "q4_k: view sub-mins len mismatch"))
+        ((not (fx= (u8-vec-len (Q4_KView-qs v)) nqs)) (error "q4_k: view qs len mismatch"))
+        (t nqs))))
+
+  (def q4-k-validate-view ((v Q4_KView)) -> i64
+    (let* ((nqs (q4-k-validate-view-geom v))
+           (nsc (f32-vec-len (Q4_KView-sub-scales v)))
+           (_1 (check-f32-range-finite (Q4_KView-sub-scales v) 0 0 nsc "q4_k: non-finite view sub-scale"))
+           (_2 (check-f32-range-finite (Q4_KView-sub-mins v) 0 0 nsc "q4_k: non-finite view sub-min")))
+      nqs))
+
+  ;; ---- Dynamic A8_32 Activation Quantization (for v.sdot / --a64-dotprod) ----
+
+  (def- block-amax32 ((src f32-vec) (off i64) (i i64) (m0 f64) (m1 f64) (m2 f64) (m3 f64)) -> f64
+    (if (fx>= i 32)
+      (max-f64 (max-f64 m0 m1) (max-f64 m2 m3))
+      (let* ((idx (fx+ off i))
+             (v0 (require-finite (f32-vec-ref src idx) "q4: non-finite activation"))
+             (v1 (require-finite (f32-vec-ref src (fx+ idx 1)) "q4: non-finite activation"))
+             (v2 (require-finite (f32-vec-ref src (fx+ idx 2)) "q4: non-finite activation"))
+             (v3 (require-finite (f32-vec-ref src (fx+ idx 3)) "q4: non-finite activation")))
+        (block-amax32 src off (fx+ i 4)
+                      (max-f64 m0 (abs-f64 v0))
+                      (max-f64 m1 (abs-f64 v1))
+                      (max-f64 m2 (abs-f64 v2))
+                      (max-f64 m3 (abs-f64 v3))))))
+
+  ;; Branchless IEEE-754 binary32 round-to-nearest-even into [-127, 127].
+  ;; 12582912.0 = 1.5 * 2^23 (binary32 bits 0x4B400000 = 1262485504).
+  (def- round-clamp-q8 ((v f64) (inv-s f64)) -> i64
+    (let* ((s (f64* v inv-s))
+           (c
+             (if (f64= s s)
+               (cond
+                 ((f64> s 127.0) 127.0)
+                 ((f64< s -127.0) -127.0)
+                 (t s))
+               0.0)))
+      (fx- (f64->f32-bits (f64+ c 12582912.0)) 1262485504)))
+
+  (def- quant-act-scales ((src f32-vec) (row-off i64) (b i64) (nb i64) (asc !f32-vec)) -> f32-vec
+    (if (fx>= b nb)
+      asc
+      (let* ((amax (block-amax32 src (fx+ row-off (fxshl b 5)) 0 0.0 0.0 0.0 0.0))
+             (scale (if (f64> amax 0.0) (f64/ amax 127.0) 0.0)))
+        (quant-act-scales src row-off (fx+ b 1) nb (f32-vec-set asc b scale)))))
+
+  (def- quant-act-block32 ((src f32-vec) (src-off i64) (dst-off i64) (i i64)
+                           (inv-s f64) (qb !u8-vec)) -> !u8-vec
+    (if (fx>= i 32)
+      qb
+      (let* ((si (fx+ src-off i))
+             (di (fx+ dst-off i))
+             (q0 (fxand (round-clamp-q8 (f32-vec-ref src si) inv-s) 255))
+             (q1 (fxand (round-clamp-q8 (f32-vec-ref src (fx+ si 1)) inv-s) 255))
+             (q2 (fxand (round-clamp-q8 (f32-vec-ref src (fx+ si 2)) inv-s) 255))
+             (q3 (fxand (round-clamp-q8 (f32-vec-ref src (fx+ si 3)) inv-s) 255))
+             ((qb1 !u8-vec) (u8-vec-set qb di q0))
+             ((qb2 !u8-vec) (u8-vec-set qb1 (fx+ di 1) q1))
+             ((qb3 !u8-vec) (u8-vec-set qb2 (fx+ di 2) q2)))
+        (quant-act-block32 src src-off dst-off (fx+ i 4) inv-s (u8-vec-set qb3 (fx+ di 3) q3)))))
+
+  (def- quant-act-bytes ((src f32-vec) (row-off i64) (asc f32-vec) (b i64) (nb i64)
+                         (aqb !u8-vec)) -> u8-vec
+    (if (fx>= b nb)
+      aqb
+      (let* ((boff (fxshl b 5))
+             (s (f32-vec-ref asc b))
+             (inv-s (if (f64> s 0.0) (f64/ 1.0 s) 0.0)))
+        (quant-act-bytes src row-off asc (fx+ b 1) nb
+          (quant-act-block32 src (fx+ row-off boff) boff 0 inv-s aqb)))))
+
+  ;; Unit-stride 32-element signed int8 dot product: auto-vectorized at -O2 into 2x 16-wide `v.sdot`
+  ;; (baseline NEON widening by default, hardware ARMv8.2-A `sdot` with `--a64-dotprod`).
+  (def- s8-dot32 ((w u8-vec) (wo i64) (a u8-vec) (ao i64) (j i64) (acc i64)) -> i64
+    (if (fx>= j 32)
+      acc
+      (let ((wb (fx- (fxxor (u8-vec-ref w (fx+ wo j)) 128) 128))
+            (ab (fx- (fxxor (u8-vec-ref a (fx+ ao j)) 128) 128)))
+        (s8-dot32 w wo a ao (fx+ j 1) (fx+ acc (fx* wb ab))))))
+
+  (def- s8-sum32 ((a u8-vec) (ao i64) (j i64) (acc i64)) -> i64
+    (if (fx>= j 32)
+      acc
+      (let ((ab (fx- (fxxor (u8-vec-ref a (fx+ ao j)) 128) 128)))
+        (s8-sum32 a ao (fx+ j 1) (fx+ acc ab)))))
+
+  (def- quant-act-sums ((aqb u8-vec) (b i64) (nb i64) (asum !i64-vec)) -> i64-vec
+    (if (fx>= b nb)
+      asum
+      (let ((s (s8-sum32 aqb (fxshl b 5) 0 0)))
+        (quant-act-sums aqb (fx+ b 1) nb (i64-vec-set asum b s)))))
+
+  ;; ---- Q4_0 Exact Decode & Oracle ----
+
+  (def- q4-0-deq-inner ((buf u8-vec) (qoff i64) (yoff i64) (j i64) (d f64) (out !f32-vec)) -> !f32-vec
+    (if (fx>= j 16)
+      out
+      (let* ((byte (u8-vec-ref buf (fx+ qoff j)))
+             (v0 (f64* (f64 (fx- (fxand byte 15) 8)) d))
+             (v1 (f64* (f64 (fx- (fxshr byte 4) 8)) d))
+             ((o1 !f32-vec) (f32-vec-set out (fx+ yoff j) v0)))
+        (q4-0-deq-inner buf qoff yoff (fx+ j 1) d (f32-vec-set o1 (fx+ yoff (fx+ j 16)) v1)))))
+
+  (def- q4-0-deq-blocks ((buf u8-vec) (off i64) (b i64) (nb i64) (out !f32-vec)) -> f32-vec
+    (if (fx>= b nb)
+      out
+      (let* ((boff (fx+ off (fx* b 18)))
+             (d (rd-f16 buf boff "q4_0: non-finite scale d")))
+        (q4-0-deq-blocks buf off (fx+ b 1) nb
+          (q4-0-deq-inner buf (fx+ boff 2) (fxshl b 5) 0 d out)))))
+
+  (def q4-0-decode-row ((buf u8-vec) (off i64) (cols i64)) -> f32-vec
+    (let ((_ (q4-0-validate-raw-geom buf off 1 cols)))
+      (q4-0-deq-blocks buf off 0 (fxshr cols 5) (f32-vec-make cols 0.0))))
+
+  (def q4-0-decode ((buf u8-vec) (off i64) (rows i64) (cols i64)) -> f32-vec
+    (let* ((_ (q4-0-validate-raw-geom buf off rows cols))
+           (total-elems (safe-mul-pos rows cols "q4_0: decode elem overflow")))
+      (q4-0-deq-blocks buf off 0 (fxshr total-elems 5) (f32-vec-make total-elems 0.0))))
+
+  (def- q4-0-dot-oracle-inner ((buf u8-vec) (qoff i64) (x f32-vec) (xo i64) (j i64)
+                               (d f64) (acc f64)) -> f64
+    (if (fx>= j 16)
+      acc
+      (let* ((byte (u8-vec-ref buf (fx+ qoff j)))
+             (w0 (f64* (f64 (fx- (fxand byte 15) 8)) d))
+             (w1 (f64* (f64 (fx- (fxshr byte 4) 8)) d))
+             (x0 (f32-vec-ref x (fx+ xo j)))
+             (x1 (f32-vec-ref x (fx+ xo (fx+ j 16)))))
+        (q4-0-dot-oracle-inner buf qoff x xo (fx+ j 1) d
+          (f64+ (f64+ acc (f64* w0 x0)) (f64* w1 x1))))))
+
+  (def- q4-0-dot-oracle-blocks ((buf u8-vec) (boff i64) (x f32-vec) (xoff i64)
+                                (b i64) (nb i64) (acc f64)) -> f64
+    (if (fx>= b nb)
+      acc
+      (let* ((blk (fx+ boff (fx* b 18)))
+             (d (rd-f16 buf blk "q4_0: non-finite scale d"))
+             (na (q4-0-dot-oracle-inner buf (fx+ blk 2) x (fx+ xoff (fxshl b 5)) 0 d acc)))
+        (q4-0-dot-oracle-blocks buf boff x xoff (fx+ b 1) nb na))))
+
+  (def q4-0-dot-oracle ((buf u8-vec) (boff i64) (x f32-vec) (xoff i64) (cols i64)) -> f64
+    (let* ((_ (q4-0-validate-raw-geom buf boff 1 cols))
+           (_x (check-avail xoff cols (f32-vec-len x) "q4_0: oracle x OOB"))
+           (_f (check-f32-range-finite x xoff 0 cols "q4_0: non-finite activation")))
+      (q4-0-dot-oracle-blocks buf boff x xoff 0 (fxshr cols 5) 0.0)))
+
+  ;; ---- Q4_0 Raw Factorized 1-Way Scalar & 4-Way Row-Split GEMV / GEMM ----
+
+  ;; Zero-alloc 1-way factorized row dot: accumulates (sum(q*x) - 8*sum_x) * d per block.
+  (def- q4-0-row1-loop ((buf u8-vec) (boff i64) (x f32-vec) (xoff i64)
+                        (b i64) (nb i64) (j i64) (d f64) (sx f64) (a0 f64) (r0 f64)) -> f64
+    (cond
+      ((fx>= j 16)
+       (let ((nr0 (f64+ r0 (f64* (f64- a0 (f64* 8.0 sx)) d)))
+             (nb1 (fx+ b 1)))
+         (if (fx>= nb1 nb)
+           nr0
+           (let ((nd (rd-f16 buf (fx+ boff (fx* nb1 18)) "q4_0: non-finite scale d")))
+             (q4-0-row1-loop buf boff x xoff nb1 nb 0 nd 0.0 0.0 nr0)))))
+      (t
+       (let* ((xo (fx+ xoff (fx+ (fxshl b 5) j)))
+              (x0 (f32-vec-ref x xo))
+              (x1 (f32-vec-ref x (fx+ xo 16)))
+              (c0 (u8-vec-ref buf (fx+ boff (fx+ (fx* b 18) (fx+ 2 j))))))
+         (q4-0-row1-loop buf boff x xoff b nb (fx+ j 1) d
+                         (f64+ sx (f64+ x0 x1))
+                         (f64+ (f64+ a0 (f64* (f64 (fxand c0 15)) x0))
+                               (f64* (f64 (fxshr c0 4)) x1))
+                         r0)))))
+
+  (def- q4-0-gemv-scalar-rows ((buf u8-vec) (off i64) (rb i64) (x f32-vec) (xoff i64)
+                               (r i64) (rows i64) (nb i64) (dst-off i64) (out !f32-vec)) -> !f32-vec
+    (if (fx>= r rows)
+      out
+      (let* ((boff (fx+ off (fx* r rb)))
+             (d0 (rd-f16 buf boff "q4_0: non-finite scale d"))
+             (dot (q4-0-row1-loop buf boff x xoff 0 nb 0 d0 0.0 0.0 0.0)))
+        (q4-0-gemv-scalar-rows buf off rb x xoff (fx+ r 1) rows nb dst-off
+          (f32-vec-set out (fx+ dst-off r) dot)))))
+
+  ;; Zero-alloc 4-way activation-row split loop: loads x0/x1 once for 4 rows per nibble byte.
+  (def- q4-0-row4-loop ((buf u8-vec) (b0 i64) (b1 i64) (b2 i64) (b3 i64)
+                        (x f32-vec) (xoff i64) (b i64) (nb i64) (j i64)
+                        (d0 f64) (d1 f64) (d2 f64) (d3 f64)
+                        (sx f64) (a0 f64) (a1 f64) (a2 f64) (a3 f64)
+                        (r0 f64) (r1 f64) (r2 f64) (r3 f64)
+                        (dst i64) (out !f32-vec)) -> !f32-vec
+    (cond
+      ((fx>= j 16)
+       (let* ((bias (f64* 8.0 sx))
+              (nr0 (f64+ r0 (f64* (f64- a0 bias) d0)))
+              (nr1 (f64+ r1 (f64* (f64- a1 bias) d1)))
+              (nr2 (f64+ r2 (f64* (f64- a2 bias) d2)))
+              (nr3 (f64+ r3 (f64* (f64- a3 bias) d3)))
+              (nb1 (fx+ b 1)))
+         (if (fx>= nb1 nb)
+           (let* (((o1 !f32-vec) (f32-vec-set out dst nr0))
+                  ((o2 !f32-vec) (f32-vec-set o1 (fx+ dst 1) nr1))
+                  ((o3 !f32-vec) (f32-vec-set o2 (fx+ dst 2) nr2)))
+             (f32-vec-set o3 (fx+ dst 3) nr3))
+           (let ((blko (fx* nb1 18)))
+             (q4-0-row4-loop buf b0 b1 b2 b3 x xoff nb1 nb 0
+                             (rd-f16 buf (fx+ b0 blko) "q4_0: non-finite scale d")
+                             (rd-f16 buf (fx+ b1 blko) "q4_0: non-finite scale d")
+                             (rd-f16 buf (fx+ b2 blko) "q4_0: non-finite scale d")
+                             (rd-f16 buf (fx+ b3 blko) "q4_0: non-finite scale d")
+                             0.0 0.0 0.0 0.0 0.0
+                             nr0 nr1 nr2 nr3 dst out)))))
+      (t
+       (let* ((xo (fx+ xoff (fx+ (fxshl b 5) j)))
+              (x0 (f32-vec-ref x xo))
+              (x1 (f32-vec-ref x (fx+ xo 16)))
+              (qo (fx+ (fx* b 18) (fx+ 2 j)))
+              (c0 (u8-vec-ref buf (fx+ b0 qo)))
+              (c1 (u8-vec-ref buf (fx+ b1 qo)))
+              (c2 (u8-vec-ref buf (fx+ b2 qo)))
+              (c3 (u8-vec-ref buf (fx+ b3 qo))))
+         (q4-0-row4-loop buf b0 b1 b2 b3 x xoff b nb (fx+ j 1) d0 d1 d2 d3
+                         (f64+ sx (f64+ x0 x1))
+                         (f64+ (f64+ a0 (f64* (f64 (fxand c0 15)) x0)) (f64* (f64 (fxshr c0 4)) x1))
+                         (f64+ (f64+ a1 (f64* (f64 (fxand c1 15)) x0)) (f64* (f64 (fxshr c1 4)) x1))
+                         (f64+ (f64+ a2 (f64* (f64 (fxand c2 15)) x0)) (f64* (f64 (fxshr c2 4)) x1))
+                         (f64+ (f64+ a3 (f64* (f64 (fxand c3 15)) x0)) (f64* (f64 (fxshr c3 4)) x1))
+                         r0 r1 r2 r3 dst out)))))
+
+  (def- q4-0-gemv-4way-rows ((buf u8-vec) (off i64) (rb i64) (x f32-vec) (xoff i64)
+                             (r i64) (rows i64) (nb i64) (dst-off i64) (out !f32-vec)) -> !f32-vec
+    (if (fx> (fx- rows r) 3)
+      (let* ((b0 (fx+ off (fx* r rb)))
+             (b1 (fx+ b0 rb))
+             (b2 (fx+ b1 rb))
+             (b3 (fx+ b2 rb))
+             ((o1 !f32-vec)
+              (q4-0-row4-loop buf b0 b1 b2 b3 x xoff 0 nb 0
+                              (rd-f16 buf b0 "q4_0: non-finite scale d")
+                              (rd-f16 buf b1 "q4_0: non-finite scale d")
+                              (rd-f16 buf b2 "q4_0: non-finite scale d")
+                              (rd-f16 buf b3 "q4_0: non-finite scale d")
+                              0.0 0.0 0.0 0.0 0.0
+                              0.0 0.0 0.0 0.0
+                              (fx+ dst-off r) out)))
+        (q4-0-gemv-4way-rows buf off rb x xoff (fx+ r 4) rows nb dst-off o1))
+      (q4-0-gemv-scalar-rows buf off rb x xoff r rows nb dst-off out)))
+
+  (def q4-0-gemv-scalar ((buf u8-vec) (off i64) (rows i64) (cols i64) (x f32-vec)) -> f32-vec
+    (let* ((rb (q4-0-validate-raw-geom buf off rows cols))
+           (_x (require-act-len x 1 cols "q4_0: activation len mismatch"))
+           (_f (check-f32-range-finite x 0 0 cols "q4_0: non-finite activation")))
+      (q4-0-gemv-scalar-rows buf off rb x 0 0 rows (fxshr cols 5) 0 (f32-vec-make rows 0.0))))
+
+  (def q4-0-gemv-4way ((buf u8-vec) (off i64) (rows i64) (cols i64) (x f32-vec)) -> f32-vec
+    (let* ((rb (q4-0-validate-raw-geom buf off rows cols))
+           (_x (require-act-len x 1 cols "q4_0: activation len mismatch"))
+           (_f (check-f32-range-finite x 0 0 cols "q4_0: non-finite activation")))
+      (q4-0-gemv-4way-rows buf off rb x 0 0 rows (fxshr cols 5) 0 (f32-vec-make rows 0.0))))
+
+  (def- q4-0-gemm-outer ((buf u8-vec) (off i64) (rb i64) (a f32-vec) (i i64) (m i64)
+                         (rows i64) (cols i64) (nb i64) (use-4way bool) (out !f32-vec)) -> f32-vec
+    (if (fx>= i m)
+      out
+      (let* ((xoff (fx* i cols))
+             (doff (fx* i rows))
+             ((o1 !f32-vec)
+              (if use-4way
+                (q4-0-gemv-4way-rows buf off rb a xoff 0 rows nb doff out)
+                (q4-0-gemv-scalar-rows buf off rb a xoff 0 rows nb doff out))))
+        (q4-0-gemm-outer buf off rb a (fx+ i 1) m rows cols nb use-4way o1))))
+
+  (def q4-0-gemm-scalar ((buf u8-vec) (off i64) (rows i64) (cols i64) (a f32-vec) (m i64)) -> f32-vec
+    (let* ((rb (q4-0-validate-raw-geom buf off rows cols))
+           (an (require-act-len a m cols "q4_0: gemm activation len mismatch"))
+           (on (safe-mul-pos m rows "q4_0: gemm output overflow"))
+           (_f (check-f32-range-finite a 0 0 an "q4_0: non-finite activation")))
+      (q4-0-gemm-outer buf off rb a 0 m rows cols (fxshr cols 5) nil (f32-vec-make on 0.0))))
+
+  (def q4-0-gemm-4way ((buf u8-vec) (off i64) (rows i64) (cols i64) (a f32-vec) (m i64)) -> f32-vec
+    (let* ((rb (q4-0-validate-raw-geom buf off rows cols))
+           (an (require-act-len a m cols "q4_0: gemm activation len mismatch"))
+           (on (safe-mul-pos m rows "q4_0: gemm output overflow"))
+           (_f (check-f32-range-finite a 0 0 an "q4_0: non-finite activation")))
+      (q4-0-gemm-outer buf off rb a 0 m rows cols (fxshr cols 5) t (f32-vec-make on 0.0))))
+
+  ;; ---- Q4_0 Pre-Unpacked Signed-i8 Fast View & 16-Wide v.sdot Kernels ----
+
+  (def- q4-0-pack-block ((buf u8-vec) (qoff i64) (yoff i64) (j i64) (qs !u8-vec)) -> !u8-vec
+    (if (fx>= j 16)
+      qs
+      (let* ((byte (u8-vec-ref buf (fx+ qoff j)))
+             (w0 (fxand (fx- (fxand byte 15) 8) 255))
+             (w1 (fxand (fx- (fxshr byte 4) 8) 255))
+             ((q1 !u8-vec) (u8-vec-set qs (fx+ yoff j) w0)))
+        (q4-0-pack-block buf qoff yoff (fx+ j 1) (u8-vec-set q1 (fx+ yoff (fx+ j 16)) w1)))))
+
+  (def- q4-0-pack-loop ((buf u8-vec) (off i64) (b i64) (total-blks i64)
+                        (sc !f32-vec) (qs !u8-vec)) -> Q4_0View
+    (if (fx>= b total-blks)
+      (make-Q4_0View 0 0 sc qs)
+      (let* ((boff (fx+ off (fx* b 18)))
+             (d (rd-f16 buf boff "q4_0: non-finite scale d"))
+             ((sc1 !f32-vec) (f32-vec-set sc b d))
+             ((qs1 !u8-vec) (q4-0-pack-block buf (fx+ boff 2) (fxshl b 5) 0 qs)))
+        (q4-0-pack-loop buf off (fx+ b 1) total-blks sc1 qs1))))
+
+  (def q4-0-pack-view ((buf u8-vec) (off i64) (rows i64) (cols i64)) -> Q4_0View
+    (let* ((_rb (q4-0-validate-raw-geom buf off rows cols))
+           (total-elems (safe-mul-pos rows cols "q4_0: view elem overflow"))
+           (total-blks (fxshr total-elems 5))
+           (tmp (q4-0-pack-loop buf off 0 total-blks
+                                (f32-vec-make total-blks 0.0)
+                                (u8-vec-make total-elems 0))))
+      (make-Q4_0View rows cols (Q4_0View-scales tmp) (Q4_0View-qs tmp))))
+
+  (def- q4-0-sdot-row1 ((w u8-vec) (sc f32-vec) (a u8-vec) (asc f32-vec)
+                        (wb i64) (wo i64) (b i64) (ao i64) (nb i64) (acc f64)) -> f64
+    (if (fx>= b nb)
+      acc
+      (let ((ws (require-finite (f32-vec-ref sc wb) "q4_0: non-finite view scale"))
+            (d (s8-dot32 w wo a ao 0 0)))
+        (q4-0-sdot-row1 w sc a asc (fx+ wb 1) (fx+ wo 32) (fx+ b 1) (fx+ ao 32) nb
+          (f64-fma (f64 d) (f64* ws (f32-vec-ref asc b)) acc)))))
+
+  (def- q4-0-sdot-rows1 ((w u8-vec) (sc f32-vec) (a u8-vec) (asc f32-vec)
+                         (r i64) (rows i64) (nb i64) (k i64) (dst-off i64) (out !f32-vec)) -> !f32-vec
+    (if (fx>= r rows)
+      out
+      (let* ((wb (fx* r nb))
+             (dot (q4-0-sdot-row1 w sc a asc wb (fxshl wb 5) 0 0 nb 0.0)))
+        (q4-0-sdot-rows1 w sc a asc (fx+ r 1) rows nb k dst-off
+          (f32-vec-set out (fx+ dst-off r) dot)))))
+
+  (def- q4-0-sdot-row4 ((w u8-vec) (sc f32-vec) (a u8-vec) (asc f32-vec)
+                        (wb0 i64) (wb1 i64) (wb2 i64) (wb3 i64)
+                        (wo0 i64) (wo1 i64) (wo2 i64) (wo3 i64)
+                        (b i64) (ao i64) (nb i64)
+                        (r0 f64) (r1 f64) (r2 f64) (r3 f64)
+                        (dst i64) (out !f32-vec)) -> !f32-vec
+    (if (fx>= b nb)
+      (let* (((o1 !f32-vec) (f32-vec-set out dst r0))
+             ((o2 !f32-vec) (f32-vec-set o1 (fx+ dst 1) r1))
+             ((o3 !f32-vec) (f32-vec-set o2 (fx+ dst 2) r2)))
+        (f32-vec-set o3 (fx+ dst 3) r3))
+      (let* ((as (f32-vec-ref asc b))
+             (ws0 (require-finite (f32-vec-ref sc wb0) "q4_0: non-finite view scale"))
+             (ws1 (require-finite (f32-vec-ref sc wb1) "q4_0: non-finite view scale"))
+             (ws2 (require-finite (f32-vec-ref sc wb2) "q4_0: non-finite view scale"))
+             (ws3 (require-finite (f32-vec-ref sc wb3) "q4_0: non-finite view scale"))
+             (d0 (s8-dot32 w wo0 a ao 0 0))
+             (d1 (s8-dot32 w wo1 a ao 0 0))
+             (d2 (s8-dot32 w wo2 a ao 0 0))
+             (d3 (s8-dot32 w wo3 a ao 0 0)))
+        (q4-0-sdot-row4 w sc a asc
+                        (fx+ wb0 1) (fx+ wb1 1) (fx+ wb2 1) (fx+ wb3 1)
+                        (fx+ wo0 32) (fx+ wo1 32) (fx+ wo2 32) (fx+ wo3 32)
+                        (fx+ b 1) (fx+ ao 32) nb
+                        (f64-fma (f64 d0) (f64* ws0 as) r0)
+                        (f64-fma (f64 d1) (f64* ws1 as) r1)
+                        (f64-fma (f64 d2) (f64* ws2 as) r2)
+                        (f64-fma (f64 d3) (f64* ws3 as) r3)
+                        dst out))))
+
+  (def- q4-0-sdot-rows4 ((w u8-vec) (sc f32-vec) (a u8-vec) (asc f32-vec)
+                         (r i64) (rows i64) (nb i64) (k i64) (dst-off i64) (out !f32-vec)) -> !f32-vec
+    (if (fx> (fx- rows r) 3)
+      (let* ((wb0 (fx* r nb))
+             (wb1 (fx+ wb0 nb))
+             (wb2 (fx+ wb1 nb))
+             (wb3 (fx+ wb2 nb))
+             ((o1 !f32-vec)
+              (q4-0-sdot-row4 w sc a asc wb0 wb1 wb2 wb3
+                              (fxshl wb0 5) (fxshl wb1 5) (fxshl wb2 5) (fxshl wb3 5)
+                              0 0 nb 0.0 0.0 0.0 0.0 (fx+ dst-off r) out)))
+        (q4-0-sdot-rows4 w sc a asc (fx+ r 4) rows nb k dst-off o1))
+      (q4-0-sdot-rows1 w sc a asc r rows nb k dst-off out)))
+
+  (def q4-0-view-gemv-sdot-1way ((v Q4_0View) (x f32-vec)) -> f32-vec
+    (let* ((_ (q4-0-validate-view-geom v))
+           (rows (Q4_0View-rows v))
+           (cols (Q4_0View-cols v))
+           (nb (fxshr cols 5))
+           (_x (require-act-len x 1 cols "q4_0: activation len mismatch"))
+           (asc (quant-act-scales x 0 0 nb (f32-vec-make nb 0.0)))
+           (aqb (quant-act-bytes x 0 asc 0 nb (u8-vec-make cols 0))))
+      (q4-0-sdot-rows1 (Q4_0View-qs v) (Q4_0View-scales v) aqb asc 0 rows nb cols 0 (f32-vec-make rows 0.0))))
+
+  (def q4-0-view-gemv-sdot-4way ((v Q4_0View) (x f32-vec)) -> f32-vec
+    (let* ((_ (q4-0-validate-view-geom v))
+           (rows (Q4_0View-rows v))
+           (cols (Q4_0View-cols v))
+           (nb (fxshr cols 5))
+           (_x (require-act-len x 1 cols "q4_0: activation len mismatch"))
+           (asc (quant-act-scales x 0 0 nb (f32-vec-make nb 0.0)))
+           (aqb (quant-act-bytes x 0 asc 0 nb (u8-vec-make cols 0))))
+      (q4-0-sdot-rows4 (Q4_0View-qs v) (Q4_0View-scales v) aqb asc 0 rows nb cols 0 (f32-vec-make rows 0.0))))
+
+  (def- q4-0-view-gemm-outer ((w u8-vec) (sc f32-vec) (a f32-vec) (i i64) (m i64)
+                              (rows i64) (cols i64) (nb i64) (out !f32-vec)) -> f32-vec
+    (if (fx>= i m)
+      out
+      (let* ((roff (fx* i cols))
+             (doff (fx* i rows))
+             (asc (quant-act-scales a roff 0 nb (f32-vec-make nb 0.0)))
+             (aqb (quant-act-bytes a roff asc 0 nb (u8-vec-make cols 0)))
+             ((o1 !f32-vec) (q4-0-sdot-rows4 w sc aqb asc 0 rows nb cols doff out)))
+        (q4-0-view-gemm-outer w sc a (fx+ i 1) m rows cols nb o1))))
+
+  (def q4-0-view-gemm-sdot-4way ((v Q4_0View) (a f32-vec) (m i64)) -> f32-vec
+    (let* ((_ (q4-0-validate-view-geom v))
+           (rows (Q4_0View-rows v))
+           (cols (Q4_0View-cols v))
+           (_a (require-act-len a m cols "q4_0: gemm activation len mismatch"))
+           (on (safe-mul-pos m rows "q4_0: gemm output overflow")))
+      (q4-0-view-gemm-outer (Q4_0View-qs v) (Q4_0View-scales v) a 0 m rows cols (fxshr cols 5)
+                            (f32-vec-make on 0.0))))
+
+  ;; ---- Q4_K Exact GGML Scale/Min Unpacker, Decode & Oracle ----
+
+  (def- k4-scale ((buf u8-vec) (soff i64) (j i64)) -> i64
+    (if (fx< j 4)
+      (fxand (u8-vec-ref buf (fx+ soff j)) 63)
+      (fxor (fxand (u8-vec-ref buf (fx+ soff (fx+ j 4))) 15)
+            (fxshl (fxshr (u8-vec-ref buf (fx+ soff (fx- j 4))) 6) 4))))
+
+  (def- k4-min ((buf u8-vec) (soff i64) (j i64)) -> i64
+    (if (fx< j 4)
+      (fxand (u8-vec-ref buf (fx+ soff (fx+ j 4))) 63)
+      (fxor (fxshr (u8-vec-ref buf (fx+ soff (fx+ j 4))) 4)
+            (fxshl (fxshr (u8-vec-ref buf (fx+ soff j)) 6) 4))))
+
+  ;; Exact GGML get_scale_min_k4(j, scales[soff..soff+12]) -> #(scale min).
+  (def q4-k-get-scale-min ((buf u8-vec) (soff i64) (j i64)) -> (tuple i64 i64)
+    (cond
+      ((or (fx< j 0) (fx> j 7)) (error "q4_k: sub-block index out of range 0..7" j))
+      (t
+       (let ((_ (check-avail soff 12 (u8-vec-len buf) "q4_k: scale buffer OOB")))
+         (vec (k4-scale buf soff j) (k4-min buf soff j))))))
+
+  (def- q4-k-deq-sub32 ((buf u8-vec) (qoff i64) (yoff i64) (l i64) (shift i64)
+                        (d1 f64) (m1 f64) (out !f32-vec)) -> !f32-vec
+    (if (fx>= l 32)
+      out
+      (let* ((q (fxand (fxshr (u8-vec-ref buf (fx+ qoff l)) shift) 15))
+             (v (f64- (f64* d1 (f64 q)) m1)))
+        (q4-k-deq-sub32 buf qoff yoff (fx+ l 1) shift d1 m1 (f32-vec-set out (fx+ yoff l) v)))))
+
+  (def- q4-k-deq-groups ((buf u8-vec) (boff i64) (yoff i64) (g i64)
+                         (d f64) (dmin f64) (out !f32-vec)) -> !f32-vec
+    (if (fx>= g 4)
+      out
+      (let* ((soff (fx+ boff 4))
+             (qoff (fx+ boff (fx+ 16 (fxshl g 5))))
+             (is (fxshl g 1))
+             (d1 (f64* d (f64 (k4-scale buf soff is))))
+             (m1 (f64* dmin (f64 (k4-min buf soff is))))
+             (d2 (f64* d (f64 (k4-scale buf soff (fx+ is 1)))))
+             (m2 (f64* dmin (f64 (k4-min buf soff (fx+ is 1)))))
+             ((o1 !f32-vec) (q4-k-deq-sub32 buf qoff (fx+ yoff (fxshl g 6)) 0 0 d1 m1 out)))
+        (q4-k-deq-groups buf boff yoff (fx+ g 1) d dmin
+          (q4-k-deq-sub32 buf qoff (fx+ yoff (fx+ (fxshl g 6) 32)) 0 4 d2 m2 o1)))))
+
+  (def- q4-k-deq-blocks ((buf u8-vec) (off i64) (b i64) (nb i64) (out !f32-vec)) -> f32-vec
+    (if (fx>= b nb)
+      out
+      (let* ((boff (fx+ off (fx* b 144)))
+             (d (rd-f16 buf boff "q4_k: non-finite scale d"))
+             (dmin (rd-f16 buf (fx+ boff 2) "q4_k: non-finite scale dmin")))
+        (q4-k-deq-blocks buf off (fx+ b 1) nb
+          (q4-k-deq-groups buf boff (fxshl b 8) 0 d dmin out)))))
+
+  (def q4-k-decode-row ((buf u8-vec) (off i64) (cols i64)) -> f32-vec
+    (let ((_ (q4-k-validate-raw-geom buf off 1 cols)))
+      (q4-k-deq-blocks buf off 0 (fxshr cols 8) (f32-vec-make cols 0.0))))
+
+  (def q4-k-decode ((buf u8-vec) (off i64) (rows i64) (cols i64)) -> f32-vec
+    (let* ((_ (q4-k-validate-raw-geom buf off rows cols))
+           (total-elems (safe-mul-pos rows cols "q4_k: decode elem overflow")))
+      (q4-k-deq-blocks buf off 0 (fxshr total-elems 8) (f32-vec-make total-elems 0.0))))
+
+  (def- q4-k-dot-oracle-inner ((buf u8-vec) (qoff i64) (x f32-vec) (xo i64) (l i64)
+                               (d1 f64) (m1 f64) (d2 f64) (m2 f64) (acc f64)) -> f64
+    (if (fx>= l 32)
+      acc
+      (let* ((byte (u8-vec-ref buf (fx+ qoff l)))
+             (w0 (f64- (f64* d1 (f64 (fxand byte 15))) m1))
+             (w1 (f64- (f64* d2 (f64 (fxshr byte 4))) m2))
+             (x0 (f32-vec-ref x (fx+ xo l)))
+             (x1 (f32-vec-ref x (fx+ xo (fx+ l 32)))))
+        (q4-k-dot-oracle-inner buf qoff x xo (fx+ l 1) d1 m1 d2 m2
+          (f64+ (f64+ acc (f64* w0 x0)) (f64* w1 x1))))))
+
+  (def- q4-k-dot-oracle-groups ((buf u8-vec) (boff i64) (x f32-vec) (xoff i64)
+                                (g i64) (d f64) (dmin f64) (acc f64)) -> f64
+    (if (fx>= g 4)
+      acc
+      (let* ((soff (fx+ boff 4))
+             (qoff (fx+ boff (fx+ 16 (fxshl g 5))))
+             (is (fxshl g 1))
+             (d1 (f64* d (f64 (k4-scale buf soff is))))
+             (m1 (f64* dmin (f64 (k4-min buf soff is))))
+             (d2 (f64* d (f64 (k4-scale buf soff (fx+ is 1)))))
+             (m2 (f64* dmin (f64 (k4-min buf soff (fx+ is 1)))))
+             (na (q4-k-dot-oracle-inner buf qoff x (fx+ xoff (fxshl g 6)) 0 d1 m1 d2 m2 acc)))
+        (q4-k-dot-oracle-groups buf boff x xoff (fx+ g 1) d dmin na))))
+
+  (def- q4-k-dot-oracle-blocks ((buf u8-vec) (boff i64) (x f32-vec) (xoff i64)
+                                (b i64) (nb i64) (acc f64)) -> f64
+    (if (fx>= b nb)
+      acc
+      (let* ((blk (fx+ boff (fx* b 144)))
+             (d (rd-f16 buf blk "q4_k: non-finite scale d"))
+             (dmin (rd-f16 buf (fx+ blk 2) "q4_k: non-finite scale dmin"))
+             (na (q4-k-dot-oracle-groups buf blk x (fx+ xoff (fxshl b 8)) 0 d dmin acc)))
+        (q4-k-dot-oracle-blocks buf boff x xoff (fx+ b 1) nb na))))
+
+  (def q4-k-dot-oracle ((buf u8-vec) (boff i64) (x f32-vec) (xoff i64) (cols i64)) -> f64
+    (let* ((_ (q4-k-validate-raw-geom buf boff 1 cols))
+           (_x (check-avail xoff cols (f32-vec-len x) "q4_k: oracle x OOB"))
+           (_f (check-f32-range-finite x xoff 0 cols "q4_k: non-finite activation")))
+      (q4-k-dot-oracle-blocks buf boff x xoff 0 (fxshr cols 8) 0.0)))
+
+  ;; ---- Q4_K Raw Factorized 1-Way Scalar & 4-Way Row-Split GEMV / GEMM ----
+
+  (def- q4-k-fold1 ((buf u8-vec) (blk i64) (g i64) (d f64) (dmin f64)
+                    (sx0 f64) (sx1 f64) (p0 f64) (p1 f64)) -> f64
+    (let* ((soff (fx+ blk 4))
+           (is (fxshl g 1))
+           (sc0 (f64 (k4-scale buf soff is)))
+           (mn0 (f64 (k4-min buf soff is)))
+           (sc1 (f64 (k4-scale buf soff (fx+ is 1))))
+           (mn1 (f64 (k4-min buf soff (fx+ is 1)))))
+      (f64- (f64* d (f64+ (f64* sc0 p0) (f64* sc1 p1)))
+            (f64* dmin (f64+ (f64* mn0 sx0) (f64* mn1 sx1))))))
+
+  (def- q4-k-row1-loop ((buf u8-vec) (boff i64) (x f32-vec) (xoff i64)
+                        (b i64) (nb i64) (g i64) (l i64)
+                        (d f64) (dmin f64)
+                        (sx0 f64) (sx1 f64) (p0 f64) (p1 f64) (r0 f64)) -> f64
+    (cond
+      ((fx>= l 32)
+       (let* ((blk (fx+ boff (fx* b 144)))
+              (nr0 (f64+ r0 (q4-k-fold1 buf blk g d dmin sx0 sx1 p0 p1)))
+              (ng (fx+ g 1)))
+         (if (fx< ng 4)
+           (q4-k-row1-loop buf boff x xoff b nb ng 0 d dmin 0.0 0.0 0.0 0.0 nr0)
+           (let ((nb1 (fx+ b 1)))
+             (if (fx>= nb1 nb)
+               nr0
+               (let ((nblk (fx+ boff (fx* nb1 144))))
+                 (q4-k-row1-loop buf boff x xoff nb1 nb 0 0
+                                 (rd-f16 buf nblk "q4_k: non-finite scale d")
+                                 (rd-f16 buf (fx+ nblk 2) "q4_k: non-finite scale dmin")
+                                 0.0 0.0 0.0 0.0 nr0)))))))
+      (t
+       (let* ((xo (fx+ xoff (fx+ (fxshl b 8) (fx+ (fxshl g 6) l))))
+              (x0 (f32-vec-ref x xo))
+              (x1 (f32-vec-ref x (fx+ xo 32)))
+              (byte (u8-vec-ref buf (fx+ boff (fx+ (fx* b 144) (fx+ 16 (fx+ (fxshl g 5) l)))))))
+         (q4-k-row1-loop buf boff x xoff b nb g (fx+ l 1) d dmin
+                         (f64+ sx0 x0)
+                         (f64+ sx1 x1)
+                         (f64+ p0 (f64* (f64 (fxand byte 15)) x0))
+                         (f64+ p1 (f64* (f64 (fxshr byte 4)) x1))
+                         r0)))))
+
+  (def- q4-k-gemv-scalar-rows ((buf u8-vec) (off i64) (rb i64) (x f32-vec) (xoff i64)
+                               (r i64) (rows i64) (nb i64) (dst-off i64) (out !f32-vec)) -> !f32-vec
+    (if (fx>= r rows)
+      out
+      (let* ((boff (fx+ off (fx* r rb)))
+             (d (rd-f16 buf boff "q4_k: non-finite scale d"))
+             (dmin (rd-f16 buf (fx+ boff 2) "q4_k: non-finite scale dmin"))
+             (dot (q4-k-row1-loop buf boff x xoff 0 nb 0 0 d dmin 0.0 0.0 0.0 0.0 0.0)))
+        (q4-k-gemv-scalar-rows buf off rb x xoff (fx+ r 1) rows nb dst-off
+          (f32-vec-set out (fx+ dst-off r) dot)))))
+
+  ;; Zero-alloc 4-way activation-row split loop for Q4_K (shares x0/x1 and sx0/sx1 across 4 rows).
+  (def- q4-k-row4-loop ((buf u8-vec) (b0 i64) (b1 i64) (b2 i64) (b3 i64)
+                        (x f32-vec) (xoff i64) (b i64) (nb i64) (g i64) (l i64)
+                        (d0 f64) (dm0 f64) (d1 f64) (dm1 f64)
+                        (d2 f64) (dm2 f64) (d3 f64) (dm3 f64)
+                        (sx0 f64) (sx1 f64)
+                        (p00 f64) (p01 f64) (p10 f64) (p11 f64)
+                        (p20 f64) (p21 f64) (p30 f64) (p31 f64)
+                        (r0 f64) (r1 f64) (r2 f64) (r3 f64)
+                        (dst i64) (out !f32-vec)) -> !f32-vec
+    (cond
+      ((fx>= l 32)
+       (let* ((blko (fx* b 144))
+              (nr0 (f64+ r0 (q4-k-fold1 buf (fx+ b0 blko) g d0 dm0 sx0 sx1 p00 p01)))
+              (nr1 (f64+ r1 (q4-k-fold1 buf (fx+ b1 blko) g d1 dm1 sx0 sx1 p10 p11)))
+              (nr2 (f64+ r2 (q4-k-fold1 buf (fx+ b2 blko) g d2 dm2 sx0 sx1 p20 p21)))
+              (nr3 (f64+ r3 (q4-k-fold1 buf (fx+ b3 blko) g d3 dm3 sx0 sx1 p30 p31)))
+              (ng (fx+ g 1)))
+         (if (fx< ng 4)
+           (q4-k-row4-loop buf b0 b1 b2 b3 x xoff b nb ng 0
+                           d0 dm0 d1 dm1 d2 dm2 d3 dm3
+                           0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
+                           nr0 nr1 nr2 nr3 dst out)
+           (let ((nb1 (fx+ b 1)))
+             (if (fx>= nb1 nb)
+               (let* (((o1 !f32-vec) (f32-vec-set out dst nr0))
+                      ((o2 !f32-vec) (f32-vec-set o1 (fx+ dst 1) nr1))
+                      ((o3 !f32-vec) (f32-vec-set o2 (fx+ dst 2) nr2)))
+                 (f32-vec-set o3 (fx+ dst 3) nr3))
+               (let ((nblko (fx* nb1 144)))
+                 (q4-k-row4-loop buf b0 b1 b2 b3 x xoff nb1 nb 0 0
+                                 (rd-f16 buf (fx+ b0 nblko) "q4_k: non-finite scale d")
+                                 (rd-f16 buf (fx+ b0 (fx+ nblko 2)) "q4_k: non-finite scale dmin")
+                                 (rd-f16 buf (fx+ b1 nblko) "q4_k: non-finite scale d")
+                                 (rd-f16 buf (fx+ b1 (fx+ nblko 2)) "q4_k: non-finite scale dmin")
+                                 (rd-f16 buf (fx+ b2 nblko) "q4_k: non-finite scale d")
+                                 (rd-f16 buf (fx+ b2 (fx+ nblko 2)) "q4_k: non-finite scale dmin")
+                                 (rd-f16 buf (fx+ b3 nblko) "q4_k: non-finite scale d")
+                                 (rd-f16 buf (fx+ b3 (fx+ nblko 2)) "q4_k: non-finite scale dmin")
+                                 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
+                                 nr0 nr1 nr2 nr3 dst out)))))))
+      (t
+       (let* ((xo (fx+ xoff (fx+ (fxshl b 8) (fx+ (fxshl g 6) l))))
+              (x0 (f32-vec-ref x xo))
+              (x1 (f32-vec-ref x (fx+ xo 32)))
+              (qo (fx+ (fx* b 144) (fx+ 16 (fx+ (fxshl g 5) l))))
+              (c0 (u8-vec-ref buf (fx+ b0 qo)))
+              (c1 (u8-vec-ref buf (fx+ b1 qo)))
+              (c2 (u8-vec-ref buf (fx+ b2 qo)))
+              (c3 (u8-vec-ref buf (fx+ b3 qo))))
+         (q4-k-row4-loop buf b0 b1 b2 b3 x xoff b nb g (fx+ l 1)
+                         d0 dm0 d1 dm1 d2 dm2 d3 dm3
+                         (f64+ sx0 x0)
+                         (f64+ sx1 x1)
+                         (f64+ p00 (f64* (f64 (fxand c0 15)) x0))
+                         (f64+ p01 (f64* (f64 (fxshr c0 4)) x1))
+                         (f64+ p10 (f64* (f64 (fxand c1 15)) x0))
+                         (f64+ p11 (f64* (f64 (fxshr c1 4)) x1))
+                         (f64+ p20 (f64* (f64 (fxand c2 15)) x0))
+                         (f64+ p21 (f64* (f64 (fxshr c2 4)) x1))
+                         (f64+ p30 (f64* (f64 (fxand c3 15)) x0))
+                         (f64+ p31 (f64* (f64 (fxshr c3 4)) x1))
+                         r0 r1 r2 r3 dst out)))))
+
+  (def- q4-k-gemv-4way-rows ((buf u8-vec) (off i64) (rb i64) (x f32-vec) (xoff i64)
+                             (r i64) (rows i64) (nb i64) (dst-off i64) (out !f32-vec)) -> !f32-vec
+    (if (fx> (fx- rows r) 3)
+      (let* ((b0 (fx+ off (fx* r rb)))
+             (b1 (fx+ b0 rb))
+             (b2 (fx+ b1 rb))
+             (b3 (fx+ b2 rb))
+             ((o1 !f32-vec)
+              (q4-k-row4-loop buf b0 b1 b2 b3 x xoff 0 nb 0 0
+                              (rd-f16 buf b0 "q4_k: non-finite scale d")
+                              (rd-f16 buf (fx+ b0 2) "q4_k: non-finite scale dmin")
+                              (rd-f16 buf b1 "q4_k: non-finite scale d")
+                              (rd-f16 buf (fx+ b1 2) "q4_k: non-finite scale dmin")
+                              (rd-f16 buf b2 "q4_k: non-finite scale d")
+                              (rd-f16 buf (fx+ b2 2) "q4_k: non-finite scale dmin")
+                              (rd-f16 buf b3 "q4_k: non-finite scale d")
+                              (rd-f16 buf (fx+ b3 2) "q4_k: non-finite scale dmin")
+                              0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
+                              0.0 0.0 0.0 0.0
+                              (fx+ dst-off r) out)))
+        (q4-k-gemv-4way-rows buf off rb x xoff (fx+ r 4) rows nb dst-off o1))
+      (q4-k-gemv-scalar-rows buf off rb x xoff r rows nb dst-off out)))
+
+  (def q4-k-gemv-scalar ((buf u8-vec) (off i64) (rows i64) (cols i64) (x f32-vec)) -> f32-vec
+    (let* ((rb (q4-k-validate-raw-geom buf off rows cols))
+           (_x (require-act-len x 1 cols "q4_k: activation len mismatch"))
+           (_f (check-f32-range-finite x 0 0 cols "q4_k: non-finite activation")))
+      (q4-k-gemv-scalar-rows buf off rb x 0 0 rows (fxshr cols 8) 0 (f32-vec-make rows 0.0))))
+
+  (def q4-k-gemv-4way ((buf u8-vec) (off i64) (rows i64) (cols i64) (x f32-vec)) -> f32-vec
+    (let* ((rb (q4-k-validate-raw-geom buf off rows cols))
+           (_x (require-act-len x 1 cols "q4_k: activation len mismatch"))
+           (_f (check-f32-range-finite x 0 0 cols "q4_k: non-finite activation")))
+      (q4-k-gemv-4way-rows buf off rb x 0 0 rows (fxshr cols 8) 0 (f32-vec-make rows 0.0))))
+
+  (def- q4-k-gemm-outer ((buf u8-vec) (off i64) (rb i64) (a f32-vec) (i i64) (m i64)
+                         (rows i64) (cols i64) (nb i64) (use-4way bool) (out !f32-vec)) -> f32-vec
+    (if (fx>= i m)
+      out
+      (let* ((xoff (fx* i cols))
+             (doff (fx* i rows))
+             ((o1 !f32-vec)
+              (if use-4way
+                (q4-k-gemv-4way-rows buf off rb a xoff 0 rows nb doff out)
+                (q4-k-gemv-scalar-rows buf off rb a xoff 0 rows nb doff out))))
+        (q4-k-gemm-outer buf off rb a (fx+ i 1) m rows cols nb use-4way o1))))
+
+  (def q4-k-gemm-scalar ((buf u8-vec) (off i64) (rows i64) (cols i64) (a f32-vec) (m i64)) -> f32-vec
+    (let* ((rb (q4-k-validate-raw-geom buf off rows cols))
+           (an (require-act-len a m cols "q4_k: gemm activation len mismatch"))
+           (on (safe-mul-pos m rows "q4_k: gemm output overflow"))
+           (_f (check-f32-range-finite a 0 0 an "q4_k: non-finite activation")))
+      (q4-k-gemm-outer buf off rb a 0 m rows cols (fxshr cols 8) nil (f32-vec-make on 0.0))))
+
+  (def q4-k-gemm-4way ((buf u8-vec) (off i64) (rows i64) (cols i64) (a f32-vec) (m i64)) -> f32-vec
+    (let* ((rb (q4-k-validate-raw-geom buf off rows cols))
+           (an (require-act-len a m cols "q4_k: gemm activation len mismatch"))
+           (on (safe-mul-pos m rows "q4_k: gemm output overflow"))
+           (_f (check-f32-range-finite a 0 0 an "q4_k: non-finite activation")))
+      (q4-k-gemm-outer buf off rb a 0 m rows cols (fxshr cols 8) t (f32-vec-make on 0.0))))
+
+  ;; ---- Q4_K Pre-Unpacked Fast View & 16-Wide v.sdot Kernels ----
+
+  (def- q4-k-pack-sub32 ((buf u8-vec) (qoff i64) (yoff i64) (l i64) (qs !u8-vec)) -> !u8-vec
+    (if (fx>= l 32)
+      qs
+      (let* ((byte (u8-vec-ref buf (fx+ qoff l)))
+             ((q1 !u8-vec) (u8-vec-set qs (fx+ yoff l) (fxand byte 15))))
+        (q4-k-pack-sub32 buf qoff yoff (fx+ l 1)
+          (u8-vec-set q1 (fx+ yoff (fx+ l 32)) (fxshr byte 4))))))
+
+  (def- q4-k-pack-loop ((buf u8-vec) (off i64) (b i64) (total-blks i64) (g i64)
+                        (sc !f32-vec) (mn !f32-vec) (qs !u8-vec)) -> Q4_KView
+    (if (fx>= b total-blks)
+      (make-Q4_KView 0 0 sc mn qs)
+      (let* ((boff (fx+ off (fx* b 144)))
+             (d (rd-f16 buf boff "q4_k: non-finite scale d"))
+             (dmin (rd-f16 buf (fx+ boff 2) "q4_k: non-finite scale dmin"))
+             (soff (fx+ boff 4))
+             (is (fxshl g 1))
+             (sidx (fx+ (fxshl b 3) is))
+             (qoff (fx+ boff (fx+ 16 (fxshl g 5))))
+             (yoff (fx+ (fxshl b 8) (fxshl g 6)))
+             ((sc1 !f32-vec) (f32-vec-set sc sidx (f64* d (f64 (k4-scale buf soff is)))))
+             ((sc2 !f32-vec) (f32-vec-set sc1 (fx+ sidx 1) (f64* d (f64 (k4-scale buf soff (fx+ is 1))))))
+             ((mn1 !f32-vec) (f32-vec-set mn sidx (f64* dmin (f64 (k4-min buf soff is)))))
+             ((mn2 !f32-vec) (f32-vec-set mn1 (fx+ sidx 1) (f64* dmin (f64 (k4-min buf soff (fx+ is 1))))))
+             ((qs1 !u8-vec) (q4-k-pack-sub32 buf qoff yoff 0 qs)))
+        (if (fx< g 3)
+          (q4-k-pack-loop buf off b total-blks (fx+ g 1) sc2 mn2 qs1)
+          (q4-k-pack-loop buf off (fx+ b 1) total-blks 0 sc2 mn2 qs1)))))
+
+  (def q4-k-pack-view ((buf u8-vec) (off i64) (rows i64) (cols i64)) -> Q4_KView
+    (let* ((_rb (q4-k-validate-raw-geom buf off rows cols))
+           (total-elems (safe-mul-pos rows cols "q4_k: view elem overflow"))
+           (total-blks (fxshr total-elems 8))
+           (total-subs (fxshl total-blks 3))
+           (tmp (q4-k-pack-loop buf off 0 total-blks 0
+                                (f32-vec-make total-subs 0.0)
+                                (f32-vec-make total-subs 0.0)
+                                (u8-vec-make total-elems 0))))
+      (make-Q4_KView rows cols (Q4_KView-sub-scales tmp) (Q4_KView-sub-mins tmp) (Q4_KView-qs tmp))))
+
+  (def- q4-k-sdot-row1 ((w u8-vec) (sc f32-vec) (mn f32-vec)
+                        (a u8-vec) (asc f32-vec) (asum i64-vec)
+                        (wb i64) (wo i64) (b i64) (ao i64) (nsub i64) (acc f64)) -> f64
+    (if (fx>= b nsub)
+      acc
+      (let* ((as (f32-vec-ref asc b))
+             (sa (f64 (i64-vec-ref asum b)))
+             (ws (require-finite (f32-vec-ref sc wb) "q4_k: non-finite view sub-scale"))
+             (wm (require-finite (f32-vec-ref mn wb) "q4_k: non-finite view sub-min"))
+             (d (s8-dot32 w wo a ao 0 0))
+             (term (f64* as (f64- (f64* ws (f64 d)) (f64* wm sa)))))
+        (q4-k-sdot-row1 w sc mn a asc asum (fx+ wb 1) (fx+ wo 32) (fx+ b 1) (fx+ ao 32) nsub
+          (f64+ acc term)))))
+
+  (def- q4-k-sdot-rows1 ((w u8-vec) (sc f32-vec) (mn f32-vec)
+                         (a u8-vec) (asc f32-vec) (asum i64-vec)
+                         (r i64) (rows i64) (nsub i64) (dst-off i64) (out !f32-vec)) -> !f32-vec
+    (if (fx>= r rows)
+      out
+      (let* ((wb (fx* r nsub))
+             (dot (q4-k-sdot-row1 w sc mn a asc asum wb (fxshl wb 5) 0 0 nsub 0.0)))
+        (q4-k-sdot-rows1 w sc mn a asc asum (fx+ r 1) rows nsub dst-off
+          (f32-vec-set out (fx+ dst-off r) dot)))))
+
+  (def- q4-k-sdot-row4 ((w u8-vec) (sc f32-vec) (mn f32-vec)
+                        (a u8-vec) (asc f32-vec) (asum i64-vec)
+                        (wb0 i64) (wb1 i64) (wb2 i64) (wb3 i64)
+                        (wo0 i64) (wo1 i64) (wo2 i64) (wo3 i64)
+                        (b i64) (ao i64) (nsub i64)
+                        (r0 f64) (r1 f64) (r2 f64) (r3 f64)
+                        (dst i64) (out !f32-vec)) -> !f32-vec
+    (if (fx>= b nsub)
+      (let* (((o1 !f32-vec) (f32-vec-set out dst r0))
+             ((o2 !f32-vec) (f32-vec-set o1 (fx+ dst 1) r1))
+             ((o3 !f32-vec) (f32-vec-set o2 (fx+ dst 2) r2)))
+        (f32-vec-set o3 (fx+ dst 3) r3))
+      (let* ((as (f32-vec-ref asc b))
+             (sa (f64 (i64-vec-ref asum b)))
+             (ws0 (require-finite (f32-vec-ref sc wb0) "q4_k: non-finite view sub-scale"))
+             (wm0 (require-finite (f32-vec-ref mn wb0) "q4_k: non-finite view sub-min"))
+             (ws1 (require-finite (f32-vec-ref sc wb1) "q4_k: non-finite view sub-scale"))
+             (wm1 (require-finite (f32-vec-ref mn wb1) "q4_k: non-finite view sub-min"))
+             (ws2 (require-finite (f32-vec-ref sc wb2) "q4_k: non-finite view sub-scale"))
+             (wm2 (require-finite (f32-vec-ref mn wb2) "q4_k: non-finite view sub-min"))
+             (ws3 (require-finite (f32-vec-ref sc wb3) "q4_k: non-finite view sub-scale"))
+             (wm3 (require-finite (f32-vec-ref mn wb3) "q4_k: non-finite view sub-min"))
+             (d0 (s8-dot32 w wo0 a ao 0 0))
+             (d1 (s8-dot32 w wo1 a ao 0 0))
+             (d2 (s8-dot32 w wo2 a ao 0 0))
+             (d3 (s8-dot32 w wo3 a ao 0 0)))
+        (q4-k-sdot-row4 w sc mn a asc asum
+                        (fx+ wb0 1) (fx+ wb1 1) (fx+ wb2 1) (fx+ wb3 1)
+                        (fx+ wo0 32) (fx+ wo1 32) (fx+ wo2 32) (fx+ wo3 32)
+                        (fx+ b 1) (fx+ ao 32) nsub
+                        (f64+ r0 (f64* as (f64- (f64* ws0 (f64 d0)) (f64* wm0 sa))))
+                        (f64+ r1 (f64* as (f64- (f64* ws1 (f64 d1)) (f64* wm1 sa))))
+                        (f64+ r2 (f64* as (f64- (f64* ws2 (f64 d2)) (f64* wm2 sa))))
+                        (f64+ r3 (f64* as (f64- (f64* ws3 (f64 d3)) (f64* wm3 sa))))
+                        dst out))))
+
+  (def- q4-k-sdot-rows4 ((w u8-vec) (sc f32-vec) (mn f32-vec)
+                         (a u8-vec) (asc f32-vec) (asum i64-vec)
+                         (r i64) (rows i64) (nsub i64) (dst-off i64) (out !f32-vec)) -> !f32-vec
+    (if (fx> (fx- rows r) 3)
+      (let* ((wb0 (fx* r nsub))
+             (wb1 (fx+ wb0 nsub))
+             (wb2 (fx+ wb1 nsub))
+             (wb3 (fx+ wb2 nsub))
+             ((o1 !f32-vec)
+              (q4-k-sdot-row4 w sc mn a asc asum wb0 wb1 wb2 wb3
+                              (fxshl wb0 5) (fxshl wb1 5) (fxshl wb2 5) (fxshl wb3 5)
+                              0 0 nsub 0.0 0.0 0.0 0.0 (fx+ dst-off r) out)))
+        (q4-k-sdot-rows4 w sc mn a asc asum (fx+ r 4) rows nsub dst-off o1))
+      (q4-k-sdot-rows1 w sc mn a asc asum r rows nsub dst-off out)))
+
+  (def q4-k-view-gemv-sdot-1way ((v Q4_KView) (x f32-vec)) -> f32-vec
+    (let* ((_ (q4-k-validate-view-geom v))
+           (rows (Q4_KView-rows v))
+           (cols (Q4_KView-cols v))
+           (nsub (fxshr cols 5))
+           (_x (require-act-len x 1 cols "q4_k: activation len mismatch"))
+           (asc (quant-act-scales x 0 0 nsub (f32-vec-make nsub 0.0)))
+           (aqb (quant-act-bytes x 0 asc 0 nsub (u8-vec-make cols 0)))
+           (asum (quant-act-sums aqb 0 nsub (i64-vec-make nsub 0))))
+      (q4-k-sdot-rows1 (Q4_KView-qs v) (Q4_KView-sub-scales v) (Q4_KView-sub-mins v)
+                       aqb asc asum 0 rows nsub 0 (f32-vec-make rows 0.0))))
+
+  (def q4-k-view-gemv-sdot-4way ((v Q4_KView) (x f32-vec)) -> f32-vec
+    (let* ((_ (q4-k-validate-view-geom v))
+           (rows (Q4_KView-rows v))
+           (cols (Q4_KView-cols v))
+           (nsub (fxshr cols 5))
+           (_x (require-act-len x 1 cols "q4_k: activation len mismatch"))
+           (asc (quant-act-scales x 0 0 nsub (f32-vec-make nsub 0.0)))
+           (aqb (quant-act-bytes x 0 asc 0 nsub (u8-vec-make cols 0)))
+           (asum (quant-act-sums aqb 0 nsub (i64-vec-make nsub 0))))
+      (q4-k-sdot-rows4 (Q4_KView-qs v) (Q4_KView-sub-scales v) (Q4_KView-sub-mins v)
+                       aqb asc asum 0 rows nsub 0 (f32-vec-make rows 0.0))))
+
+  (def- q4-k-view-gemm-outer ((w u8-vec) (sc f32-vec) (mn f32-vec) (a f32-vec)
+                              (i i64) (m i64) (rows i64) (cols i64) (nsub i64)
+                              (out !f32-vec)) -> f32-vec
+    (if (fx>= i m)
+      out
+      (let* ((roff (fx* i cols))
+             (doff (fx* i rows))
+             (asc (quant-act-scales a roff 0 nsub (f32-vec-make nsub 0.0)))
+             (aqb (quant-act-bytes a roff asc 0 nsub (u8-vec-make cols 0)))
+             (asum (quant-act-sums aqb 0 nsub (i64-vec-make nsub 0)))
+             ((o1 !f32-vec) (q4-k-sdot-rows4 w sc mn aqb asc asum 0 rows nsub doff out)))
+        (q4-k-view-gemm-outer w sc mn a (fx+ i 1) m rows cols nsub o1))))
+
+  (def q4-k-view-gemm-sdot-4way ((v Q4_KView) (a f32-vec) (m i64)) -> f32-vec
+    (let* ((_ (q4-k-validate-view-geom v))
+           (rows (Q4_KView-rows v))
+           (cols (Q4_KView-cols v))
+           (_a (require-act-len a m cols "q4_k: gemm activation len mismatch"))
+           (on (safe-mul-pos m rows "q4_k: gemm output overflow")))
+      (q4-k-view-gemm-outer (Q4_KView-qs v) (Q4_KView-sub-scales v) (Q4_KView-sub-mins v)
+                            a 0 m rows cols (fxshr cols 5) (f32-vec-make on 0.0)))))

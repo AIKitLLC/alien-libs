@@ -1,0 +1,19 @@
+;;; lib/quant.aln -- Pure-Alien Weight Quantization Kernels (Q4_0, Q4_K, Q8_0, NF4 / NF4-DQ).
+;;; Each leaf module (`quant.q4`, `quant.q8`, `quant.nf4`) has zero imports and passes `--caps none --strict-types`.
+
+(module quant
+  (import quant.q4 :as q4)
+  (import quant.q8 :as q8)
+  (import quant.nf4 :as nf4)
+  (export QUANT-Q4-0-BLOCK-SIZE QUANT-Q4-K-BLOCK-SIZE QUANT-Q8-0-BLOCK-SIZE QUANT-NF4-BLOCK-SIZE
+          quant-q4-0-row-bytes quant-q4-k-row-bytes quant-q8-0-block-count quant-nf4-codebook-ref)
+
+  (def QUANT-Q4-0-BLOCK-SIZE () -> i64 (q4/Q4-0-BLOCK-SIZE))
+  (def QUANT-Q4-K-BLOCK-SIZE () -> i64 (q4/Q4-K-BLOCK-SIZE))
+  (def QUANT-Q8-0-BLOCK-SIZE () -> i64 (q8/q8k-block-size))
+  (def QUANT-NF4-BLOCK-SIZE () -> i64 (nf4/NF4-BLOCK-SIZE))
+
+  (def quant-q4-0-row-bytes ((cols i64)) -> i64 (q4/q4-0-row-bytes cols))
+  (def quant-q4-k-row-bytes ((cols i64)) -> i64 (q4/q4-k-row-bytes cols))
+  (def quant-q8-0-block-count ((n i64)) -> i64 (q8/q8k-block-count n))
+  (def quant-nf4-codebook-ref ((idx i64)) -> f64 (nf4/nf4-codebook-ref idx)))

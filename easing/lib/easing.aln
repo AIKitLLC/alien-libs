@@ -1,0 +1,30 @@
+;;; lib/easing.aln -- Easing in Q16 fixed point; time is microseconds.
+(module easing
+  (export progress ease swing mix between q16)
+
+  ;; Position of time t inside [start, start + dur], as 0..ONE.
+  (def progress ((t i64) (start i64) (dur i64)) -> i64
+    (cond
+      ((fx<= t start) 0) ;; pit:ignore[boundary]
+      ((fx>= t (fx+ start dur)) 65536) ;; pit:ignore[boundary]
+      (t (fx/ (fx* (fx- t start) 65536) dur))))
+
+  (def- mul ((a i64) (b i64)) -> i64 (fxshr (fx* a b) 16))
+
+  ;; Fast front, long release, zero velocity at both ends: 1 - (1-x)^4 (1+4x).
+  (def ease ((x i64)) -> i64
+    (let* ((r (fx- 65536 x)) (r2 (mul r r)))
+      (fx- 65536 (mul (mul r2 r2) (fx+ 65536 (fx* 4 x))))))
+
+  ;; Smootherstep: x^3 (x (6x - 15) + 10).
+  (def swing ((x i64)) -> i64
+    (mul (mul (mul x x) x) (fx+ (mul (fx- (fx* 6 x) 983040) x) 655360)))
+
+  (def mix ((a i64) (b i64) (u i64)) -> i64 (fx+ a (mul (fx- b a) u)))
+
+  ;; a..b by u without overflow for 15-digit numbers.
+  (def between ((a i64) (b i64) (u i64)) -> i64
+    (let ((d (fx- b a))) (fx+ a (fx+ (fx* (fxshr d 16) u) (fxshr (fx* (fxand d 65535) u) 16)))))
+
+  ;; v * u, u in Q16.
+  (def q16 ((v i64) (u i64)) -> i64 (fxshr (fx* v u) 16)))

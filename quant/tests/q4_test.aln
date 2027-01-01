@@ -1,0 +1,695 @@
+;;; tests/q4_test.aln -- Comprehensive Q4_0 / Q4_K Leaf Test Suite
+;;;
+;;; Verifies:
+;;;   1. Constants, row-byte geometry, and view struct accessors.
+;;;   2. Exact GGML get_scale_min_k4 boundary tests (j=0..7, high 2 bits, all-0/0xFF/patterns, OOB).
+;;;   3. Q4_0 decode / dot-oracle / GEMV / GEMM (m=1, 4, 32), non-zero offset, odd row tails (1..7),
+;;;      all-zero / constant / negative / subnormal / -0.0 / extremal blocks, and bit-exact 1-way vs
+;;;      4-way factorized checksums + independent oracle parity (rel_l2, max_abs, cos >= 0.999999).
+;;;   4. Q4_K decode / dot-oracle / GEMV / GEMM (m=1, 4, 32), non-zero offset, odd row tails,
+;;;      multi-superblock, all-zero / constant / negative / extremal blocks, bit-exact 1-way vs
+;;;      4-way checksums + independent oracle parity (rel_l2, max_abs, cos >= 0.999999).
+;;;   5. Pre-unpacked Q4_0View / Q4_KView A8_32 + v.sdot kernels: 1-way vs 4-way bit-exact parity,
+;;;      clamping extremes (+/-127), GEMM (m=1, 4, 32), and parity metrics vs FP64 oracle.
+;;;   6. Hostile fail-closed fuzz: NaN/+Inf/-Inf scales (raw first/last block & view) and activations,
+;;;      bad dims, bad alignment (incl. K=128/576/896 for Q4_K), 61-bit overflow, OOB/short buffers,
+;;;      activation length mismatch, and corrupted view structs.
+
+(import quant.q4 :as q4)
+
+;; ---- Helpers (no runtime f64<= / f64>=; finite-guarded) ----
+
+(def- finite-f64? ((v f64)) -> bool
+  (u64< (u64-and (f64->bits v) 9223372036854775807) 9218868437227405312))
+
+(def- f64-ge? ((a f64) (b f64)) -> bool
+  (and (finite-f64? a) (finite-f64? b) (not (f64< a b))))
+
+(def- f64-le? ((a f64) (b f64)) -> bool
+  (and (finite-f64? a) (finite-f64? b) (not (f64> a b))))
+
+(def- abs-f64 ((v f64)) -> f64
+  (if (f64< v 0.0) (f64- 0.0 v) v))
+
+(def- max-f64 ((a f64) (b f64)) -> f64
+  (if (f64> a b) a b))
+
+(def- check ((label str) (ok bool)) -> i64 !io
+  (if ok
+    (progn (print (cat "[PASS] " label)) 1)
+    (progn (print (cat "[FAIL] " label)) 0)))
+
+(def- all-ok ((xs (list bool))) -> bool
+  (cond
+    ((null xs) t)
+    ((car xs) (all-ok (cdr xs)))
+    (t nil)))
+
+(def- is-err-i64? ((res (or (tuple 'ok i64) (tuple 'err str)))) -> bool
+  (not (equal (at res 0) 'ok)))
+
+(def- is-err-f64? ((res (or (tuple 'ok f64) (tuple 'err str)))) -> bool
+  (not (equal (at res 0) 'ok)))
+
+(def- is-err-f32v? ((res (or (tuple 'ok f32-vec) (tuple 'err str)))) -> bool
+  (not (equal (at res 0) 'ok)))
+
+(def- is-err-q40v? ((res (or (tuple 'ok q4/Q4_0View) (tuple 'err str)))) -> bool
+  (not (equal (at res 0) 'ok)))
+
+(def- is-err-q4kv? ((res (or (tuple 'ok q4/Q4_KView) (tuple 'err str)))) -> bool
+  (not (equal (at res 0) 'ok)))
+
+(def- is-err-t2? ((res (or (tuple 'ok (tuple i64 i64)) (tuple 'err str)))) -> bool
+  (not (equal (at res 0) 'ok)))
+
+(def- lcg-next ((seed i64)) -> i64
+  (fxand (fx+ (fx* seed 1103515245) 12345) 2147483647))
+
+(def- write-u16-le ((out !u8-vec) (pos i64) (v i64)) -> !u8-vec
+  (u8-vec-set (u8-vec-set out pos (fxand v 255)) (fx+ pos 1) (fxand (fxshr v 8) 255)))
+
+;; Deterministic f16 scale table (finite non-zero positive and negative values).
+(def- pick-f16-scale ((s i64)) -> i64
+  (let ((k (fxand s 7)))
+    (cond
+      ((fx= k 0) 11264)
+      ((fx= k 1) 12288)
+      ((fx= k 2) 13312)
+      ((fx= k 3) 14336)
+      ((fx= k 4) 15360)
+      ((fx= k 5) 45056)
+      ((fx= k 6) 46080)
+      (t 12800))))
+
+(def- fill-bytes-rand ((out !u8-vec) (i i64) (end i64) (seed i64)) -> !u8-vec
+  (if (fx>= i end)
+    out
+    (let ((ns (lcg-next seed)))
+      (fill-bytes-rand (u8-vec-set out i (fxand (fxshr ns 11) 255)) (fx+ i 1) end ns))))
+
+(def- gen-q4-0-blocks ((out !u8-vec) (off i64) (b i64) (nb i64) (seed i64)) -> u8-vec
+  (if (fx>= b nb)
+    out
+    (let* ((s1 (lcg-next seed))
+           (boff (fx+ off (fx* b 18)))
+           (d16 (pick-f16-scale (fxshr s1 16)))
+           ((o1 !u8-vec) (write-u16-le out boff d16))
+           ((o2 !u8-vec) (fill-bytes-rand o1 (fx+ boff 2) (fx+ boff 18) s1)))
+      (gen-q4-0-blocks o2 off (fx+ b 1) nb (lcg-next s1)))))
+
+(def- gen-q4-0-buf ((rows i64) (cols i64) (off i64) (tail-pad i64) (seed i64)) -> u8-vec
+  (let* ((nb (fx* rows (fxshr cols 5)))
+         (sz (fx+ (fx+ off (fx* nb 18)) tail-pad)))
+    (gen-q4-0-blocks (u8-vec-make sz 165) off 0 nb seed)))
+
+(def- gen-q4-k-blocks ((out !u8-vec) (off i64) (b i64) (nb i64) (seed i64)) -> u8-vec
+  (if (fx>= b nb)
+    out
+    (let* ((s1 (lcg-next seed))
+           (s2 (lcg-next s1))
+           (boff (fx+ off (fx* b 144)))
+           (d16 (pick-f16-scale (fxshr s1 16)))
+           (dm16 (pick-f16-scale (fxshr s2 16)))
+           ((o1 !u8-vec) (write-u16-le out boff d16))
+           ((o2 !u8-vec) (write-u16-le o1 (fx+ boff 2) dm16))
+           ((o3 !u8-vec) (fill-bytes-rand o2 (fx+ boff 4) (fx+ boff 144) s2)))
+      (gen-q4-k-blocks o3 off (fx+ b 1) nb (lcg-next s2)))))
+
+(def- gen-q4-k-buf ((rows i64) (cols i64) (off i64) (tail-pad i64) (seed i64)) -> u8-vec
+  (let* ((nb (fx* rows (fxshr cols 8)))
+         (sz (fx+ (fx+ off (fx* nb 144)) tail-pad)))
+    (gen-q4-k-blocks (u8-vec-make sz 90) off 0 nb seed)))
+
+(def- gen-f32-loop ((out !f32-vec) (i i64) (n i64) (seed i64) (scale f64)) -> f32-vec
+  (if (fx>= i n)
+    out
+    (let* ((ns (lcg-next seed))
+           (u (f64- (f64/ (f64 (fxand ns 65535)) 32768.0) 1.0)))
+      (gen-f32-loop (f32-vec-set out i (f64* u scale)) (fx+ i 1) n ns scale))))
+
+(def- gen-f32 ((n i64) (seed i64) (scale f64)) -> f32-vec
+  (gen-f32-loop (f32-vec-make n 0.0) 0 n seed scale))
+
+(def- set-bytes-const ((out !u8-vec) (i i64) (end i64) (val i64)) -> !u8-vec
+  (if (fx>= i end)
+    out
+    (set-bytes-const (u8-vec-set out i val) (fx+ i 1) end val)))
+
+(def- clone-u8-loop ((src u8-vec) (i i64) (n i64) (dst !u8-vec)) -> !u8-vec
+  (if (fx>= i n)
+    dst
+    (clone-u8-loop src (fx+ i 1) n (u8-vec-set dst i (u8-vec-ref src i)))))
+
+(def- clone-u8 ((src u8-vec)) -> !u8-vec
+  (let ((n (u8-vec-len src)))
+    (clone-u8-loop src 0 n (u8-vec-make n 0))))
+
+(def- clone-f32-loop ((src f32-vec) (i i64) (n i64) (dst !f32-vec)) -> !f32-vec
+  (if (fx>= i n)
+    dst
+    (clone-f32-loop src (fx+ i 1) n (f32-vec-set dst i (f32-vec-ref src i)))))
+
+(def- clone-f32 ((src f32-vec)) -> !f32-vec
+  (let ((n (f32-vec-len src)))
+    (clone-f32-loop src 0 n (f32-vec-make n 0.0))))
+
+;; ---- Parity Metrics: rel_l2, max_abs, cos, bit-exact equality ----
+
+(def- dot-f32-slice ((w f32-vec) (wo i64) (x f32-vec) (xo i64) (j i64) (k i64) (acc f64)) -> f64
+  (if (fx>= j k)
+    acc
+    (dot-f32-slice w wo x xo (fx+ j 1) k
+                   (f64+ acc (f64* (f32-vec-ref w (fx+ wo j)) (f32-vec-ref x (fx+ xo j)))))))
+
+(def- matmul-from-decoded-rows ((w f32-vec) (a f32-vec) (i i64) (r i64)
+                                 (rows i64) (cols i64) (out !f32-vec)) -> !f32-vec
+  (if (fx>= r rows)
+    out
+    (let ((d (dot-f32-slice w (fx* r cols) a (fx* i cols) 0 cols 0.0)))
+      (matmul-from-decoded-rows w a i (fx+ r 1) rows cols
+        (f32-vec-set out (fx+ (fx* i rows) r) d)))))
+
+(def- matmul-from-decoded-loop ((w f32-vec) (a f32-vec) (i i64) (m i64)
+                                (rows i64) (cols i64) (out !f32-vec)) -> f32-vec
+  (if (fx>= i m)
+    out
+    (matmul-from-decoded-loop w a (fx+ i 1) m rows cols
+      (matmul-from-decoded-rows w a i 0 rows cols out))))
+
+(def- metrics-loop ((ref f32-vec) (got f32-vec) (i i64) (n i64)
+                    (d2 f64) (r2 f64) (g2 f64) (rg f64) (mx f64)) -> (tuple f64 f64 f64)
+  (if (fx>= i n)
+    (let ((rel-l2 (if (f64> r2 0.0) (f64sqrt (f64/ d2 r2)) (f64sqrt d2)))
+          (cos
+            (cond
+              ((and (f64> r2 0.0) (f64> g2 0.0))
+               (f64/ rg (f64* (f64sqrt r2) (f64sqrt g2))))
+              ((f64= d2 0.0) 1.0)
+              (t 0.0))))
+      (vec rel-l2 mx cos))
+    (let* ((rv (f32-vec-ref ref i))
+           (gv (f32-vec-ref got i))
+           (df (f64- gv rv)))
+      (metrics-loop ref got (fx+ i 1) n
+                    (f64+ d2 (f64* df df))
+                    (f64+ r2 (f64* rv rv))
+                    (f64+ g2 (f64* gv gv))
+                    (f64+ rg (f64* rv gv))
+                    (max-f64 mx (abs-f64 df))))))
+
+(def- vec-metrics ((ref f32-vec) (got f32-vec)) -> (tuple f64 f64 f64)
+  (let ((n (f32-vec-len ref)))
+    (if (not (fx= n (f32-vec-len got)))
+      (vec 999.0 999.0 0.0)
+      (metrics-loop ref got 0 n 0.0 0.0 0.0 0.0 0.0))))
+
+(def- f32-bits-exact-loop ((a f32-vec) (b f32-vec) (i i64) (n i64)) -> bool
+  (cond
+    ((fx>= i n) t)
+    ((not (fx= (f64->f32-bits (f32-vec-ref a i)) (f64->f32-bits (f32-vec-ref b i)))) nil)
+    (t (f32-bits-exact-loop a b (fx+ i 1) n))))
+
+(def- f32-bits-exact? ((a f32-vec) (b f32-vec)) -> bool
+  (let ((n (f32-vec-len a)))
+    (and (fx= n (f32-vec-len b)) (f32-bits-exact-loop a b 0 n))))
+
+(def- f32-all-exact-val-loop ((a f32-vec) (i i64) (n i64) (val f64)) -> bool
+  (cond
+    ((fx>= i n) t)
+    ((not (f64= (f32-vec-ref a i) val)) nil)
+    (t (f32-all-exact-val-loop a (fx+ i 1) n val))))
+
+(def- f32-all-exact-val? ((a f32-vec) (val f64)) -> bool
+  (f32-all-exact-val-loop a 0 (f32-vec-len a) val))
+
+(def- u8-all-eq-loop ((a u8-vec) (i i64) (n i64) (val i64)) -> bool
+  (cond
+    ((fx>= i n) t)
+    ((not (fx= (u8-vec-ref a i) val)) nil)
+    (t (u8-all-eq-loop a (fx+ i 1) n val))))
+
+;; Exact checksum summing f32 bit patterns.
+(def- f32-checksum-loop ((a f32-vec) (i i64) (n i64) (acc i64)) -> i64
+  (if (fx>= i n)
+    acc
+    (f32-checksum-loop a (fx+ i 1) n (fx+ acc (f64->f32-bits (f32-vec-ref a i))))))
+
+(def- f32-checksum ((a f32-vec)) -> i64
+  (f32-checksum-loop a 0 (f32-vec-len a) 0))
+
+;; Independent inline Q4_0 dot check over raw buffer.
+(def- q4-0-indep-rows ((buf u8-vec) (off i64) (rb i64) (x f32-vec) (cols i64)
+                       (r i64) (rows i64) (out !f32-vec)) -> f32-vec
+  (if (fx>= r rows)
+    out
+    (let ((d (q4/q4-0-dot-oracle buf (fx+ off (fx* r rb)) x 0 cols)))
+      (q4-0-indep-rows buf off rb x cols (fx+ r 1) rows (f32-vec-set out r d)))))
+
+(def- q4-k-indep-rows ((buf u8-vec) (off i64) (rb i64) (x f32-vec) (cols i64)
+                       (r i64) (rows i64) (out !f32-vec)) -> f32-vec
+  (if (fx>= r rows)
+    out
+    (let ((d (q4/q4-k-dot-oracle buf (fx+ off (fx* r rb)) x 0 cols)))
+      (q4-k-indep-rows buf off rb x cols (fx+ r 1) rows (f32-vec-set out r d)))))
+
+;; ---- 1. Constants, Geometry & View Accessors ----
+
+(def- test-constants-and-geometry () -> i64 !io
+  (let* ((ok-c (all-ok (list (fx= (q4/Q4-MAX-FX) 1152921504606846975)
+                             (fx= (q4/Q4-0-BLOCK-SIZE) 32)
+                             (fx= (q4/Q4-0-BLOCK-BYTES) 18)
+                             (fx= (q4/Q4-K-BLOCK-SIZE) 256)
+                             (fx= (q4/Q4-K-BLOCK-BYTES) 144))))
+         (ok-g (all-ok (list (fx= (q4/q4-0-row-bytes 32) 18)
+                             (fx= (q4/q4-0-row-bytes 128) 72)
+                             (fx= (q4/q4-0-row-bytes 576) 324)
+                             (fx= (q4/q4-0-row-bytes 896) 504)
+                             (fx= (q4/q4-k-row-bytes 256) 144)
+                             (fx= (q4/q4-k-row-bytes 512) 288)
+                             (fx= (q4/q4-k-row-bytes 1024) 576))))
+         (b40 (gen-q4-0-buf 5 64 7 3 11))
+         (b4k (gen-q4-k-buf 3 256 9 5 23))
+         (v40 (q4/q4-0-pack-view b40 7 5 64))
+         (v4k (q4/q4-k-pack-view b4k 9 3 256))
+         (ok-v (all-ok (list (fx= (q4/q4-0-validate-raw b40 7 5 64) 180)
+                             (fx= (q4/q4-k-validate-raw b4k 9 3 256) 432)
+                             (fx= (q4/q4-0-validate-view v40) 320)
+                             (fx= (q4/q4-k-validate-view v4k) 768)
+                             (fx= (q4/Q4_0View-rows v40) 5)
+                             (fx= (q4/Q4_0View-cols v40) 64)
+                             (fx= (f32-vec-len (q4/Q4_0View-scales v40)) 10)
+                             (fx= (u8-vec-len (q4/Q4_0View-qs v40)) 320)
+                             (fx= (q4/Q4_KView-rows v4k) 3)
+                             (fx= (q4/Q4_KView-cols v4k) 256)
+                             (fx= (f32-vec-len (q4/Q4_KView-sub-scales v4k)) 24)
+                             (fx= (f32-vec-len (q4/Q4_KView-sub-mins v4k)) 24)
+                             (fx= (u8-vec-len (q4/Q4_KView-qs v4k)) 768)))))
+    (check "constants, row-byte geometry, validate-raw/view & accessors"
+      (and ok-c ok-g ok-v))))
+
+;; ---- 2. GGML get_scale_min_k4 Boundary Tests (j=0..7) ----
+
+(def- make-scale12-distinct ((off i64)) -> u8-vec
+  (let* (((v0 !u8-vec) (u8-vec-make (fx+ off 12) 0))
+         ((v1 !u8-vec) (u8-vec-set v0 off 193))
+         ((v2 !u8-vec) (u8-vec-set v1 (fx+ off 1) 130))
+         ((v3 !u8-vec) (u8-vec-set v2 (fx+ off 2) 67))
+         ((v4 !u8-vec) (u8-vec-set v3 (fx+ off 3) 4))
+         ((v5 !u8-vec) (u8-vec-set v4 (fx+ off 4) 229))
+         ((v6 !u8-vec) (u8-vec-set v5 (fx+ off 5) 134))
+         ((v7 !u8-vec) (u8-vec-set v6 (fx+ off 6) 71))
+         ((v8 !u8-vec) (u8-vec-set v7 (fx+ off 7) 8))
+         ((v9 !u8-vec) (u8-vec-set v8 (fx+ off 8) 249))
+         ((v10 !u8-vec) (u8-vec-set v9 (fx+ off 9) 170))
+         ((v11 !u8-vec) (u8-vec-set v10 (fx+ off 10) 91)))
+    (u8-vec-set v11 (fx+ off 11) 12)))
+
+(def- sm-eq? ((buf u8-vec) (off i64) (j i64) (exp-s i64) (exp-m i64)) -> bool
+  (let ((p (q4/q4-k-get-scale-min buf off j)))
+    (and (fx= (at p 0) exp-s) (fx= (at p 1) exp-m))))
+
+(def- test-k4-scale-min () -> i64 (!io !try)
+  (let* ((s12 (make-scale12-distinct 5))
+         (z12 (u8-vec-make 12 0))
+         (f12 (u8-vec-make 12 255))
+         (ok-d (all-ok (list (sm-eq? s12 5 0 1 37)
+                             (sm-eq? s12 5 1 2 6)
+                             (sm-eq? s12 5 2 3 7)
+                             (sm-eq? s12 5 3 4 8)
+                             (sm-eq? s12 5 4 57 63)
+                             (sm-eq? s12 5 5 42 42)
+                             (sm-eq? s12 5 6 27 21)
+                             (sm-eq? s12 5 7 12 0))))
+         (ok-z (all-ok (list (sm-eq? z12 0 0 0 0)
+                             (sm-eq? z12 0 3 0 0)
+                             (sm-eq? z12 0 4 0 0)
+                             (sm-eq? z12 0 7 0 0))))
+         (ok-f (all-ok (list (sm-eq? f12 0 0 63 63)
+                             (sm-eq? f12 0 3 63 63)
+                             (sm-eq? f12 0 4 63 63)
+                             (sm-eq? f12 0 7 63 63))))
+         (ok-e (all-ok (list (is-err-t2? (xa-try (lambda () -> (tuple i64 i64) (q4/q4-k-get-scale-min s12 5 -1))))
+                             (is-err-t2? (xa-try (lambda () -> (tuple i64 i64) (q4/q4-k-get-scale-min s12 5 8))))
+                             (is-err-t2? (xa-try (lambda () -> (tuple i64 i64) (q4/q4-k-get-scale-min z12 -1 0))))
+                             (is-err-t2? (xa-try (lambda () -> (tuple i64 i64) (q4/q4-k-get-scale-min z12 1 0))))))))
+    (check "GGML get_scale_min_k4 boundaries j=0..7, 0/0xFF, OOB"
+      (and ok-d ok-z ok-f ok-e))))
+
+;; ---- 3. Q4_0 Exact Layout, Edge Blocks & Oracle Parity ----
+
+(def- fill-q4-0-ramp ((out !u8-vec) (qoff i64) (j i64)) -> !u8-vec
+  (if (fx>= j 16)
+    out
+    (let ((hi (fx- 15 j)))
+      (fill-q4-0-ramp (u8-vec-set out (fx+ qoff j) (fxor j (fxshl hi 4))) qoff (fx+ j 1)))))
+
+(def- check-q4-0-ramp-vals ((dec f32-vec) (j i64) (d f64)) -> bool
+  (cond
+    ((fx>= j 16) t)
+    ((not (f64= (f32-vec-ref dec j) (f64* (f64 (fx- j 8)) d))) nil)
+    ((not (f64= (f32-vec-ref dec (fx+ j 16)) (f64* (f64 (fx- 7 j)) d))) nil)
+    (t (check-q4-0-ramp-vals dec (fx+ j 1) d))))
+
+(def- test-q4-0-edges () -> i64 !io
+  (let* (((r0 !u8-vec) (u8-vec-make 22 0))
+         ((r1 !u8-vec) (write-u16-le r0 4 15360))
+         (ramp (fill-q4-0-ramp r1 6 0))
+         (dec-r (q4/q4-0-decode-row ramp 4 32))
+         (ok-ramp (check-q4-0-ramp-vals dec-r 0 1.0))
+         (neg-buf (write-u16-le (clone-u8 ramp) 4 47104))
+         (dec-neg (q4/q4-0-decode-row neg-buf 4 32))
+         (ok-neg (check-q4-0-ramp-vals dec-neg 0 -0.5))
+         (zero-s (u8-vec-make 18 0))
+         (zero-q (write-u16-le (set-bytes-const (u8-vec-make 18 0) 2 18 136) 0 15360))
+         (const-lo (write-u16-le (u8-vec-make 18 0) 0 14336))
+         (const-hi (write-u16-le (set-bytes-const (u8-vec-make 18 0) 2 18 255) 0 14336))
+         (neg0 (write-u16-le (set-bytes-const (u8-vec-make 18 0) 2 18 255) 0 32768))
+         (subn (write-u16-le (set-bytes-const (u8-vec-make 18 0) 2 18 255) 0 1))
+         (x1 (gen-f32 32 77 1.0))
+         (ok-const
+           (all-ok (list (f32-all-exact-val? (q4/q4-0-decode zero-s 0 1 32) 0.0)
+                         (f32-all-exact-val? (q4/q4-0-decode zero-q 0 1 32) 0.0)
+                         (f32-all-exact-val? (q4/q4-0-decode const-lo 0 1 32) -4.0)
+                         (f32-all-exact-val? (q4/q4-0-decode const-hi 0 1 32) 3.5)
+                         (f32-all-exact-val? (q4/q4-0-gemv-scalar zero-s 0 1 32 x1) 0.0)
+                         (f32-all-exact-val? (q4/q4-0-gemv-4way zero-q 0 1 32 x1) 0.0)
+                         (f32-all-exact-val? (q4/q4-0-decode neg0 0 1 32) 0.0)
+                         (finite-f64? (f32-vec-ref (q4/q4-0-decode subn 0 1 32) 0))
+                         (f64> (f32-vec-ref (q4/q4-0-decode subn 0 1 32) 0) 0.0)
+                         (u8-all-eq-loop (q4/Q4_0View-qs (q4/q4-0-pack-view zero-q 0 1 32)) 0 32 0)))))
+    (check
+      "Q4_0 nibble ramp, negative/subnormal/-0.0 scales, zero/const blocks"
+      (and ok-ramp ok-neg ok-const))))
+
+(def- test-q4-0-parity-shape ((label str) (rows i64) (cols i64) (m i64) (off i64) (seed i64)) -> i64 !io
+  (let* ((buf (gen-q4-0-buf rows cols off 4 seed))
+         (a (gen-f32 (fx* m cols) (fx+ seed 17) 0.75))
+         (dec (q4/q4-0-decode buf off rows cols))
+         (ref (matmul-from-decoded-loop dec a 0 m rows cols (f32-vec-make (fx* m rows) 0.0)))
+         (got1 (if (fx= m 1) (q4/q4-0-gemv-scalar buf off rows cols a) (q4/q4-0-gemm-scalar buf off rows cols a m)))
+         (got4 (if (fx= m 1) (q4/q4-0-gemv-4way buf off rows cols a) (q4/q4-0-gemm-4way buf off rows cols a m)))
+         (mt (vec-metrics ref got4))
+         (rel (at mt 0))
+         (mx (at mt 1))
+         (cos (at mt 2))
+         (exact (f32-bits-exact? got1 got4))
+         (chk-ok (fx= (f32-checksum got1) (f32-checksum got4)))
+         (ora-ok (if (fx= m 1)
+                   (let ((ind (q4-0-indep-rows buf off (q4/q4-0-row-bytes cols) a cols 0 rows (f32-vec-make rows 0.0))))
+                     (f64-ge? (at (vec-metrics ind got4) 2) 0.999999))
+                   t))
+         (ok
+           (and exact chk-ok ora-ok (f64-le? rel 1e-6) (f64-ge? cos 0.999999))))
+    (check (cat label " exact=" (if exact "yes" "no")
+                " rel_l2=" (f64->str rel) " max_abs=" (f64->str mx) " cos=" (f64->str cos))
+           ok)))
+
+(def- test-q4-0-parity () -> i64 !io
+  (let* ((p1 (test-q4-0-parity-shape "Q4_0 GEMV 1x32 off=3" 1 32 1 3 101))
+         (p2 (test-q4-0-parity-shape "Q4_0 GEMV 3x64 (tail=3)" 3 64 1 5 102))
+         (p3 (test-q4-0-parity-shape "Q4_0 GEMV 7x96 (4+3)" 7 96 1 11 103))
+         (p4 (test-q4-0-parity-shape "Q4_0 GEMV 16x128" 16 128 1 0 104))
+         (p5 (test-q4-0-parity-shape "Q4_0 GEMM 9x64 m=4" 9 64 4 2 105))
+         (p6 (test-q4-0-parity-shape "Q4_0 GEMM 13x64 m=32" 13 64 32 6 106)))
+    (fx+ (fx+ p1 p2) (fx+ (fx+ p3 p4) (fx+ p5 p6)))))
+
+;; ---- 4. Q4_K Exact Layout, Edge Blocks & Oracle Parity ----
+
+(def- test-q4-k-edges () -> i64 !io
+  (let* (((b0 !u8-vec) (u8-vec-make 150 0))
+         ((b1 !u8-vec) (write-u16-le b0 6 15360))
+         ((b2 !u8-vec) (write-u16-le b1 8 14336))
+         ((b3 !u8-vec) (u8-vec-set b2 10 1))
+         ((b4 !u8-vec) (u8-vec-set b3 11 2))
+         ((b5 !u8-vec) (u8-vec-set b4 12 3))
+         ((b6 !u8-vec) (u8-vec-set b5 13 4))
+         ((b7 !u8-vec) (u8-vec-set b6 14 1))
+         ((b8 !u8-vec) (u8-vec-set b7 15 0))
+         ((b9 !u8-vec) (u8-vec-set b8 16 2))
+         ((b10 !u8-vec) (u8-vec-set b9 17 1))
+         ((b11 !u8-vec) (u8-vec-set b10 18 37))
+         ((b12 !u8-vec) (u8-vec-set b11 19 6))
+         ((b13 !u8-vec) (u8-vec-set b12 20 7))
+         ((b14 !u8-vec) (u8-vec-set b13 21 8))
+         ((b15 !u8-vec) (set-bytes-const b14 22 54 163))
+         ((b16 !u8-vec) (set-bytes-const b15 54 86 197))
+         ((b17 !u8-vec) (set-bytes-const b16 86 118 231))
+         ((blk !u8-vec) (set-bytes-const b17 118 150 32))
+         (dec (q4/q4-k-decode-row blk 6 256))
+         (ok-subs
+           (all-ok (list (f64= (f32-vec-ref dec 0) 2.5)
+                         (f64= (f32-vec-ref dec 31) 2.5)
+                         (f64= (f32-vec-ref dec 32) 20.0)
+                         (f64= (f32-vec-ref dec 63) 20.0)
+                         (f64= (f32-vec-ref dec 64) 14.0)
+                         (f64= (f32-vec-ref dec 95) 14.0)
+                         (f64= (f32-vec-ref dec 96) 47.5)
+                         (f64= (f32-vec-ref dec 127) 47.5)
+                         (f64= (f32-vec-ref dec 128) 34.0)
+                         (f64= (f32-vec-ref dec 160) 84.0)
+                         (f64= (f32-vec-ref dec 192) 0.0)
+                         (f64= (f32-vec-ref dec 224) 16.0))))
+         (zblk (u8-vec-make 144 0))
+         (maxblk (write-u16-le (write-u16-le (set-bytes-const (u8-vec-make 144 255) 0 144 255) 0 15360) 2 14336))
+         (dec-max (q4/q4-k-decode maxblk 0 1 256))
+         (negblk (write-u16-le (write-u16-le (clone-u8 maxblk) 0 48128) 2 47104))
+         (dec-neg (q4/q4-k-decode negblk 0 1 256))
+         (x1 (gen-f32 256 301 0.5))
+         (ok-ext (all-ok (list (f32-all-exact-val? (q4/q4-k-decode zblk 0 1 256) 0.0)
+                               (f32-all-exact-val? (q4/q4-k-gemv-4way zblk 0 1 256 x1) 0.0)
+                               (f32-all-exact-val? dec-max 913.5)
+                               (f32-all-exact-val? dec-neg -913.5)))))
+    (check "Q4_K 8-subblock decode, zero/extremal/negative d & dmin"
+           (and ok-subs ok-ext))))
+
+(def- test-q4-k-parity-shape ((label str) (rows i64) (cols i64) (m i64) (off i64) (seed i64)) -> i64 !io
+  (let* ((buf (gen-q4-k-buf rows cols off 7 seed))
+         (a (gen-f32 (fx* m cols) (fx+ seed 31) 0.5))
+         (dec (q4/q4-k-decode buf off rows cols))
+         (ref (matmul-from-decoded-loop dec a 0 m rows cols (f32-vec-make (fx* m rows) 0.0)))
+         (got1 (if (fx= m 1) (q4/q4-k-gemv-scalar buf off rows cols a) (q4/q4-k-gemm-scalar buf off rows cols a m)))
+         (got4 (if (fx= m 1) (q4/q4-k-gemv-4way buf off rows cols a) (q4/q4-k-gemm-4way buf off rows cols a m)))
+         (mt (vec-metrics ref got4))
+         (rel (at mt 0))
+         (mx (at mt 1))
+         (cos (at mt 2))
+         (exact (f32-bits-exact? got1 got4))
+         (chk-ok (fx= (f32-checksum got1) (f32-checksum got4)))
+         (ora-ok (if (fx= m 1)
+                   (let ((ind (q4-k-indep-rows buf off (q4/q4-k-row-bytes cols) a cols 0 rows (f32-vec-make rows 0.0))))
+                     (f64-ge? (at (vec-metrics ind got4) 2) 0.999999))
+                   t))
+         (ok
+           (and exact chk-ok ora-ok (f64-le? rel 1e-6) (f64-ge? cos 0.999999))))
+    (check (cat label " exact=" (if exact "yes" "no")
+                " rel_l2=" (f64->str rel) " max_abs=" (f64->str mx) " cos=" (f64->str cos))
+           ok)))
+
+(def- test-q4-k-parity () -> i64 !io
+  (let* ((p1 (test-q4-k-parity-shape "Q4_K GEMV 1x256 off=5" 1 256 1 5 201))
+         (p2 (test-q4-k-parity-shape "Q4_K GEMV 3x256 (tail=3)" 3 256 1 3 202))
+         (p3 (test-q4-k-parity-shape "Q4_K GEMV 7x512 (4+3)" 7 512 1 11 203))
+         (p4 (test-q4-k-parity-shape "Q4_K GEMV 12x512" 12 512 1 0 204))
+         (p5 (test-q4-k-parity-shape "Q4_K GEMM 9x256 m=4" 9 256 4 4 205))
+         (p6 (test-q4-k-parity-shape "Q4_K GEMM 9x256 m=32" 9 256 32 8 206)))
+    (fx+ (fx+ p1 p2) (fx+ (fx+ p3 p4) (fx+ p5 p6)))))
+
+;; ---- 5. Pre-Unpacked Fast View + A8_32 v.sdot Kernels ----
+
+(def- test-sdot-views () -> i64 !io
+  (let* ((b40 (gen-q4-0-buf 13 128 0 0 401))
+         (v40 (q4/q4-0-pack-view b40 0 13 128))
+         (x40 (gen-f32 128 402 1.0))
+         (a40-4 (gen-f32 (fx* 4 128) 403 1.0))
+         (a40-32 (gen-f32 (fx* 32 128) 404 0.75))
+         (r40 (q4/q4-0-gemv-4way b40 0 13 128 x40))
+         (s40-1 (q4/q4-0-view-gemv-sdot-1way v40 x40))
+         (s40-4 (q4/q4-0-view-gemv-sdot-4way v40 x40))
+         (m40 (vec-metrics r40 s40-4))
+         (r40-m32 (q4/q4-0-gemm-4way b40 0 13 128 a40-32 32))
+         (s40-m32 (q4/q4-0-view-gemm-sdot-4way v40 a40-32 32))
+         (m40-m32 (vec-metrics r40-m32 s40-m32))
+         (s40-m4 (q4/q4-0-view-gemm-sdot-4way v40 a40-4 4))
+         (p1
+           (check
+             (cat "Q4_0View sdot 1w==4w rel_l2=" (f64->str (at m40 0))
+                  " max_abs=" (f64->str (at m40 1)) " cos=" (f64->str (at m40 2)))
+             (and (f32-bits-exact? s40-1 s40-4)
+               (f64-le? (at m40 0) 0.02)
+               (f64-ge? (at m40 2) 0.9998)
+               (fx= (f32-vec-len s40-m4) 52)
+               (f64-ge? (at m40-m32 2) 0.9998))))
+         (b4k (gen-q4-k-buf 13 512 0 0 501))
+         (v4k (q4/q4-k-pack-view b4k 0 13 512))
+         (x4k (gen-f32 512 502 1.0))
+         (a4k-32 (gen-f32 (fx* 32 512) 503 0.75))
+         (r4k (q4/q4-k-gemv-4way b4k 0 13 512 x4k))
+         (s4k-1 (q4/q4-k-view-gemv-sdot-1way v4k x4k))
+         (s4k-4 (q4/q4-k-view-gemv-sdot-4way v4k x4k))
+         (m4k (vec-metrics r4k s4k-4))
+         (r4k-m32 (q4/q4-k-gemm-4way b4k 0 13 512 a4k-32 32))
+         (s4k-m32 (q4/q4-k-view-gemm-sdot-4way v4k a4k-32 32))
+         (m4k-m32 (vec-metrics r4k-m32 s4k-m32))
+         (p2
+           (check
+             (cat "Q4_KView sdot 1w==4w rel_l2=" (f64->str (at m4k 0))
+                  " max_abs=" (f64->str (at m4k 1)) " cos=" (f64->str (at m4k 2)))
+             (and (f32-bits-exact? s4k-1 s4k-4)
+               (f64-le? (at m4k 0) 0.02)
+               (f64-ge? (at m4k 2) 0.9998)
+               (f64-ge? (at m4k-m32 2) 0.9998))))
+         ;; Zero activation exercises amax == 0.0 branch in quant-act-scales/bytes/sums.
+         (xz40 (f32-vec-make 128 0.0))
+         (xz4k (f32-vec-make 512 0.0))
+         (p3 (check "sdot zero activation yields exact zeros"
+                    (and (f32-all-exact-val? (q4/q4-0-view-gemv-sdot-4way v40 xz40) 0.0)
+                         (f32-all-exact-val? (q4/q4-k-view-gemv-sdot-4way v4k xz4k) 0.0)))))
+    (fx+ p1 (fx+ p2 p3))))
+
+;; ---- 6. Hostile Fuzz & Fail-Closed Validation ----
+
+(def- test-hostile-dims-and-oob () -> i64 (!io !try)
+  (let* ((b40 (gen-q4-0-buf 4 32 0 0 601))
+         (b4k (gen-q4-k-buf 4 256 0 0 602))
+         (x32 (gen-f32 32 603 0.5))
+         (x256 (gen-f32 256 604 0.5))
+         (x31 (gen-f32 31 605 0.5))
+         (x33 (gen-f32 33 606 0.5))
+         (x255 (gen-f32 255 607 0.5))
+         (x257 (gen-f32 257 608 0.5))
+         (maxfx (q4/Q4-MAX-FX))
+         (ok-align
+           (all-ok (list (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-0-row-bytes 0))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-0-row-bytes -32))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-0-row-bytes 1))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-0-row-bytes 31))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-0-row-bytes 33))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-k-row-bytes 0))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-k-row-bytes -256))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-k-row-bytes 128))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-k-row-bytes 576))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-k-row-bytes 896))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-k-row-bytes 255))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-k-row-bytes 257)))))))
+         (ok-ovf
+           (all-ok (list (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-0-validate-raw b40 0 maxfx 32))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-k-validate-raw b4k 0 maxfx 256))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-0-validate-raw b40 0 (fx+ (fx/ maxfx 18) 1) 32))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-k-validate-raw b4k 0 (fx+ (fx/ maxfx 144) 1) 256))))
+                         (is-err-f32v? (xa-try (lambda () -> f32-vec (q4/q4-0-gemm-4way b40 0 4 32 x32 maxfx))))
+                         (is-err-f32v? (xa-try (lambda () -> f32-vec (q4/q4-k-gemm-4way b4k 0 4 256 x256 maxfx))))
+                         (is-err-f32v? (xa-try (lambda () -> f32-vec (q4/q4-0-decode b40 0 maxfx 32))))
+                         (is-err-f32v? (xa-try (lambda () -> f32-vec (q4/q4-k-decode b4k 0 maxfx 256))))
+                         (fx> (q4/q4-0-row-bytes (fxand maxfx -32)) 0)
+                         (fx> (q4/q4-k-row-bytes (fxand maxfx -256)) 0))))
+         (ok-oob
+           (all-ok (list (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-0-validate-raw b40 0 0 32))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-0-validate-raw b40 0 -1 32))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-0-validate-raw b40 -1 4 32))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-0-validate-raw b40 1 4 32))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-0-validate-raw b40 73 4 32))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-k-validate-raw b4k 0 0 256))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-k-validate-raw b4k -1 4 256))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-k-validate-raw b4k 1 4 256))))
+                         (is-err-f64? (xa-try (lambda () -> f64 (q4/q4-0-dot-oracle b40 0 x32 -1 32))))
+                         (is-err-f64? (xa-try (lambda () -> f64 (q4/q4-0-dot-oracle b40 0 x32 1 32))))
+                         (is-err-f64? (xa-try (lambda () -> f64 (q4/q4-k-dot-oracle b4k 0 x256 -1 256))))
+                         (is-err-f64? (xa-try (lambda () -> f64 (q4/q4-k-dot-oracle b4k 0 x256 1 256)))))))
+         (ok-len
+           (all-ok (list (is-err-f32v? (xa-try (lambda () -> f32-vec (q4/q4-0-gemv-scalar b40 0 4 32 x31))))
+                         (is-err-f32v? (xa-try (lambda () -> f32-vec (q4/q4-0-gemv-4way b40 0 4 32 x33))))
+                         (is-err-f32v? (xa-try (lambda () -> f32-vec (q4/q4-0-gemm-scalar b40 0 4 32 x32 0))))
+                         (is-err-f32v? (xa-try (lambda () -> f32-vec (q4/q4-0-gemm-4way b40 0 4 32 x32 2))))
+                         (is-err-f32v? (xa-try (lambda () -> f32-vec (q4/q4-k-gemv-scalar b4k 0 4 256 x255))))
+                         (is-err-f32v? (xa-try (lambda () -> f32-vec (q4/q4-k-gemv-4way b4k 0 4 256 x257))))
+                         (is-err-f32v? (xa-try (lambda () -> f32-vec (q4/q4-k-gemm-scalar b4k 0 4 256 x256 0))))
+                         (is-err-f32v? (xa-try (lambda () -> f32-vec (q4/q4-k-gemm-4way b4k 0 4 256 x256 2))))))))
+    (check
+      "hostile dims, alignment (incl. Q4_K 128/576/896), overflow, OOB & len mismatch"
+      (and ok-align ok-ovf ok-oob ok-len))))
+
+(def- test-hostile-nan-inf-and-views () -> i64 (!io !try)
+  (let* ((nan (f64/ 0.0 0.0))
+         (pinf (f64/ 1.0 0.0))
+         (ninf (f64/ -1.0 0.0))
+         (b40-base (gen-q4-0-buf 5 64 0 0 701))
+         (b40-nan (write-u16-le (clone-u8 b40-base) (fx* 4 (q4/q4-0-row-bytes 64)) 32256))
+         (b40-pinf (write-u16-le (clone-u8 b40-base) 18 31744))
+         (b40-ninf (write-u16-le (clone-u8 b40-base) 0 64512))
+         (b4k-base (gen-q4-k-buf 5 256 0 0 702))
+         (b4k-nan-d (write-u16-le (clone-u8 b4k-base) (fx* 4 144) 32257))
+         (b4k-pinf-dm (write-u16-le (clone-u8 b4k-base) (fx+ (fx* 4 144) 2) 31744))
+         (b4k-ninf-d (write-u16-le (clone-u8 b4k-base) 144 64512))
+         (x64 (gen-f32 64 703 0.5))
+         (x64-nan (f32-vec-set (clone-f32 x64) 63 nan))
+         (x64-pinf (f32-vec-set (clone-f32 x64) 17 pinf))
+         (x256 (gen-f32 256 704 0.5))
+         (x256-ninf (f32-vec-set (clone-f32 x256) 255 ninf))
+         (v40 (q4/q4-0-pack-view b40-base 0 5 64))
+         (v4k (q4/q4-k-pack-view b4k-base 0 5 256))
+         (v40-nan (q4/make-Q4_0View 5 64 (f32-vec-set (clone-f32 (q4/Q4_0View-scales v40)) 9 nan) (q4/Q4_0View-qs v40)))
+         (v40-badsc (q4/make-Q4_0View 5 64 (f32-vec-make 9 1.0) (q4/Q4_0View-qs v40)))
+         (v40-badqs (q4/make-Q4_0View 5 64 (q4/Q4_0View-scales v40) (u8-vec-make 319 0)))
+         (v4k-pinf (q4/make-Q4_KView 5 256 (q4/Q4_KView-sub-scales v4k)
+                                     (f32-vec-set (clone-f32 (q4/Q4_KView-sub-mins v4k)) 39 pinf)
+                                     (q4/Q4_KView-qs v4k)))
+         (v4k-nan-sc (q4/make-Q4_KView 5 256 (f32-vec-set (clone-f32 (q4/Q4_KView-sub-scales v4k)) 0 nan)
+                                       (q4/Q4_KView-sub-mins v4k) (q4/Q4_KView-qs v4k)))
+         (v4k-badsc (q4/make-Q4_KView 5 256 (f32-vec-make 39 1.0) (q4/Q4_KView-sub-mins v4k) (q4/Q4_KView-qs v4k)))
+         (v4k-badmn (q4/make-Q4_KView 5 256 (q4/Q4_KView-sub-scales v4k) (f32-vec-make 39 1.0) (q4/Q4_KView-qs v4k)))
+         (v4k-badqs (q4/make-Q4_KView 5 256 (q4/Q4_KView-sub-scales v4k) (q4/Q4_KView-sub-mins v4k) (u8-vec-make 1279 0)))
+         (ok-raw
+           (all-ok (list (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-0-validate-raw b40-nan 0 5 64))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-0-validate-raw b40-pinf 0 5 64))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-0-validate-raw b40-ninf 0 5 64))))
+                         (is-err-f32v? (xa-try (lambda () -> f32-vec (q4/q4-0-gemv-4way b40-nan 0 5 64 x64))))
+                         (is-err-f32v? (xa-try (lambda () -> f32-vec (q4/q4-0-gemv-scalar b40-pinf 0 5 64 x64))))
+                         (is-err-f32v? (xa-try (lambda () -> f32-vec (q4/q4-0-decode b40-ninf 0 5 64))))
+                         (is-err-q40v? (xa-try (lambda () -> q4/Q4_0View (q4/q4-0-pack-view b40-nan 0 5 64))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-k-validate-raw b4k-nan-d 0 5 256))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-k-validate-raw b4k-pinf-dm 0 5 256))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-k-validate-raw b4k-ninf-d 0 5 256))))
+                         (is-err-f32v? (xa-try (lambda () -> f32-vec (q4/q4-k-gemv-4way b4k-nan-d 0 5 256 x256))))
+                         (is-err-f32v? (xa-try (lambda () -> f32-vec (q4/q4-k-gemv-4way b4k-pinf-dm 0 5 256 x256))))
+                         (is-err-f32v? (xa-try (lambda () -> f32-vec (q4/q4-k-decode b4k-ninf-d 0 5 256))))
+                         (is-err-q4kv? (xa-try (lambda () -> q4/Q4_KView (q4/q4-k-pack-view b4k-pinf-dm 0 5 256)))))))
+         (ok-act
+           (all-ok (list (is-err-f32v? (xa-try (lambda () -> f32-vec (q4/q4-0-gemv-4way b40-base 0 5 64 x64-nan))))
+                         (is-err-f32v? (xa-try (lambda () -> f32-vec (q4/q4-0-gemv-scalar b40-base 0 5 64 x64-pinf))))
+                         (is-err-f32v? (xa-try (lambda () -> f32-vec (q4/q4-0-view-gemv-sdot-4way v40 x64-nan))))
+                         (is-err-f32v? (xa-try (lambda () -> f32-vec (q4/q4-k-gemv-4way b4k-base 0 5 256 x256-ninf))))
+                         (is-err-f32v? (xa-try (lambda () -> f32-vec (q4/q4-k-view-gemv-sdot-4way v4k x256-ninf)))))))
+         (ok-view
+           (all-ok (list (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-0-validate-view v40-nan))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-0-validate-view v40-badsc))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-0-validate-view v40-badqs))))
+                         (is-err-f32v? (xa-try (lambda () -> f32-vec (q4/q4-0-view-gemv-sdot-1way v40-nan x64))))
+                         (is-err-f32v? (xa-try (lambda () -> f32-vec (q4/q4-0-view-gemv-sdot-4way v40-nan x64))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-k-validate-view v4k-pinf))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-k-validate-view v4k-nan-sc))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-k-validate-view v4k-badsc))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-k-validate-view v4k-badmn))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-k-validate-view v4k-badqs))))
+                         (is-err-f32v? (xa-try (lambda () -> f32-vec (q4/q4-k-view-gemv-sdot-4way v4k-pinf x256))))
+                         (is-err-f32v? (xa-try (lambda () -> f32-vec (q4/q4-k-view-gemv-sdot-1way v4k-nan-sc x256))))))))
+    (check
+      "hostile NaN/+Inf/-Inf scales & activations + corrupted view structs"
+      (and ok-raw ok-act ok-view))))
+
+(def xa-cli-main () -> i64 (!io !try)
+  (let* ((_ (print "=== quant.q4 test ==="))
+         (p1 (test-constants-and-geometry))
+         (p2 (test-k4-scale-min))
+         (p3 (test-q4-0-edges))
+         (p4 (test-q4-0-parity))
+         (p5 (test-q4-k-edges))
+         (p6 (test-q4-k-parity))
+         (p7 (test-sdot-views))
+         (p8 (test-hostile-dims-and-oob))
+         (p9 (test-hostile-nan-inf-and-views))
+         (total 21)
+         (passed (fx+ (fx+ (fx+ p1 p2) (fx+ p3 p4))
+                      (fx+ (fx+ p5 p6) (fx+ p7 (fx+ p8 p9))))))
+    (print (cat "SUMMARY: " (str passed) "/" (str total) " checks passed"))
+    (if (fx= passed total) 0 1)))

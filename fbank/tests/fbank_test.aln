@@ -1,0 +1,476 @@
+;;; tests/fbank_test.aln -- Verification suite for fbank, fbank.math, fbank.fft, fbank.resample, and fbank.vad.
+;;; Tests math, FFT Parseval/roundtrip vs num.fft, Kaldi fbank, Whisper mel, resampler, and VAD.
+
+(import result :as res)
+(import num.fft :as nfft)
+(import fbank.math :as am)
+(import fbank.fft :as af)
+(import fbank :as fb)
+(import fbank.resample :as ar)
+(import fbank.vad :as vd)
+
+;; Returns absolute value of an f64 without allocating.
+(def abs-f ((x f64)) -> f64 (if (f64< x 0.0) (f64- 0.0 x) x))
+
+;; Asserts a boolean condition and increments the running pass count, or raises on failure.
+(def check-true ((ok bool) (msg str) (cnt i64)) -> i64
+  (if ok (fx+ cnt 1) (error (cat "FAIL: " msg))))
+
+;; Asserts two finite f64 values agree within tol.
+(def check-near ((got f64) (want f64) (tol f64) (msg str) (cnt i64)) -> i64
+  (let* ((fin (and (f64= got got) (f64= want want)))
+         (diff (abs-f (f64- got want))))
+    (if (and fin (or (f64< diff tol) (f64= diff tol)))
+      (fx+ cnt 1)
+      (error (cat "FAIL: " msg " got=" (str got) " want=" (str want))))))
+
+;; Asserts two i64 values are equal.
+(def check-eq-i ((got i64) (want i64) (msg str) (cnt i64)) -> i64
+  (if (fx= got want)
+    (fx+ cnt 1)
+    (error (cat "FAIL: " msg " got=" (str got) " want=" (str want)))))
+
+;; Asserts every element of two equal-length f32-vecs is bit-identical.
+(def check-f32v-exact ((a f32-vec) (b f32-vec) (i i64) (n i64) (msg str) (cnt i64)) -> i64
+  (cond
+    ((not (fx= (f32-vec-len a) n)) (error (cat "FAIL: len a " msg)))
+    ((not (fx= (f32-vec-len b) n)) (error (cat "FAIL: len b " msg)))
+    ((fx>= i n) (fx+ cnt 1))
+    ((f64= (f32-vec-ref a i) (f32-vec-ref b i))
+     (check-f32v-exact a b (fx+ i 1) n msg cnt))
+    (t (error (cat "FAIL: " msg " idx=" (str i)
+                   " got=" (str (f32-vec-ref a i)) " want=" (str (f32-vec-ref b i)))))))
+
+;; Fills an f32-vec with a multi-tone deterministic test waveform.
+(def fill-multitone ((out !f32-vec) (i i64) (n i64) (sr f64)) -> f32-vec
+  (if (fx>= i n) out
+    (let* ((t-s (f64/ (f64 i) sr))
+           (two-pi (f64* 2.0 (am/pi-f64)))
+           (s1 (f64* 0.5 (am/sinf (f64* (f64* two-pi 440.0) t-s))))
+           (s2 (f64* 0.3 (am/cosf (f64* (f64* two-pi 1230.0) t-s))))
+           (s3 (f64* 0.15 (am/sinf (f64* (f64* two-pi 3100.0) t-s))))
+           (v (f32-round (f64+ s1 (f64+ s2 s3)))))
+      (fill-multitone (f32-vec-set out i v) (fx+ i 1) n sr))))
+
+;; Fills an f32-vec with a pure cosine of frequency bin k over n samples.
+(def fill-cos-bin ((out !f32-vec) (i i64) (n i64) (k f64) (amp f64)) -> f32-vec
+  (if (fx>= i n) out
+    (let* ((a (f64/ (f64* (f64* (f64* 2.0 (am/pi-f64)) k) (f64 i)) (f64 n)))
+           (v (f32-round (f64* amp (am/cosf a)))))
+      (fill-cos-bin (f32-vec-set out i v) (fx+ i 1) n k amp))))
+
+;; Fills an f32-vec with a pure sine at freq Hz for sample rate sr.
+(def fill-sine-hz ((out !f32-vec) (i i64) (n i64) (freq f64) (sr f64) (amp f64)) -> f32-vec
+  (if (fx>= i n) out
+    (let* ((a (f64/ (f64* (f64* (f64* 2.0 (am/pi-f64)) freq) (f64 i)) sr))
+           (v (f32-round (f64* amp (am/sinf a)))))
+      (fill-sine-hz (f32-vec-set out i v) (fx+ i 1) n freq sr amp))))
+
+;; Converts an f32-vec slice [0..n) into an f64-vec.
+(def f32v-to-f64v ((src f32-vec) (dst !f64-vec) (i i64) (n i64)) -> f64-vec
+  (if (fx>= i n) dst
+    (f32v-to-f64v src (f64-vec-set dst i (f32-vec-ref src i)) (fx+ i 1) n)))
+
+;; Computes sum of squares of an f32-vec over [0, n).
+(def sum-sq-f32 ((v f32-vec) (i i64) (n i64) (acc f64)) -> f64
+  (if (fx>= i n) acc
+    (let ((x (f32-vec-ref v i)))
+      (sum-sq-f32 v (fx+ i 1) n (f64+ acc (f64* x x))))))
+
+;; Computes Parseval spectral sum: pow[0] + pow[last] + 2 * sum_{1..last-1} pow[k].
+(def parseval-sum ((pw f32-vec) (i i64) (last i64) (acc f64)) -> f64
+  (cond
+    ((fx>= i last) (f64+ (f64+ (f32-vec-ref pw 0) (f32-vec-ref pw last)) acc))
+    (t (parseval-sum pw (fx+ i 1) last (f64+ acc (f64* 2.0 (f32-vec-ref pw i)))))))
+
+;; Computes maximum absolute difference between two f32-vecs over [0, n).
+(def max-diff-f32 ((a f32-vec) (b f32-vec) (i i64) (n i64) (mx f64)) -> f64
+  (if (fx>= i n) mx
+    (let ((d (abs-f (f64- (f32-vec-ref a i) (f32-vec-ref b i)))))
+      (max-diff-f32 a b (fx+ i 1) n (if (f64> d mx) d mx)))))
+
+;; Computes maximum absolute difference against num.fft rfft power spectrum.
+(def max-diff-rfft-pow ((pw f32-vec) (re f64-vec) (im f64-vec) (i i64) (n i64) (mx f64)) -> f64
+  (if (fx>= i n) mx
+    (let* ((rv (f64-vec-ref re i))
+           (iv (f64-vec-ref im i))
+           (ref (f64+ (f64* rv rv) (f64* iv iv)))
+           (d (abs-f (f64- (f32-vec-ref pw i) ref))))
+      (max-diff-rfft-pow pw re im (fx+ i 1) n (if (f64> d mx) d mx)))))
+
+;; Finds the index of the maximum element in an f32-vec slice [off, off+cnt).
+(def argmax-slice ((v f32-vec) (off i64) (i i64) (cnt i64) (best-i i64) (best-v f64)) -> i64
+  (if (fx>= i cnt) best-i
+    (let ((x (f32-vec-ref v (fx+ off i))))
+      (if (f64> x best-v)
+        (argmax-slice v off (fx+ i 1) cnt i x)
+        (argmax-slice v off (fx+ i 1) cnt best-i best-v)))))
+
+;; Tests scalar and in-place vector math helpers in dsp.as_math_f32.
+(def test-math ((cnt i64)) -> i64
+  (let* ((c1 (check-near (am/expf 0.0) 1.0 1.0e-6 "expf(0)" cnt))
+         (c2 (check-near (am/logf 1.0) 0.0 1.0e-6 "logf(1)" c1))
+         (c3 (check-near (am/sinf 0.0) 0.0 1.0e-6 "sinf(0)" c2))
+         (c4 (check-near (am/cosf 0.0) 1.0 1.0e-6 "cosf(0)" c3))
+         (c5 (check-near (am/tanhf 0.0) 0.0 1.0e-6 "tanhf(0)" c4))
+         (c6 (check-near (am/powf 2.0 3.0) 8.0 1.0e-6 "powf(2,3)" c5))
+         (c7 (check-near (am/sigmoid-f32 0.0) 0.5 1.0e-6 "sigmoid(0)" c6))
+         (c8 (check-near (f64+ (am/sigmoid-f32 2.5) (am/sigmoid-f32 -2.5)) 1.0 1.0e-6 "sigmoid sym" c7))
+         (c9 (check-near (am/silu-f32 1.5) (f64* 1.5 (am/sigmoid-f32 1.5)) 1.0e-6 "silu(1.5)" c8))
+         (c10 (check-near (am/softplus-f32 0.0) (am/logf 2.0) 1.0e-6 "softplus(0)" c9))
+         (c11 (check-near (am/softplus-f32 25.0) 25.0 1.0e-5 "softplus(25)" c10))
+         (c12 (check-near (am/softplus-f32 -25.0) (am/expf -25.0) 1.0e-12 "softplus(-25)" c11))
+         (sw-want (f64- (f64- (f64* 0.25 (am/softplus-f32 3.0)) 0.08) 0.07831542))
+         (c13 (check-near (am/swash-f32 1.0) sw-want 1.0e-6 "swash(1)" c12))
+         (c14 (check-near (am/gelu-tanh-f32 0.0) 0.0 1.0e-6 "gelu(0)" c13))
+         (c15 (check-near (am/gelu-tanh-f32 10.0) 10.0 1.0e-5 "gelu(10)" c14))
+         (c16 (check-near (am/log-add-exp 0.0 0.0) 0.6931471805599453 1.0e-12 "lae(0,0)" c15))
+         (c17 (check-near (am/log-add-exp -1000.0 -1001.0)
+                          (f64+ -1000.0 0.31326168751822286) 1.0e-10 "lae(-1000,-1001)" c16))
+         (ninf -1.7976931348623157e308)
+         (c17b (check-near (am/log-add-exp ninf 1.0) 1.0 0.0 "lae(ninf,1)" c17))
+         (c17c (check-near (am/log-add-exp 1.0 ninf) 1.0 0.0 "lae(1,ninf)" c17b))
+         (nan-v (f64/ 0.0 0.0))
+         (c18 (check-true (not (f64= (am/log-add-exp nan-v 1.0) (am/log-add-exp nan-v 1.0))) "lae nan" c17c))
+         ((v0 !f32-vec) (f32-vec-set (f32-vec-set (f32-vec-make 3 0.0) 0 -2.0) 1 0.5))
+         ((v1 !f32-vec) (f32-vec-set v0 2 nan-v))
+         (vr (am/vec-relu! v1 3))
+         (c19 (check-near (f32-vec-ref vr 0) 0.0 0.0 "vec-relu neg" c18))
+         (c20 (check-near (f32-vec-ref vr 1) 0.5 0.0 "vec-relu pos" c19))
+         (c21 (check-true (not (f64= (f32-vec-ref vr 2) (f32-vec-ref vr 2))) "vec-relu nan" c20))
+         ((vs !f32-vec) (f32-vec-set (f32-vec-set (f32-vec-make 2 0.0) 0 -1.0) 1 1.0))
+         (vs1 (am/vec-swash! vs 2))
+         (c22 (check-near (f32-vec-ref vs1 1) sw-want 1.0e-6 "vec-swash" c21))
+         ((vl !f32-vec) (f32-vec-set (f32-vec-make 1 1.5) 0 1.5))
+         (vl1 (am/vec-silu! vl 1))
+         (c23 (check-near (f32-vec-ref vl1 0) (am/silu-f32 1.5) 1.0e-6 "vec-silu" c22))
+         ((vg !f32-vec) (f32-vec-set (f32-vec-make 1 0.0) 0 0.0))
+         (vg1 (am/vec-sigmoid! vg 1)))
+    (check-near (f32-vec-ref vg1 0) 0.5 1.0e-6 "vec-sigmoid" c23)))
+
+;; Checks all 257 bins of rfft512-power and roundtrip via num.fft/irfft.
+(def test-fft512 ((cnt i64)) -> i64
+  (let* ((p512 (af/make-fft512-plan))
+         (imp (f32-vec-set (f32-vec-make 512 0.0) 0 1.0))
+         (p-imp (af/rfft512-power p512 imp))
+         (c1 (check-eq-i (f32-vec-len p-imp) 257 "rfft512 len" cnt))
+         (c2 (check-near (max-diff-f32 p-imp (f32-vec-make 257 1.0) 0 257 0.0) 0.0 1.0e-5 "fft512 imp" c1))
+         (dc (f32-vec-make 512 0.5))
+         (p-dc (af/rfft512-power p512 dc))
+         (c3 (check-near (f32-vec-ref p-dc 0) 65536.0 1.0e-1 "fft512 dc0" c2))
+         (c4 (check-near (max-diff-f32 p-dc (f32-vec-make 257 0.0) 1 256 0.0) 0.0 1.0e-3 "fft512 dc side" c3))
+         (cos13 (fill-cos-bin (f32-vec-make 512 0.0) 0 512 13.0 1.0))
+         (p-cos (af/rfft512-power p512 cos13))
+         (c5 (check-eq-i (argmax-slice p-cos 0 0 257 0 -1.0) 13 "fft512 cos13 bin" c4))
+         (c6 (check-near (f32-vec-ref p-cos 13) 65536.0 1.0 "fft512 cos13 amp" c5))
+         (sig (fill-multitone (f32-vec-make 512 0.0) 0 512 16000.0))
+         (pw (af/rfft512-power p512 sig))
+         (e-time (sum-sq-f32 sig 0 512 0.0))
+         (e-freq (f64/ (parseval-sum pw 1 256 0.0) 512.0))
+         (c7 (check-near e-freq e-time 1.0e-2 "fft512 parseval" c6))
+         (sig64 (f32v-to-f64v sig (f64-vec-make 512 0.0) 0 512))
+         (c8 (match (nfft/rfft sig64)
+               ((res/Err e) (error (cat "FAIL: nfft/rfft " e)))
+               ((res/Ok cv)
+                (check-near (max-diff-rfft-pow pw (nfft/complexvec-re cv) (nfft/complexvec-im cv) 0 257 0.0)
+                            0.0 5.0e-2 "fft512 vs num.fft" c7))))
+         (spec (af/rfft512-complex p512 sig))
+         (sre64 (f32v-to-f64v (car spec) (f64-vec-make 257 0.0) 0 257))
+         (sim64 (f32v-to-f64v (cdr spec) (f64-vec-make 257 0.0) 0 257))
+         (c9 (match (nfft/complex-vec-new sre64 sim64)
+               ((res/Err e) (error (cat "FAIL: cv-new " e)))
+               ((res/Ok cv)
+                (match (nfft/irfft cv 512)
+                  ((res/Err e) (error (cat "FAIL: irfft " e)))
+                  ((res/Ok rec)
+                   (let (((rec32 !f32-vec) (f32-vec-make 512 0.0)))
+                     (check-near (max-diff-f32 sig (copy-f64-to-f32 rec rec32 0 512) 0 512 0.0)
+                                 0.0 1.0e-4 "fft512 roundtrip" c8)))))))
+         (p-empty (af/rfft512-power p512 (f32-vec-make 0 0.0)))
+         (c10 (check-near (max-diff-f32 p-empty (f32-vec-make 257 0.0) 0 257 0.0) 0.0 0.0 "fft512 empty" c9))
+         (p-one (af/rfft512-power p512 (f32-vec-make 1 1.0))))
+    (check-near (max-diff-f32 p-one (f32-vec-make 257 1.0) 0 257 0.0) 0.0 1.0e-5 "fft512 odd len=1" c10)))
+
+;; Helper copying f64-vec into f32-vec for FFT roundtrip checks.
+(def copy-f64-to-f32 ((src f64-vec) (dst !f32-vec) (i i64) (n i64)) -> f32-vec
+  (if (fx>= i n) dst
+    (copy-f64-to-f32 src (f32-vec-set dst i (f32-round (f64-vec-ref src i))) (fx+ i 1) n)))
+
+;; Multiplies two f32-vecs elementwise for Hann-windowed Parseval validation.
+(def mul-f32v ((a f32-vec) (b f32-vec) (dst !f32-vec) (i i64) (n i64)) -> f32-vec
+  (if (fx>= i n) dst
+    (let ((v (f32-round (f64* (f32-vec-ref a i) (f32-vec-ref b i)))))
+      (mul-f32v a b (f32-vec-set dst i v) (fx+ i 1) n))))
+
+;; Checks rfft400-power (16x25) impulse, Parseval, and exact agreement with num.fft, plus stft256-mag.
+(def test-fft400-and-stft ((cnt i64)) -> i64
+  (let* ((p400 (af/make-fft400-plan))
+         (imp200 (f32-vec-set (f32-vec-make 400 0.0) 200 1.0))
+         (p-imp (af/rfft400-power p400 imp200))
+         (c1 (check-eq-i (f32-vec-len p-imp) 201 "rfft400 len" cnt))
+         (c2 (check-near (max-diff-f32 p-imp (f32-vec-make 201 1.0) 0 201 0.0) 0.0 1.0e-4 "fft400 imp200" c1))
+         (imp0 (f32-vec-set (f32-vec-make 400 0.0) 0 1.0))
+         (p-imp0 (af/rfft400-power p400 imp0))
+         (c3 (check-near (max-diff-f32 p-imp0 (f32-vec-make 201 0.0) 0 201 0.0) 0.0 1.0e-6 "fft400 imp0" c2))
+         (sig (fill-multitone (f32-vec-make 400 0.0) 0 400 16000.0))
+         (pw (af/rfft400-power p400 sig))
+         (win-sig (mul-f32v sig (af/fft400plan-hann p400) (f32-vec-make 400 0.0) 0 400))
+         (e-time (sum-sq-f32 win-sig 0 400 0.0))
+         (e-freq (f64/ (parseval-sum pw 1 200 0.0) 400.0))
+         (c4 (check-near e-freq e-time 1.0e-2 "fft400 parseval" c3))
+         (win64 (f32v-to-f64v win-sig (f64-vec-make 400 0.0) 0 400))
+         (c5 (match (nfft/rfft win64)
+               ((res/Err e) (error (cat "FAIL: nfft/rfft 400 " e)))
+               ((res/Ok cv)
+                (check-near (max-diff-rfft-pow pw (nfft/complexvec-re cv) (nfft/complexvec-im cv) 0 201 0.0)
+                            0.0 5.0e-2 "fft400 vs num.fft" c4))))
+         (p-emp (af/rfft400-power p400 (f32-vec-make 0 0.0)))
+         (c6 (check-near (max-diff-f32 p-emp (f32-vec-make 201 0.0) 0 201 0.0) 0.0 0.0 "fft400 empty" c5))
+         ((b0 !f32-vec) (f32-vec-set (f32-vec-make (fx* 258 256) 0.0) 0 3.0))
+         (basis (f32-vec-set b0 (fx* 129 256) 4.0))
+         (padded (f32-vec-make 512 1.0))
+         (mags (af/stft256-mag basis padded 2))
+         (c7 (check-eq-i (f32-vec-len mags) (fx* 2 129) "stft256 len" c6))
+         (c8 (check-near (f32-vec-ref mags 0) 5.0 1.0e-6 "stft256 f0 b0" c7))
+         (c9 (check-near (f32-vec-ref mags 129) 5.0 1.0e-6 "stft256 f1 b0" c8))
+         (c10 (check-near (f32-vec-ref mags 1) 0.0 1.0e-6 "stft256 f0 b1" c9))
+         (c11 (check-eq-i (f32-vec-len (af/stft256-mag basis padded 0)) 0 "stft256 n=0" c10)))
+    (check-eq-i (f32-vec-len (af/stft256-mag (f32-vec-make 10 0.0) padded 1)) 0 "stft256 bad basis" c11)))
+
+;; Copies sub-slice [off, off+cnt) of an f32-vec into a new f32-vec.
+(def slice-f32v ((src f32-vec) (off i64) (dst !f32-vec) (i i64) (cnt i64)) -> f32-vec
+  (if (fx>= i cnt) dst
+    (slice-f32v src off (f32-vec-set dst i (f32-vec-ref src (fx+ off i))) (fx+ i 1) cnt)))
+
+;; Writes chunk [lo..hi) of streaming frames into dst using nonzero buffer offset when possible.
+(def stream-fbank-loop ((plan fb/FbankPlan) (pcm f32-vec) (n i64) (step i64)
+                        (cur i64) (prev-ready i64) (dst !f32-vec)) -> f32-vec
+  (if (fx> cur n)
+    dst
+    (let* ((prefix (slice-f32v pcm 0 (f32-vec-make cur 0.0) 0 cur))
+           (ready (fb/fbank-num-ready cur)))
+      (if (fx> ready prev-ready)
+        (let* ((s-need (fx- (fx+ (fx* prev-ready 160) 80) 200))
+               (off (if (fx> s-need 0) s-need 0))
+               (sub-len (fx- cur off))
+               (sub (slice-f32v prefix off (f32-vec-make sub-len 0.0) 0 sub-len))
+               (chunk (fb/fbank-frames plan sub off prev-ready ready))
+               ((dst1 !f32-vec) (blit-f32v chunk dst (fx* prev-ready 80) 0 (f32-vec-len chunk))))
+          (stream-fbank-loop plan pcm n step (fx+ cur step) ready dst1))
+        (stream-fbank-loop plan pcm n step (fx+ cur step) prev-ready dst)))))
+
+;; Copies src[0..cnt) into dst[dst-off..dst-off+cnt).
+(def blit-f32v ((src f32-vec) (dst !f32-vec) (dst-off i64) (i i64) (cnt i64)) -> !f32-vec
+  (if (fx>= i cnt) dst
+    (blit-f32v src (f32-vec-set dst (fx+ dst-off i) (f32-vec-ref src i)) dst-off (fx+ i 1) cnt)))
+
+;; Checks Kaldi fbank frame math, analytic silence/DC/tones, streaming==batch bit-exactness, and Whisper mel.
+(def test-fbank-and-whisper ((cnt i64)) -> i64
+  (let* ((bad-fft (fb/make-fbankcfg 16000 400 160 256 80 20.0 7600.0 0.97))
+         (bad-win (fb/make-fbankcfg 16000 513 160 512 80 20.0 7600.0 0.97))
+         (bad-win0 (fb/make-fbankcfg 16000 0 160 512 80 20.0 7600.0 0.97))
+         (ok-win512 (fb/make-fbankcfg 16000 512 160 512 80 20.0 7600.0 0.97))
+         (bad-shift0 (fb/make-fbankcfg 16000 400 0 512 80 20.0 7600.0 0.97))
+         (bad-mels0 (fb/make-fbankcfg 16000 400 160 512 0 20.0 7600.0 0.97))
+         (bad-sr0 (fb/make-fbankcfg 0 400 160 512 80 20.0 7600.0 0.97))
+         (c-bf (check-true (res/err-p (fb/make-fbank-plan bad-fft)) "fbank bad fft-len" cnt))
+         (c-bw (check-true (res/err-p (fb/make-fbank-plan bad-win)) "fbank bad win-len" c-bf))
+         (c-bw0 (check-true (res/err-p (fb/make-fbank-plan bad-win0)) "fbank win-len=0" c-bw))
+         (c-bw512 (check-true (res/ok-p (fb/make-fbank-plan ok-win512)) "fbank win-len=512" c-bw0))
+         (c-bs0 (check-true (res/err-p (fb/make-fbank-plan bad-shift0)) "fbank shift=0" c-bw512))
+         (c-bm0 (check-true (res/err-p (fb/make-fbank-plan bad-mels0)) "fbank n-mels=0" c-bs0))
+         (c-bsr0 (check-true (res/err-p (fb/make-fbank-plan bad-sr0)) "fbank sr=0" c-bm0))
+         (plan (match (fb/make-fbank-plan (fb/kaldi-fbank-default-cfg))
+                 ((res/Ok p) p)
+                 ((res/Err e) (error (cat "FAIL: default fbank plan " e)))))
+         (c1 (check-eq-i (fb/fbank-num-frames 0) 0 "nf 0" c-bsr0))
+         (c2 (check-eq-i (fb/fbank-num-frames 79) 0 "nf 79" c1))
+         (c3 (check-eq-i (fb/fbank-num-frames 80) 1 "nf 80" c2))
+         (c4 (check-eq-i (fb/fbank-num-frames 32000) 200 "nf 32000" c3))
+         (c5 (check-eq-i (fb/fbank-num-ready 279) 0 "nr 279" c4))
+         (c6 (check-eq-i (fb/fbank-num-ready 280) 1 "nr 280" c5))
+         (c7 (check-eq-i (fb/fbank-num-ready 440) 2 "nr 440" c6))
+         (eps-log (am/logf (am/f32-eps)))
+         (sil (fb/fbank-compute plan (f32-vec-make 1600 0.0)))
+         (c8 (check-eq-i (f32-vec-len sil) (fx* 10 80) "fbank sil len" c7))
+         (c9 (check-near (max-diff-f32 sil (f32-vec-make 800 eps-log) 0 800 0.0) 0.0 1.0e-5 "fbank sil val" c8))
+         (dc (fb/fbank-compute plan (f32-vec-make 1600 0.5)))
+         (c10 (check-near (max-diff-f32 dc (f32-vec-make 800 eps-log) 0 800 0.0) 0.0 1.0e-5 "fbank dc rm" c9))
+         (f0-imp (fb/fbank-frame plan (f32-vec-set (f32-vec-make 400 0.0) 0 1.0) 0 0))
+         (c10b (check-true (f64> (f32-vec-ref f0-imp 40) (f64+ eps-log 1.0)) "fbank frame0 mirror nonzero" c10))
+         (tone-lo (fill-sine-hz (f32-vec-make 1600 0.0) 0 1600 1000.0 16000.0 0.5))
+         (tone-hi (fill-sine-hz (f32-vec-make 1600 0.0) 0 1600 4000.0 16000.0 0.5))
+         (fb-lo (fb/fbank-frame plan tone-lo 0 4))
+         (fb-hi (fb/fbank-frame plan tone-hi 0 4))
+         (pk-lo (argmax-slice fb-lo 0 0 80 0 -100.0))
+         (pk-hi (argmax-slice fb-hi 0 0 80 0 -100.0))
+         (c11 (check-true (fx< pk-lo pk-hi) "fbank tone peak order" c10b))
+         (pcm (fill-multitone (f32-vec-make 4000 0.0) 0 4000 16000.0))
+         (batch (fb/fbank-compute plan pcm))
+         (ready-n (fb/fbank-num-ready 4000))
+         (stream-buf (stream-fbank-loop plan pcm 4000 200 200 0 (f32-vec-make (fx* ready-n 80) 0.0)))
+         (batch-pfx (slice-f32v batch 0 (f32-vec-make (fx* ready-n 80) 0.0) 0 (fx* ready-n 80)))
+         (c12 (check-f32v-exact stream-buf batch-pfx 0 (fx* ready-n 80) "fbank stream==batch" c11))
+         (c13 (check-eq-i (f32-vec-len (fb/fbank-compute plan (f32-vec-make 0 0.0))) 0 "fbank empty" c12))
+         (c14 (check-eq-i (f32-vec-len (fb/fbank-frames plan pcm -1 0 2)) 0 "fbank neg off" c13))
+         (c15 (check-eq-i (f32-vec-len (fb/fbank-frames plan pcm 0 5 3)) 0 "fbank lo>hi" c14))
+         (p400 (af/make-fft400-plan))
+         (mel-f (f32-vec-make (fx* 4 201) 1.0))
+         (w-sil (fb/whisper-mel-compute p400 mel-f (f32-vec-make 1600 0.0) 4))
+         (c16 (check-eq-i (f32-vec-len w-sil) (fx* 10 4) "whisper sil len" c15))
+         (c17 (check-near (max-diff-f32 w-sil (f32-vec-make 40 -1.5) 0 40 0.0) 0.0 1.0e-5 "whisper sil val" c16))
+         (pulse-a (f32-vec-set (f32-vec-make 1600 0.0) 640 0.8))
+         (pulse-b (f32-vec-set (f32-vec-make 1600 0.0) 800 0.8))
+         (wm-a (fb/whisper-mel-compute p400 mel-f pulse-a 4))
+         (wm-b (fb/whisper-mel-compute p400 mel-f pulse-b 4))
+         (c18 (check-near (f32-vec-ref wm-a (fx* 4 4)) (f32-vec-ref wm-b (fx* 5 4)) 1.0e-5 "whisper shift +1" c17))
+         (c19 (check-eq-i (f32-vec-len (fb/whisper-mel-compute p400 mel-f (f32-vec-make 159 0.0) 4))
+                          0 "whisper short" c18)))
+    (check-eq-i (f32-vec-len (fb/whisper-mel-compute p400 (f32-vec-make 10 1.0) pulse-a 4))
+                0 "whisper bad mel" c19)))
+
+;; Computes RMS over an interior slice [lo, hi) of an f32-vec.
+(def rms-slice ((v f32-vec) (i i64) (hi i64) (acc f64)) -> f64
+  (if (fx>= i hi)
+    (f64sqrt (f64/ acc (f64 (if (fx> hi 0) hi 1))))
+    (let ((x (f32-vec-ref v i)))
+      (rms-slice v (fx+ i 1) hi (f64+ acc (f64* x x))))))
+
+;; Computes max error between resampled sine and analytic target over interior [lo, hi).
+(def sine-err-slice ((got f32-vec) (i i64) (hi i64) (freq f64) (sr f64) (amp f64) (mx f64)) -> f64
+  (if (fx>= i hi) mx
+    (let* ((want (f64* amp (am/sinf (f64/ (f64* (f64* (f64* 2.0 (am/pi-f64)) freq) (f64 i)) sr))))
+           (d (abs-f (f64- (f32-vec-ref got i) want))))
+      (sine-err-slice got (fx+ i 1) hi freq sr amp (if (f64> d mx) d mx)))))
+
+;; Checks windowed-sinc resampler DC, sine, aliasing, invalid rates, and num.dsp polyphase wrapper.
+(def test-resample ((cnt i64)) -> i64
+  (let* ((c1 (check-true (res/err-p (ar/resample-to-16k (f32-vec-make 16 0.0) 999)) "rate 999 err" cnt))
+         (c2 (check-true (res/err-p (ar/resample-to-16k (f32-vec-make 16 0.0) 768001)) "rate 768001 err" c1))
+         (c3 (check-true (res/err-p (ar/resample-to-16k (f32-vec-make 16 0.0) 0)) "rate 0 err" c2))
+         (c4 (check-true (res/err-p (ar/resample-to-16k (f32-vec-make 16 0.0) -48000)) "rate neg err" c3))
+         (c5 (match (ar/resample-to-16k (f32-vec-make 0 0.0) 48000)
+               ((res/Ok v) (check-eq-i (f32-vec-len v) 0 "resample empty ok" c4))
+               ((res/Err e) (error (cat "FAIL: resample empty " e)))))
+         (dc48 (f32-vec-make 960 0.75))
+         (c6 (match (ar/resample-to-16k dc48 48000)
+               ((res/Err e) (error (cat "FAIL: dc48 " e)))
+               ((res/Ok y)
+                (let ((c6a (check-eq-i (f32-vec-len y) 320 "dc48 len" c5)))
+                  (check-near (max-diff-f32 y (f32-vec-make 320 0.75) 0 320 0.0) 0.0 1.0e-4 "dc48 val" c6a)))))
+         (s48 (fill-sine-hz (f32-vec-make 2400 0.0) 0 2400 440.0 48000.0 0.8))
+         (c7 (match (ar/resample-to-16k s48 48000)
+               ((res/Err e) (error (cat "FAIL: s48 " e)))
+               ((res/Ok y)
+                (check-near (sine-err-slice y 40 760 440.0 16000.0 0.8 0.0) 0.0 2.0e-3 "sine 48->16k" c6))))
+         (s8 (fill-sine-hz (f32-vec-make 400 0.0) 0 400 440.0 8000.0 0.8))
+         (c8 (match (ar/resample-to-16k s8 8000)
+               ((res/Err e) (error (cat "FAIL: s8 " e)))
+               ((res/Ok y)
+                (check-near (sine-err-slice y 60 740 440.0 16000.0 0.8 0.0) 0.0 2.0e-3 "sine 8->16k" c7))))
+         (hi48 (fill-sine-hz (f32-vec-make 2400 0.0) 0 2400 12000.0 48000.0 0.8))
+         (c9 (match (ar/resample-to-16k hi48 48000)
+               ((res/Err e) (error (cat "FAIL: hi48 " e)))
+               ((res/Ok y)
+                (let ((r (rms-slice y 60 740 0.0)))
+                  (check-true (f64< r 0.02) "alias 12k attenuated" c8)))))
+         (c10 (match (ar/resample-to-16k (f32-vec-make 16 0.5) 1000)
+                ((res/Ok y) (check-eq-i (f32-vec-len y) 256 "rate 1000 ok" c9))
+                ((res/Err e) (error (cat "FAIL: rate 1000 " e)))))
+         (c11 (match (ar/resample-to-16k (f32-vec-make 96 0.5) 768000)
+                ((res/Ok y) (check-eq-i (f32-vec-len y) 2 "rate 768000 ok" c10))
+                ((res/Err e) (error (cat "FAIL: rate 768000 " e)))))
+         (alt16 (f32-vec-set (f32-vec-set (f32-vec-make 8 0.0) 1 1.0) 2 -1.0))
+         (c11b (match (ar/resample-to-16k alt16 16000)
+                 ((res/Ok y) (check-f32v-exact y alt16 0 8 "rate 16k exact passthrough" c11))
+                 ((res/Err e) (error (cat "FAIL: rate 16k " e)))))
+         (c11c (match (ar/resample-to-16k (f32-vec-make 1 0.5) 768000)
+                 ((res/Ok y) (check-eq-i (f32-vec-len y) 0 "out-len=0 ok" c11b))
+                 ((res/Err e) (error (cat "FAIL: out-len=0 " e)))))
+         (c11d (match (ar/resample-to-16k (f32-vec-make 441 0.75) 44100)
+                 ((res/Ok y) (check-near (max-diff-f32 y (f32-vec-make 160 0.75) 0 160 0.0) 0.0 1.0e-3 "dc 44.1k->16k" c11c))
+                 ((res/Err e) (error (cat "FAIL: 44.1k " e)))))
+         (c11e (match (ar/resample-to-16k (f32-vec-make 32 0.5) 16001)
+                 ((res/Ok y) (check-near (max-diff-f32 y (f32-vec-make 31 0.5) 0 31 0.0) 0.0 1.0e-3 "dc 16001->16k cap" c11d))
+                 ((res/Err e) (error (cat "FAIL: 16001 " e)))))
+         (c12 (check-true (match (ar/resample-poly dc48 0 3 5.0)
+                            ((res/Err e) (equal e "resample: up and down must be >= 1"))
+                            ((res/Ok _) nil)) "poly up=0 err msg" c11e))
+         (c12b (check-true (match (ar/resample-poly dc48 1 0 5.0)
+                             ((res/Err e) (equal e "resample: up and down must be >= 1"))
+                             ((res/Ok _) nil)) "poly down=0 err msg" c12))
+         (c12c (match (ar/resample-poly (f32-vec-make 80 0.75) 2 1 5.0)
+                 ((res/Err e) (error (cat "FAIL: poly 2/1 " e)))
+                 ((res/Ok y) (check-near (f32-vec-ref y 80) 0.75 1.0e-3 "poly 2/1 dc" c12b)))))
+    (match (ar/resample-poly dc48 1 3 5.0)
+      ((res/Err e) (error (cat "FAIL: poly 1/3 " e)))
+      ((res/Ok y) (check-near (f32-vec-ref y 160) 0.75 1.0e-3 "poly 1/3 dc" c12c)))))
+
+;; Writes val into dst[lo..hi) in place.
+(def fill-range ((dst !f32-vec) (lo i64) (hi i64) (val f64)) -> !f32-vec
+  (if (fx>= lo hi) dst
+    (fill-range (f32-vec-set dst lo val) (fx+ lo 1) hi val)))
+
+;; Checks VAD energy prefilter and hysteresis state-machine edge cases.
+(def test-vad-dsp ((cnt i64)) -> i64
+  (let* ((cfg (vd/vad-dsp-default-cfg))
+         (c1 (check-near (vd/energy-prefilter-rms (f32-vec-make 100 0.5) 0 100) 0.5 1.0e-6 "rms const" cnt))
+         (c2 (check-near (vd/energy-prefilter-rms (f32-vec-make 100 0.5) -1 10) 0.0 0.0 "rms neg off" c1))
+         (c3 (check-near (vd/energy-prefilter-rms (f32-vec-make 100 0.5) 0 0) 0.0 0.0 "rms zero len" c2))
+         (c4 (check-near (vd/energy-prefilter-rms (f32-vec-make 100 0.5) 100 10) 0.0 0.0 "rms oob off" c3))
+         (tail-v (fill-range (fill-range (f32-vec-make 10 0.0) 8 9 3.0) 9 10 4.0))
+         (c4b (check-near (vd/energy-prefilter-rms tail-v 8 10) (f64sqrt 12.5) 1.0e-5 "rms trunc tail" c4))
+         (c5 (check-eq-i (vec-len (vd/vad-probs-to-segments (f32-vec-make 0 0.0) cfg 512)) 0 "vad empty" c4b))
+         (c6 (check-eq-i (vec-len (vd/vad-probs-to-segments (f32-vec-make 20 0.9) cfg 0)) 0 "vad bad chunk" c5))
+         (c7 (check-eq-i (vec-len (vd/vad-probs-to-segments (f32-vec-make 30 0.5) cfg 512)) 0 "vad exact on" c6))
+         (p-hyst (fill-range (fill-range (f32-vec-make 30 0.1) 5 10 0.9) 10 15 0.4))
+         (s-hyst (vd/vad-probs-to-segments p-hyst cfg 512))
+         (c8 (check-eq-i (vec-len s-hyst) 1 "vad hyst count" c7))
+         (seg0 (vec-ref s-hyst 0))
+         (c9 (check-eq-i (vd/vadseg-start-sample seg0) 0 "vad hyst start clamped" c8))
+         (c10 (check-eq-i (vd/vadseg-end-sample seg0) (fx* 21 512) "vad hyst end padded" c9))
+         (c11 (check-near (vd/vadseg-max-prob seg0) 0.9 1.0e-6 "vad hyst maxp" c10))
+         (p-short (fill-range (f32-vec-make 30 0.1) 10 15 0.9))
+         (c12 (check-eq-i (vec-len (vd/vad-probs-to-segments p-short cfg 512)) 0 "vad drop short" c11))
+         (p-dip (fill-range (fill-range (fill-range (f32-vec-make 30 0.1) 5 10 0.9) 10 12 0.1) 12 18 0.95))
+         (s-dip (vd/vad-probs-to-segments p-dip cfg 512))
+         (c13 (check-eq-i (vec-len s-dip) 1 "vad brief dip stays 1" c12))
+         (c14 (check-near (vd/vadseg-max-prob (vec-ref s-dip 0)) 0.95 1.0e-6 "vad dip maxp" c13))
+         (p-two (fill-range (fill-range (f32-vec-make 60 0.1) 10 20 0.8) 40 50 0.85))
+         (s-two (vd/vad-probs-to-segments p-two cfg 512))
+         (c15 (check-eq-i (vec-len s-two) 2 "vad two separated" c14))
+         (c16 (check-eq-i (vd/vadseg-start-sample (vec-ref s-two 0)) (fx* 4 512) "vad two s0" c15))
+         (c17 (check-eq-i (vd/vadseg-end-sample (vec-ref s-two 0)) (fx* 26 512) "vad two e0" c16))
+         (c18 (check-eq-i (vd/vadseg-start-sample (vec-ref s-two 1)) (fx* 34 512) "vad two s1" c17))
+         (c19 (check-eq-i (vd/vadseg-end-sample (vec-ref s-two 1)) (fx* 56 512) "vad two e1" c18))
+         (p-mrg (fill-range (fill-range (f32-vec-make 60 0.1) 10 20 0.8) 28 38 0.9))
+         (c20 (check-eq-i (vec-len (vd/vad-probs-to-segments p-mrg cfg 512)) 1 "vad pad merge" c19))
+         (p-tch (fill-range (fill-range (f32-vec-make 60 0.1) 10 20 0.8) 32 42 0.92))
+         (s-tch (vd/vad-probs-to-segments p-tch cfg 512))
+         (c20b (check-eq-i (vec-len s-tch) 1 "vad exact touch merge" c20))
+         (c20c (check-eq-i (vd/vadseg-start-sample (vec-ref s-tch 0)) (fx* 4 512) "vad touch s" c20b))
+         (c20d (check-eq-i (vd/vadseg-end-sample (vec-ref s-tch 0)) (fx* 48 512) "vad touch e" c20c))
+         (c20e (check-near (vd/vadseg-max-prob (vec-ref s-tch 0)) 0.92 1.0e-5 "vad touch maxp" c20d))
+         (p-eof (fill-range (f32-vec-make 20 0.1) 10 20 0.85))
+         (s-eof (vd/vad-probs-to-segments p-eof cfg 512))
+         (c21 (check-eq-i (vec-len s-eof) 1 "vad eof flush" c20e))
+         (c22 (check-eq-i (vd/vadseg-end-sample (vec-ref s-eof 0)) (fx* 20 512) "vad eof clamped" c21))
+         (nan-v (f64/ 0.0 0.0))
+         (p-nan (fill-range (fill-range (f32-vec-make 30 0.1) 5 14 0.9) 14 18 nan-v))
+         (s-nan (vd/vad-probs-to-segments p-nan cfg 512)))
+    (check-eq-i (vec-len s-nan) 1 "vad nan closes cleanly" c22)))
+
+;; Entry point running all pure DSP verification suites; returns total passed checks.
+(def run-all-dsp-tests () -> i64
+  (->> 0
+    test-math
+    test-fft512
+    test-fft400-and-stft
+    test-fbank-and-whisper
+    test-resample
+    test-vad-dsp))
+
+(def xa-cli-main () -> i64 (!io)
+  (let ((n (run-all-dsp-tests)))
+    (print (cat "[PASS] fbank (" (str n) " checks)"))
+    0))

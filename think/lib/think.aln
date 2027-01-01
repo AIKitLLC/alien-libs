@@ -1,0 +1,171 @@
+;;; lib/think.aln -- Streaming <think>...</think> Splitter & Context Guard
+;;;
+;;; Standalone zero-import pure-Alien leaf (--caps none --strict-types, 0 SCCs).
+;;; Streaming reasoning-tag parser and context-window guard:
+;;;   1. Streaming <think>...</think> state-machine splitter handling arbitrary chunk
+;;;      boundaries, multiple blocks, false tag prefixes, and unclosed think tags.
+;;;   2. reasoning_effort policy (none | low | medium | high) -> enable-thinking & budget.
+;;;   3. Fail-closed context-overflow validator (prompt_tokens + max_tokens > max_context)
+;;;      with 61-bit fixnum overflow protection.
+
+(module think
+  (export TP-OPEN-TAG TP-CLOSE-TAG
+          ThinkState make-ThinkState ThinkState-in-think ThinkState-pending
+          ThinkChunk make-ThinkChunk ThinkChunk-state ThinkChunk-content ThinkChunk-reasoning
+          ReasoningEffort EffortNone EffortLow EffortMedium EffortHigh
+          ContextCheck ContextOk ContextOverflow
+          tp-init tp-feed tp-finish tp-split-full
+          tp-parse-effort tp-enable-thinking? tp-thinking-budget
+          tp-check-context)
+
+  ;; ---- Constants ----
+
+  (def TP-OPEN-TAG () -> str "<think>")
+  (def TP-CLOSE-TAG () -> str "</think>")
+
+  ;; ---- Structs & Algebraic Types ----
+
+  (struct ThinkState
+    (in-think bool)
+    (pending str))
+
+  (struct ThinkChunk
+    (state ThinkState)
+    (content str)
+    (reasoning str))
+
+  (data ReasoningEffort
+    (EffortNone)
+    (EffortLow)
+    (EffortMedium)
+    (EffortHigh))
+
+  (data ContextCheck
+    (ContextOk (remaining i64))
+    (ContextOverflow (total i64) (max-ctx i64)))
+
+  ;; ---- String Prefix / Substring Helpers ----
+
+  ;; True iff s[pos .. pos+tlen) equals tag.
+  (def- match-at-loop ((s str) (pos i64) (tag str) (i i64) (tlen i64)) -> bool
+    (cond
+      ((fx= i tlen) t)
+      ((fx= (byte s (fx+ pos i)) (byte tag i))
+       (match-at-loop s pos tag (fx+ i 1) tlen))
+      (t nil)))
+
+  ;; Returns largest k in [0, min(rem, tlen-1)] such that s[slen-k .. slen) == tag[0 .. k).
+  (def- suffix-prefix-len ((s str) (start i64) (slen i64) (tag str) (k i64)) -> i64
+    (cond
+      ((fx= k 0) 0)
+      ((match-at-loop s (fx- slen k) tag 0 k) k)
+      (t (suffix-prefix-len s start slen tag (fx- k 1)))))
+
+  (def- trailing-partial-len ((s str) (start i64) (slen i64) (tag str)) -> i64
+    (let* ((rem (fx- slen start))
+           (max-k (fx- (len tag) 1))
+           (k0 (if (fx< rem max-k) rem max-k)))
+      (suffix-prefix-len s start slen tag k0)))
+
+  ;; Scans s from pos looking for tag; returns index of first match, or -1 if none.
+  (def- find-tag-loop ((s str) (pos i64) (slen i64) (tag str) (tlen i64) (first-b i64)) -> i64
+    (cond
+      ((fx> (fx+ pos tlen) slen) -1)
+      ((and (fx= (byte s pos) first-b) (match-at-loop s pos tag 1 tlen)) pos)
+      (t (find-tag-loop s (fx+ pos 1) slen tag tlen first-b))))
+
+  (def- find-tag ((s str) (pos i64) (slen i64) (tag str)) -> i64
+    (find-tag-loop s pos slen tag (len tag) (byte tag 0)))
+
+  ;; ---- Streaming State Machine ----
+
+  ;; Creates an initial ThinkState (outside <think>, empty pending buffer).
+  (def tp-init () -> ThinkState
+    (make-ThinkState nil ""))
+
+  (def- str-sub ((s str) (lo i64) (hi i64)) -> str
+    (strbuf-to-str (strbuf-push-slice! (strbuf-new (fx- hi lo)) s lo hi)))
+
+  (def- feed-loop ((s str) (pos i64) (slen i64) (in-think bool)
+                   (c-acc str) (r-acc str)) -> ThinkChunk
+    (let* ((tag (if in-think "</think>" "<think>"))
+           (idx (find-tag s pos slen tag)))
+      (if (fx>= idx 0)
+        (let* ((seg (str-sub s pos idx))
+               (c1 (if in-think c-acc (cat c-acc seg)))
+               (r1 (if in-think (cat r-acc seg) r-acc))
+               (next-pos (fx+ idx (len tag))))
+          (feed-loop s next-pos slen (not in-think) c1 r1))
+        (let* ((keep (trailing-partial-len s pos slen tag))
+               (emit-end (fx- slen keep))
+               (seg (str-sub s pos emit-end))
+               (pend (str-sub s emit-end slen))
+               (c1 (if in-think c-acc (cat c-acc seg)))
+               (r1 (if in-think (cat r-acc seg) r-acc)))
+          (make-ThinkChunk (make-ThinkState in-think pend) c1 r1)))))
+
+  ;; Feeds the next text chunk into the streaming <think>...</think> parser.
+  (def tp-feed ((st ThinkState) (chunk str)) -> ThinkChunk
+    (let ((combined (cat (ThinkState-pending st) chunk)))
+      (feed-loop combined 0 (len combined) (ThinkState-in-think st) "" "")))
+
+  ;; Flushes any buffered partial tag at end-of-stream to the active channel.
+  (def tp-finish ((st ThinkState)) -> ThinkChunk
+    (let ((pend (ThinkState-pending st))
+          (in-t (ThinkState-in-think st)))
+      (if in-t
+        (make-ThinkChunk (make-ThinkState t "") "" pend)
+        (make-ThinkChunk (make-ThinkState nil "") pend ""))))
+
+  ;; Convenience helper: parses a complete response string in one call.
+  (def tp-split-full ((text str)) -> ThinkChunk
+    (let* ((c1 (tp-feed (tp-init) text))
+           (c2 (tp-finish (ThinkChunk-state c1))))
+      (make-ThinkChunk (ThinkChunk-state c2)
+                       (cat (ThinkChunk-content c1) (ThinkChunk-content c2))
+                       (cat (ThinkChunk-reasoning c1) (ThinkChunk-reasoning c2)))))
+
+  ;; ---- Reasoning Effort Policy ----
+
+  ;; Parses reasoning_effort string ("none" | "low" | "medium" | "high"); fail-closed otherwise.
+  (def tp-parse-effort ((s str)) -> ReasoningEffort
+    (cond
+      ((equal s "none") (EffortNone))
+      ((equal s "low") (EffortLow))
+      ((equal s "medium") (EffortMedium))
+      ((equal s "high") (EffortHigh))
+      (t (error "think: invalid reasoning_effort (expected none|low|medium|high)" s))))
+
+  ;; True iff reasoning_effort enables thinking mode (medium/high = true, none/low = false).
+  (def tp-enable-thinking? ((eff ReasoningEffort)) -> bool
+    (match eff
+      ((EffortNone) nil)
+      ((EffortLow) nil)
+      ((EffortMedium) t)
+      ((EffortHigh) t)))
+
+  ;; Computes thinking token budget from reasoning_effort and max-tokens (fail-closed if < 0).
+  (def tp-thinking-budget ((eff ReasoningEffort) (max-tokens i64)) -> i64
+    (if (fx< max-tokens 0)
+      (error "think: max-tokens must be >= 0" max-tokens)
+      (match eff
+        ((EffortNone) 0)
+        ((EffortLow) 0)
+        ((EffortMedium) (fxshr max-tokens 1))
+        ((EffortHigh) max-tokens))))
+
+  ;; ---- Fail-Closed Context Overflow Guard ----
+
+  ;; Validates prompt_tokens + max_tokens <= max_ctx without integer overflow.
+  (def tp-check-context ((prompt-tokens i64) (max-tokens i64) (max-ctx i64)) -> ContextCheck
+    (cond
+      ((fx< prompt-tokens 0)
+       (error "think: prompt-tokens must be >= 0" prompt-tokens))
+      ((fx< max-tokens 0)
+       (error "think: max-tokens must be >= 0" max-tokens))
+      ((fx<= max-ctx 0)
+       (error "think: max-ctx must be > 0" max-ctx))
+      ((or (fx> prompt-tokens max-ctx) (fx> max-tokens (fx- max-ctx prompt-tokens)))
+       (ContextOverflow (fx+ prompt-tokens max-tokens) max-ctx))
+      (t
+       (ContextOk (fx- max-ctx (fx+ prompt-tokens max-tokens)))))))

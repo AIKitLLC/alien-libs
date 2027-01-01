@@ -1,0 +1,566 @@
+;;; lib/goap.aln -- Standalone Pure-Alien u64-Bitset GOAP A* Planner
+;;;
+;;; Zero-import pure-Alien leaf (--caps none --strict-types, 0 SCCs).
+;;; Implements deterministic, bounded, fail-closed Goal-Oriented Action Planning (GOAP)
+;;; over 64-bit world-state bitsets:
+;;;   1. World state: u64 bitset (Alien `int`, bits 0..63), SWAR O(1) popcount.
+;;;   2. Actions: (action-id, pre-mask, pre-val, add-mask, del-mask, cost), max 64 actions.
+;;;      Fail-closed validation on masks, non-negative action-id, and finite non-negative cost.
+;;;   3. Admissible A* heuristic: h(s) = popcount((s ^ goal.val) & goal.mask) * min_cost_per_bit.
+;;;   4. Single contiguous linear !i64-vec search arena (node pool + binary min-heap +
+;;;      open-addressing best-g/closed hash table) for O(1) zero-copy in-place updates
+;;;      and deterministic tie-breaking by lowest action-id.
+;;;   5. Bounded search (max-depth <= 16, max-expansions <= 512) returning:
+;;;      PlanFound | PlanAlreadySatisfied | PlanNotFound | PlanBudgetExceeded.
+
+(module goap
+  (export GP-MAX-ACTIONS GP-MAX-DEPTH GP-MAX-EXPANSIONS GP-MAX-FACTS
+          GoapAction make-GoapAction
+          GoapAction-action-id GoapAction-pre-mask GoapAction-pre-val
+          GoapAction-add-mask GoapAction-del-mask GoapAction-cost
+          GoapGoal make-GoapGoal GoapGoal-mask GoapGoal-val
+          GoapConfig make-GoapConfig GoapConfig-max-depth GoapConfig-max-expansions
+          PlanStatus PlanFound PlanAlreadySatisfied PlanNotFound PlanBudgetExceeded
+          PlanResult make-PlanResult
+          PlanResult-status PlanResult-actions PlanResult-total-cost
+          PlanResult-expansions PlanResult-final-state
+          gp-finite? gp-bit gp-popcount
+          gp-goal-satisfied? gp-action-applicable? gp-apply-action
+          gp-make-action gp-make-goal gp-make-config
+          gp-min-cost-per-bit gp-heuristic gp-plan)
+
+  ;; ---- Constants ----
+
+  (def GP-MAX-ACTIONS () -> i64 64)
+  (def GP-MAX-DEPTH () -> i64 16)
+  (def GP-MAX-EXPANSIONS () -> i64 512)
+  (def GP-MAX-FACTS () -> i64 64)
+
+  ;; ---- Structs & Algebraic Types ----
+
+  (struct GoapAction
+    (action-id i64)
+    (pre-mask int)
+    (pre-val int)
+    (add-mask int)
+    (del-mask int)
+    (cost f64))
+
+  (struct GoapGoal
+    (mask int)
+    (val int))
+
+  (struct GoapConfig
+    (max-depth i64)
+    (max-expansions i64))
+
+  (data PlanStatus
+    (PlanFound)
+    (PlanAlreadySatisfied)
+    (PlanNotFound)
+    (PlanBudgetExceeded))
+
+  (struct PlanResult
+    (status PlanStatus)
+    (actions i64-vec)
+    (total-cost f64)
+    (expansions i64)
+    (final-state int))
+
+  ;; ---- Numeric & Bitset Primitives ----
+
+  ;; Branchless IEEE-754 finiteness test: |bits| < 0x7ff0000000000000.
+  (def gp-finite? ((x f64)) -> bool
+    (u64< (u64-and (f64->bits x) 9223372036854775807) 9218868437227405312))
+
+  ;; Returns single-bit u64 mask (1 << idx) for 0 <= idx < 64.
+  (def gp-bit ((idx i64)) -> int
+    (if (or (fx< idx 0) (fx>= idx 64))
+      (error "goap: fact bit index must be in [0, 63]" idx)
+      (u64-shl (u64 1) idx)))
+
+  ;; O(1) SWAR 64-bit population count.
+  (def gp-popcount ((x int)) -> i64
+    (let* ((m1 (u64 6148914691236517205))
+           (m2 (u64 3689348814741910323))
+           (m4 (u64 1085102592571150095))
+           (h01 (u64 72340172838076673))
+           (x1 (u64- x (u64-and (u64-shr x 1) m1)))
+           (x2 (u64+ (u64-and x1 m2) (u64-and (u64-shr x1 2) m2)))
+           (x3 (u64-and (u64+ x2 (u64-shr x2 4)) m4))
+           (c (u64->i64 (u64-shr (u64* x3 h01) 56))))
+      (if (fixnump c) c 0)))
+
+  ;; Splits u64 / f64-bits into low/high 32-bit fixnums for unboxed !i64-vec arena storage.
+  (def- u64-lo ((x int)) -> i64
+    (let ((v (u64->i64 (u64-and x (u64 4294967295)))))
+      (if (fixnump v) v 0)))
+
+  (def- u64-hi ((x int)) -> i64
+    (let ((v (u64->i64 (u64-shr x 32))))
+      (if (fixnump v) v 0)))
+
+  (def- u64-join ((lo i64) (hi i64)) -> int
+    (u64-or (u64 lo) (u64-shl (u64 hi) 32)))
+
+  (def- buf-get-f64 ((buf &i64-vec) (off i64)) -> f64
+    (bits->f64 (u64-join (i64-vec-ref buf off) (i64-vec-ref buf (fx+ off 1)))))
+
+  (def- buf-set-f64 ((buf !i64-vec) (off i64) (x f64)) -> !i64-vec
+    (let* ((b (f64->bits x))
+           ((b1 !i64-vec) (i64-vec-set buf off (u64-lo b))))
+      (i64-vec-set b1 (fx+ off 1) (u64-hi b))))
+
+  ;; True iff state matches all masked goal bits.
+  (def gp-goal-satisfied? ((state int) (goal GoapGoal)) -> bool
+    (u64= (u64-and state (GoapGoal-mask goal)) (GoapGoal-val goal)))
+
+  ;; True iff state satisfies all masked preconditions of act.
+  (def gp-action-applicable? ((state int) (act GoapAction)) -> bool
+    (u64= (u64-and state (GoapAction-pre-mask act)) (GoapAction-pre-val act)))
+
+  ;; Applies act's del-mask and add-mask to state.
+  (def gp-apply-action ((state int) (act GoapAction)) -> int
+    (u64-or (u64-and state (u64-not (GoapAction-del-mask act)))
+            (GoapAction-add-mask act)))
+
+  ;; ---- Fail-Closed Validation & Constructors ----
+
+  (def- check-cost ((c f64)) -> f64
+    (if (or (not (gp-finite? c)) (f64< c 0.0))
+      (error "goap: action cost must be finite and >= 0.0" c)
+      c))
+
+  (def- check-mask-val ((mask int) (val int) (who str)) -> bool
+    (if (u64= (u64-and val (u64-not mask)) (u64 0))
+      t
+      (error (cat "goap: " who " has value bits set outside mask") 0)))
+
+  (def- validate-action ((act GoapAction)) -> bool
+    (let* ((aid (GoapAction-action-id act))
+           (_ (if (fx< aid 0)
+                (error "goap: action-id must be >= 0" aid)
+                t))
+           (_ (check-mask-val (GoapAction-pre-mask act) (GoapAction-pre-val act) "pre-val"))
+           (_ (if (u64= (u64-and (GoapAction-add-mask act) (GoapAction-del-mask act)) (u64 0))
+                t
+                (error "goap: action add-mask and del-mask must be disjoint" aid)))
+           (_ (check-cost (GoapAction-cost act))))
+      t))
+
+  ;; Fail-closed GoapAction constructor.
+  (def gp-make-action ((action-id i64) (pre-mask int) (pre-val int)
+                       (add-mask int) (del-mask int) (cost f64)) -> GoapAction
+    (let* ((act (make-GoapAction action-id pre-mask pre-val add-mask del-mask cost))
+           (_ (validate-action act)))
+      act))
+
+  ;; Fail-closed GoapGoal constructor.
+  (def gp-make-goal ((mask int) (val int)) -> GoapGoal
+    (let ((_ (check-mask-val mask val "goal-val")))
+      (make-GoapGoal mask val)))
+
+  ;; Fail-closed GoapConfig constructor (1 <= max-depth <= 16, 1 <= max-expansions <= 512).
+  (def gp-make-config ((max-depth i64) (max-expansions i64)) -> GoapConfig
+    (cond
+      ((or (fx< max-depth 1) (fx> max-depth 16))
+       (error "goap: max-depth must be in [1, 16]" max-depth))
+      ((or (fx< max-expansions 1) (fx> max-expansions 512))
+       (error "goap: max-expansions must be in [1, 512]" max-expansions))
+      (t (make-GoapConfig max-depth max-expansions))))
+
+  ;; ---- Action Sorting (Deterministic Order by Lowest action-id) ----
+
+  (def- validate-actions-loop ((actions (vec GoapAction)) (i i64) (n i64)) -> bool
+    (if (fx>= i n)
+      t
+      (let ((_ (validate-action (at actions i))))
+        (validate-actions-loop actions (fx+ i 1) n))))
+
+  (def- copy-actions-loop ((src (vec GoapAction)) (i i64) (n i64)
+                           (dst (vec GoapAction))) -> (vec GoapAction)
+    (if (fx>= i n)
+      dst
+      (copy-actions-loop src (fx+ i 1) n (vec-set dst i (at src i)))))
+
+  (def- insert-shift-loop ((arr (vec GoapAction)) (j i64) (key GoapAction)
+                           (key-id i64)) -> (vec GoapAction)
+    (if (fx< j 0)
+      (vec-set arr 0 key)
+      (let ((aj (at arr j)))
+        (if (fx> (GoapAction-action-id aj) key-id)
+          (insert-shift-loop (vec-set arr (fx+ j 1) aj) (fx- j 1) key key-id)
+          (vec-set arr (fx+ j 1) key)))))
+
+  (def- sort-actions-loop ((arr (vec GoapAction)) (i i64) (n i64)) -> (vec GoapAction)
+    (if (fx>= i n)
+      arr
+      (let* ((key (at arr i))
+             (arr1 (insert-shift-loop arr (fx- i 1) key (GoapAction-action-id key))))
+        (sort-actions-loop arr1 (fx+ i 1) n))))
+
+  (def- check-unique-ids-loop ((arr (vec GoapAction)) (i i64) (n i64)) -> bool
+    (if (fx>= i n)
+      t
+      (let ((prev-id (GoapAction-action-id (at arr (fx- i 1))))
+            (cur-id (GoapAction-action-id (at arr i))))
+        (if (fx= prev-id cur-id)
+          (error "goap: duplicate action-id" cur-id)
+          (check-unique-ids-loop arr (fx+ i 1) n)))))
+
+  (def- prepare-actions ((actions (vec GoapAction))) -> (vec GoapAction)
+    (let ((n (len actions)))
+      (cond
+        ((fx> n 64) (error "goap: action count exceeds GP-MAX-ACTIONS (64)" n))
+        ((fx= n 0) actions)
+        (t
+         (let* ((_ (validate-actions-loop actions 0 n))
+                (copied (copy-actions-loop actions 0 n (vec-make n (at actions 0))))
+                (sorted (sort-actions-loop copied 1 n))
+                (_ (check-unique-ids-loop sorted 1 n)))
+           sorted)))))
+
+  ;; ---- Admissible Heuristic ----
+
+  (def- min-cpb-loop ((actions (vec GoapAction)) (i i64) (n i64)
+                      (found bool) (best f64)) -> f64
+    (if (fx>= i n)
+      (if found best 0.0)
+      (let* ((act (at actions i))
+             (changed (gp-popcount (u64-or (GoapAction-add-mask act) (GoapAction-del-mask act)))))
+        (if (fx= changed 0)
+          (min-cpb-loop actions (fx+ i 1) n found best)
+          (let ((rate (f64/ (GoapAction-cost act) (f64 changed))))
+            (if (or (not found) (f64< rate best))
+              (min-cpb-loop actions (fx+ i 1) n t rate)
+              (min-cpb-loop actions (fx+ i 1) n found best)))))))
+
+  ;; Minimum cost per changed bit across all effectful actions (0.0 if none).
+  (def gp-min-cost-per-bit ((actions (vec GoapAction))) -> f64
+    (let* ((n (len actions))
+           (_ (validate-actions-loop actions 0 n)))
+      (min-cpb-loop actions 0 n nil 0.0)))
+
+  ;; Admissible A* heuristic: popcount((state ^ goal.val) & goal.mask) * min-cpb.
+  (def gp-heuristic ((state int) (goal GoapGoal) (min-cpb f64)) -> f64
+    (let ((diff (u64-and (u64-xor state (GoapGoal-val goal)) (GoapGoal-mask goal))))
+      (f64* (f64 (gp-popcount diff)) min-cpb)))
+
+  ;; ---- Single Contiguous Linear !i64-vec Search Arena ----
+  ;;
+  ;; Header (indices 0..7):
+  ;;   0: pool-cap (power of 2)
+  ;;   1: pool-len
+  ;;   2: hlen (open min-heap size)
+  ;;   3: ht-cap (power of 2)
+  ;;   4: ht-len
+  ;;   5: pool-off (= 8)
+  ;;   6: heap-off (= 8 + pool-cap * 9)
+  ;;   7: ht-off   (= 8 + pool-cap * 10)
+  ;;
+  ;; Node pool entry `id` (stride 9 at pool-off + id*9):
+  ;;   +0: state-lo, +1: state-hi, +2: parent-id, +3: action-id, +4: depth
+  ;;   +5: g-lo, +6: g-hi, +7: f-lo, +8: f-hi
+  ;;
+  ;; Open min-heap entry `idx` at heap-off + idx: node-id
+  ;;
+  ;; Hash table slot `s` (stride 5 at ht-off + s*5):
+  ;;   +0: flags (0=empty, 1=open, 2=closed), +1: state-lo, +2: state-hi, +3: bg-lo, +4: bg-hi
+
+  (def- arena-make ((pool-cap i64) (ht-cap i64)) -> !i64-vec
+    (let* ((heap-off (fx+ 8 (fx* pool-cap 9)))
+           (ht-off (fx+ heap-off pool-cap))
+           (total (fx+ ht-off (fx* ht-cap 5)))
+           ((b0 !i64-vec) (i64-vec-make total 0))
+           ((b1 !i64-vec) (i64-vec-set b0 0 pool-cap))
+           ((b2 !i64-vec) (i64-vec-set b1 3 ht-cap))
+           ((b3 !i64-vec) (i64-vec-set b2 5 8))
+           ((b4 !i64-vec) (i64-vec-set b3 6 heap-off)))
+      (i64-vec-set b4 7 ht-off)))
+
+  (def- hash-state-slot ((lo i64) (hi i64) (mask i64)) -> i64
+    (let* ((h1 (fxxor lo (fx* hi 16777619)))
+           (h2 (fxxor h1 (fxshr h1 16))))
+      (fxand (fx* h2 2246822519) mask)))
+
+  (def- ht-find-slot ((buf &i64-vec) (ht-off i64) (lo i64) (hi i64)
+                      (slot i64) (mask i64)) -> i64
+    (let* ((base (fx+ ht-off (fx* slot 5)))
+           (fl (i64-vec-ref buf base)))
+      (cond
+        ((fx= fl 0) slot)
+        ((and (fx= (i64-vec-ref buf (fx+ base 1)) lo)
+              (fx= (i64-vec-ref buf (fx+ base 2)) hi))
+         slot)
+        (t (ht-find-slot buf ht-off lo hi (fxand (fx+ slot 1) mask) mask)))))
+
+  ;; Deterministic node ordering: smaller f, then larger g (smaller h), then lower action-id, then lower node-id.
+  (def- node-better? ((buf &i64-vec) (a i64) (b i64)) -> bool
+    (let* ((ba (fx+ 8 (fx* a 9)))
+           (bb (fx+ 8 (fx* b 9)))
+           (fa (buf-get-f64 buf (fx+ ba 7)))
+           (fb (buf-get-f64 buf (fx+ bb 7))))
+      (cond
+        ((f64< fa fb) t)
+        ((f64> fa fb) nil)
+        (t
+         (let ((ga (buf-get-f64 buf (fx+ ba 5)))
+               (gb (buf-get-f64 buf (fx+ bb 5))))
+           (cond
+             ((f64> ga gb) t)
+             ((f64< ga gb) nil)
+             (t
+              (let ((aa (i64-vec-ref buf (fx+ ba 3)))
+                    (ab (i64-vec-ref buf (fx+ bb 3))))
+                (if (fx= aa ab) (fx< a b) (fx< aa ab))))))))))
+
+  ;; In-place binary min-heap sift-up.
+  (def- heap-sift-up ((buf !i64-vec) (heap-off i64) (idx i64)) -> !i64-vec
+    (if (fx<= idx 0)
+      buf
+      (let* ((parent (fxshr (fx- idx 1) 1))
+             (cur-n (i64-vec-ref buf (fx+ heap-off idx)))
+             (par-n (i64-vec-ref buf (fx+ heap-off parent))))
+        (if (node-better? buf cur-n par-n)
+          (let* (((b1 !i64-vec) (i64-vec-set buf (fx+ heap-off idx) par-n))
+                 ((b2 !i64-vec) (i64-vec-set b1 (fx+ heap-off parent) cur-n)))
+            (heap-sift-up b2 heap-off parent))
+          buf))))
+
+  ;; In-place binary min-heap sift-down.
+  (def- heap-sift-down ((buf !i64-vec) (heap-off i64) (idx i64) (hlen i64)) -> !i64-vec
+    (let ((left (fx+ (fx* idx 2) 1))
+          (right (fx+ (fx* idx 2) 2)))
+      (if (fx>= left hlen)
+        buf
+        (let* ((cur-n (i64-vec-ref buf (fx+ heap-off idx)))
+               (l-n (i64-vec-ref buf (fx+ heap-off left)))
+               (best-idx (if (node-better? buf l-n cur-n) left idx))
+               (best-n (i64-vec-ref buf (fx+ heap-off best-idx)))
+               (best-idx2 (if (and (fx< right hlen)
+                                   (node-better? buf (i64-vec-ref buf (fx+ heap-off right)) best-n))
+                            right
+                            best-idx)))
+          (if (fx= best-idx2 idx)
+            buf
+            (let* ((swap-n (i64-vec-ref buf (fx+ heap-off best-idx2)))
+                   ((b1 !i64-vec) (i64-vec-set buf (fx+ heap-off idx) swap-n))
+                   ((b2 !i64-vec) (i64-vec-set b1 (fx+ heap-off best-idx2) cur-n)))
+              (heap-sift-down b2 heap-off best-idx2 hlen)))))))
+
+  ;; Reconstructs action sequence from goal node back to root.
+  (def- reconstruct-loop ((buf &i64-vec) (nid i64) (pos i64) (out !i64-vec)) -> i64-vec
+    (if (fx< pos 0)
+      out
+      (let* ((base (fx+ 8 (fx* nid 9)))
+             (aid (i64-vec-ref buf (fx+ base 3)))
+             (par (i64-vec-ref buf (fx+ base 2))))
+        (reconstruct-loop buf par (fx- pos 1) (i64-vec-set out pos aid)))))
+
+  ;; Arena growth helpers (copies pool + heap, rehashes hash table into larger !i64-vec).
+  (def- copy-slice-loop ((src &i64-vec) (src-off i64) (dst-off i64)
+                         (i i64) (n i64) (dst !i64-vec)) -> !i64-vec
+    (if (fx= i n)
+      dst
+      (copy-slice-loop src src-off dst-off (fx+ i 1) n
+                       (i64-vec-set dst (fx+ dst-off i) (i64-vec-ref src (fx+ src-off i))))))
+
+  (def- rehash-arena-loop ((old &i64-vec) (old-ht-off i64) (old-ht-cap i64) (slot i64)
+                           (new-ht-off i64) (new-mask i64) (dst !i64-vec)) -> !i64-vec
+    (if (fx= slot old-ht-cap)
+      dst
+      (let* ((obase (fx+ old-ht-off (fx* slot 5)))
+             (fl (i64-vec-ref old obase)))
+        (if (fx= fl 0)
+          (rehash-arena-loop old old-ht-off old-ht-cap (fx+ slot 1) new-ht-off new-mask dst)
+          (let* ((lo (i64-vec-ref old (fx+ obase 1)))
+                 (hi (i64-vec-ref old (fx+ obase 2)))
+                 (bgl (i64-vec-ref old (fx+ obase 3)))
+                 (bgh (i64-vec-ref old (fx+ obase 4)))
+                 (nslot (ht-find-slot dst new-ht-off lo hi (hash-state-slot lo hi new-mask) new-mask))
+                 (nbase (fx+ new-ht-off (fx* nslot 5)))
+                 ((d1 !i64-vec) (i64-vec-set dst nbase fl))
+                 ((d2 !i64-vec) (i64-vec-set d1 (fx+ nbase 1) lo))
+                 ((d3 !i64-vec) (i64-vec-set d2 (fx+ nbase 2) hi))
+                 ((d4 !i64-vec) (i64-vec-set d3 (fx+ nbase 3) bgl))
+                 ((d5 !i64-vec) (i64-vec-set d4 (fx+ nbase 4) bgh)))
+            (rehash-arena-loop old old-ht-off old-ht-cap (fx+ slot 1) new-ht-off new-mask d5))))))
+
+  (def- arena-grow ((old &i64-vec) (new-pool-cap i64) (new-ht-cap i64)) -> !i64-vec
+    (let* ((pool-len (i64-vec-ref old 1))
+           (hlen (i64-vec-ref old 2))
+           (old-ht-cap (i64-vec-ref old 3))
+           (ht-len (i64-vec-ref old 4))
+           (old-heap-off (i64-vec-ref old 6))
+           (old-ht-off (i64-vec-ref old 7))
+           ((b0 !i64-vec) (arena-make new-pool-cap new-ht-cap))
+           (new-heap-off (i64-vec-ref b0 6))
+           (new-ht-off (i64-vec-ref b0 7))
+           ((b1 !i64-vec) (i64-vec-set b0 1 pool-len))
+           ((b2 !i64-vec) (i64-vec-set b1 2 hlen))
+           ((b3 !i64-vec) (i64-vec-set b2 4 ht-len))
+           ((b4 !i64-vec) (copy-slice-loop old 8 8 0 (fx* pool-len 9) b3))
+           ((b5 !i64-vec) (copy-slice-loop old old-heap-off new-heap-off 0 hlen b4)))
+      (rehash-arena-loop old old-ht-off old-ht-cap 0 new-ht-off (fx- new-ht-cap 1) b5)))
+
+  ;; ---- A* Successor Expansion & Main Loop ----
+
+  (def- expand-actions ((actions (vec GoapAction)) (ai i64) (n-act i64)
+                        (cur-id i64) (cur-state int) (cur-g f64) (cur-depth i64)
+                        (max-depth i64) (goal GoapGoal) (min-cpb f64)
+                        (buf !i64-vec)) -> !i64-vec
+    (if (fx>= ai n-act)
+      buf
+      (let ((act (at actions ai)))
+        (if (not (gp-action-applicable? cur-state act))
+          (expand-actions actions (fx+ ai 1) n-act cur-id cur-state cur-g cur-depth
+                          max-depth goal min-cpb buf)
+          (let* ((ns (gp-apply-action cur-state act))
+                 (nd (fx+ cur-depth 1)))
+            (if (or (u64= ns cur-state)
+                    (and (fx= nd max-depth) (not (gp-goal-satisfied? ns goal))))
+              (expand-actions actions (fx+ ai 1) n-act cur-id cur-state cur-g cur-depth
+                              max-depth goal min-cpb buf)
+              (let* ((ng (f64+ cur-g (GoapAction-cost act)))
+                     (nlo (u64-lo ns))
+                     (nhi (u64-hi ns))
+                     (ht-cap (i64-vec-ref buf 3))
+                     (ht-off (i64-vec-ref buf 7))
+                     (hmask (fx- ht-cap 1))
+                     (slot (ht-find-slot buf ht-off nlo nhi (hash-state-slot nlo nhi hmask) hmask))
+                     (sbase (fx+ ht-off (fx* slot 5)))
+                     (fl (i64-vec-ref buf sbase))
+                     (improve (or (fx= fl 0) (f64< ng (buf-get-f64 buf (fx+ sbase 3))))))
+                (if (not improve)
+                  (expand-actions actions (fx+ ai 1) n-act cur-id cur-state cur-g cur-depth
+                                  max-depth goal min-cpb buf)
+                  (let* ((pool-cap (i64-vec-ref buf 0))
+                         (pool-len (i64-vec-ref buf 1))
+                         (ht-len (i64-vec-ref buf 4))
+                         (need-pool (fx>= pool-len pool-cap))
+                         (need-ht (and (fx= fl 0) (fx>= (fx* (fx+ ht-len 1) 2) ht-cap)))
+                         ((b1 !i64-vec) (if (or need-pool need-ht)
+                                          (arena-grow buf
+                                                      (if need-pool (fx* pool-cap 2) pool-cap)
+                                                      (if need-ht (fx* ht-cap 2) ht-cap))
+                                          buf))
+                         (ht-cap2 (i64-vec-ref b1 3))
+                         (ht-off2 (i64-vec-ref b1 7))
+                         (hmask2 (fx- ht-cap2 1))
+                         (slot2 (if need-ht
+                                  (ht-find-slot b1 ht-off2 nlo nhi (hash-state-slot nlo nhi hmask2) hmask2)
+                                  slot))
+                         (sbase2 (fx+ ht-off2 (fx* slot2 5)))
+                         (ht-len2 (if (fx= fl 0) (fx+ ht-len 1) ht-len))
+                         ((b2 !i64-vec) (i64-vec-set b1 4 ht-len2))
+                         ((b3 !i64-vec) (i64-vec-set b2 sbase2 1))
+                         ((b4 !i64-vec) (i64-vec-set b3 (fx+ sbase2 1) nlo))
+                         ((b5 !i64-vec) (i64-vec-set b4 (fx+ sbase2 2) nhi))
+                         ((b6 !i64-vec) (buf-set-f64 b5 (fx+ sbase2 3) ng))
+                         ;; Append node to pool & push to open min-heap
+                         (nid pool-len)
+                         (pbase (fx+ 8 (fx* nid 9)))
+                         (nf (f64+ ng (gp-heuristic ns goal min-cpb)))
+                         (hlen (i64-vec-ref b6 2))
+                         (heap-off (i64-vec-ref b6 6))
+                         ((b7 !i64-vec) (i64-vec-set b6 1 (fx+ pool-len 1)))
+                         ((b8 !i64-vec) (i64-vec-set b7 2 (fx+ hlen 1)))
+                         ((b9 !i64-vec) (i64-vec-set b8 pbase nlo))
+                         ((b10 !i64-vec) (i64-vec-set b9 (fx+ pbase 1) nhi))
+                         ((b11 !i64-vec) (i64-vec-set b10 (fx+ pbase 2) cur-id))
+                         ((b12 !i64-vec) (i64-vec-set b11 (fx+ pbase 3) (GoapAction-action-id act)))
+                         ((b13 !i64-vec) (i64-vec-set b12 (fx+ pbase 4) nd))
+                         ((b14 !i64-vec) (buf-set-f64 b13 (fx+ pbase 5) ng))
+                         ((b15 !i64-vec) (buf-set-f64 b14 (fx+ pbase 7) nf))
+                         ((b16 !i64-vec) (i64-vec-set b15 (fx+ heap-off hlen) nid))
+                         ((b17 !i64-vec) (heap-sift-up b16 heap-off hlen)))
+                    (expand-actions actions (fx+ ai 1) n-act cur-id cur-state cur-g cur-depth
+                                    max-depth goal min-cpb b17))))))))))
+
+  (def- astar-loop ((actions (vec GoapAction)) (n-act i64) (goal GoapGoal)
+                    (min-cpb f64) (max-depth i64) (max-exp i64) (expansions i64)
+                    (buf !i64-vec) (init-state int)) -> PlanResult
+    (let ((hlen (i64-vec-ref buf 2)))
+      (if (fx= hlen 0)
+        (make-PlanResult (PlanNotFound) (i64-vec-make 0 0) 0.0 expansions init-state)
+        (let* ((heap-off (i64-vec-ref buf 6))
+               (nid (i64-vec-ref buf heap-off))
+               (hlen1 (fx- hlen 1))
+               (last-n (i64-vec-ref buf (fx+ heap-off hlen1)))
+               ((b1 !i64-vec) (i64-vec-set buf 2 hlen1))
+               ((b2 !i64-vec) (if (fx= hlen1 0)
+                                b1
+                                (heap-sift-down (i64-vec-set b1 heap-off last-n) heap-off 0 hlen1)))
+               (pbase (fx+ 8 (fx* nid 9)))
+               (lo (i64-vec-ref b2 pbase))
+               (hi (i64-vec-ref b2 (fx+ pbase 1)))
+               (depth (i64-vec-ref b2 (fx+ pbase 4)))
+               (g (buf-get-f64 b2 (fx+ pbase 5)))
+               (ht-cap (i64-vec-ref b2 3))
+               (ht-off (i64-vec-ref b2 7))
+               (hmask (fx- ht-cap 1))
+               (slot (ht-find-slot b2 ht-off lo hi (hash-state-slot lo hi hmask) hmask))
+               (sbase (fx+ ht-off (fx* slot 5)))
+               (fl (i64-vec-ref b2 sbase)))
+          ;; Skip stale heap entries (consistent heuristic => optimal copy always closes state first)
+          (if (fx= fl 2)
+            (astar-loop actions n-act goal min-cpb max-depth max-exp expansions b2 init-state)
+            (let ((state (u64-join lo hi)))
+              (cond
+                ((gp-goal-satisfied? state goal)
+                 (let ((path (reconstruct-loop b2 nid (fx- depth 1) (i64-vec-make depth 0))))
+                   (make-PlanResult (PlanFound) path g expansions state)))
+                ((fx>= expansions max-exp)
+                 (make-PlanResult (PlanBudgetExceeded) (i64-vec-make 0 0) 0.0 expansions init-state))
+                (t
+                 (let* (((b3 !i64-vec) (i64-vec-set b2 sbase 2))
+                        ((b4 !i64-vec) (expand-actions actions 0 n-act nid state g depth
+                                                       max-depth goal min-cpb b3)))
+                   (astar-loop actions n-act goal min-cpb max-depth max-exp (fx+ expansions 1)
+                               b4 init-state))))))))))
+
+  ;; ---- Main Planner Entrypoint ----
+
+  ;; Deterministic bounded A* GOAP planner over u64 world states.
+  (def gp-plan ((init-state int) (goal GoapGoal)
+                (actions (vec GoapAction)) (cfg GoapConfig)) -> PlanResult
+    (let* ((_ (check-mask-val (GoapGoal-mask goal) (GoapGoal-val goal) "goal-val"))
+           (_ (gp-make-config (GoapConfig-max-depth cfg) (GoapConfig-max-expansions cfg)))
+           (sorted (prepare-actions actions))
+           (n-act (len sorted)))
+      (cond
+        ((gp-goal-satisfied? init-state goal)
+         (make-PlanResult (PlanAlreadySatisfied) (i64-vec-make 0 0) 0.0 0 init-state))
+        ((fx= n-act 0)
+         (make-PlanResult (PlanNotFound) (i64-vec-make 0 0) 0.0 0 init-state))
+        (t
+         (let* ((min-cpb (min-cpb-loop sorted 0 n-act nil 0.0))
+                (lo (u64-lo init-state))
+                (hi (u64-hi init-state))
+                (h0 (gp-heuristic init-state goal min-cpb))
+                ((b0 !i64-vec) (arena-make 256 512))
+                (heap-off (i64-vec-ref b0 6))
+                (ht-off (i64-vec-ref b0 7))
+                (slot0 (hash-state-slot lo hi 511))
+                (sbase0 (fx+ ht-off (fx* slot0 5)))
+                ((b1 !i64-vec) (i64-vec-set b0 1 1))
+                ((b2 !i64-vec) (i64-vec-set b1 2 1))
+                ((b3 !i64-vec) (i64-vec-set b2 4 1))
+                ;; Root node 0 at offset 8
+                ((b4 !i64-vec) (i64-vec-set b3 8 lo))
+                ((b5 !i64-vec) (i64-vec-set b4 9 hi))
+                ((b6 !i64-vec) (i64-vec-set b5 10 -1))
+                ((b7 !i64-vec) (i64-vec-set b6 11 -1))
+                ((b8 !i64-vec) (i64-vec-set b7 12 0))
+                ((b9 !i64-vec) (buf-set-f64 b8 13 0.0))
+                ((b10 !i64-vec) (buf-set-f64 b9 15 h0))
+                ;; Heap[0] = 0
+                ((b11 !i64-vec) (i64-vec-set b10 heap-off 0))
+                ;; Hash table root entry
+                ((b12 !i64-vec) (i64-vec-set b11 sbase0 1))
+                ((b13 !i64-vec) (i64-vec-set b12 (fx+ sbase0 1) lo))
+                ((b14 !i64-vec) (i64-vec-set b13 (fx+ sbase0 2) hi))
+                ((b15 !i64-vec) (buf-set-f64 b14 (fx+ sbase0 3) 0.0)))
+           (astar-loop sorted n-act goal min-cpb
+                       (GoapConfig-max-depth cfg) (GoapConfig-max-expansions cfg) 0
+                       b15 init-state)))))))

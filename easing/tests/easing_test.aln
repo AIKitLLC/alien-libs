@@ -1,0 +1,36 @@
+;;; tests/easing_test.aln -- Curves against their polynomials, over the whole range.
+(import easing :as x)
+
+(def- eq-i ((name str) (got i64) (want i64)) -> i64 !io
+  (if (fx= got want) 0 (progn (print (cat "FAIL " name ": got " (str got) " want " (str want))) 1)))
+(def- yes ((name str) (ok bool)) -> i64 !io
+  (if ok 0 (progn (print (cat "FAIL " name)) 1)))
+(def- sum-list ((xs (list i64)) (acc i64)) -> i64
+  (if (null xs) acc (sum-list (cdr xs) (fx+ acc (car xs)))))
+(def- finish ((suite str) (xs (list i64))) -> i64 !io
+  (let ((bad (sum-list xs 0)))
+    (if (fx= bad 0) (progn (print (cat "[PASS] " suite)) 0)
+      (progn (print (cat "[FAIL] " suite ": " (str bad) " failed")) 1))))
+
+(def- eases ((v i64) (acc i64)) -> i64 (if (fx> v 65536) acc (eases (fx+ v 257) (fxmod (fx+ (fx* acc 131) (x/ease v)) 1000000007))))
+(def- swings ((v i64) (acc i64)) -> i64 (if (fx> v 65536) acc (swings (fx+ v 257) (fxmod (fx+ (fx* acc 131) (x/swing v)) 1000000007))))
+(def- rising ((v i64) (last i64)) -> bool (cond ((fx> v 65536) t) ((fx< (x/ease v) (fx- last 2)) nil) (t (rising (fx+ v 64) (x/ease v)))))
+(def xa-cli-main () -> i64 (!io)
+  (finish "easing" (list
+    (eq-i "ease" (eases 0 0) 806611675)
+    (eq-i "swing" (swings 0 0) 217727908)
+    (eq-i "ease ends" (fx+ (x/ease 0) (x/ease 65536)) 65536)
+    (eq-i "swing ends" (fx+ (x/swing 0) (x/swing 65536)) 65536)
+    (eq-i "swing half" (x/swing 32768) 32768)
+    (yes "ease only rises, within rounding" (rising 0 0))
+    (eq-i "before" (x/progress 5 10 10) 0)
+    (eq-i "after" (x/progress 99 10 10) 65536)
+    (eq-i "quarter" (x/progress 200 100 400) 16384)
+    (eq-i "last step" (x/progress 499 100 400) 65372)
+    (eq-i "mix" (x/mix 100 300 16384) 150)
+    (eq-i "mix down" (x/mix 300 100 16384) 250)
+    (eq-i "scale" (x/q16 1000 49152) 750)
+    (eq-i "between" (x/between -350 125025 16384) 30993)
+    (eq-i "between large" (x/between 0 900000000000000 32768) 450000000000000)
+    (eq-i "between down" (x/between 1000000 1 65536) 1)
+    (eq-i "between odd" (x/between 5 70000 40000) 42726))))

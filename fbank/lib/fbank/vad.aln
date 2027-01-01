@@ -1,0 +1,110 @@
+;;; lib/fbank/vad.aln -- VAD energy prefilter and Silero hysteresis timestamping.
+;;; Pure (--strict-types --caps none) helpers for speech segment extraction.
+
+(module fbank.vad
+  (export
+    VadSeg make-vadseg vadseg-p vadseg-start-sample vadseg-end-sample vadseg-max-prob
+    VadDspCfg make-vaddspcfg vaddspcfg-p
+    vaddspcfg-vad-on vaddspcfg-vad-off vaddspcfg-min-speech-chunks vaddspcfg-min-sil-chunks
+    vaddspcfg-pre-pad-chunks vaddspcfg-post-pad-chunks
+    vad-dsp-default-cfg energy-prefilter-rms vad-probs-to-segments)
+
+  (import result :as res)
+  (import num.dsp :as nd)
+
+  ;; Contiguous detected speech segment in sample indices [start-sample, end-sample).
+  (struct VadSeg (start-sample i64) (end-sample i64) (max-prob f64))
+
+  ;; Hysteresis and chunk-padding parameters for turning VAD probabilities into timestamps.
+  (struct VadDspCfg
+    (vad-on f64)
+    (vad-off f64)
+    (min-speech-chunks i64)
+    (min-sil-chunks i64)
+    (pre-pad-chunks i64)
+    (post-pad-chunks i64))
+
+  ;; Default Silero VAD hysteresis (512-sample chunks at 16 kHz).
+  (def vad-dsp-default-cfg () -> VadDspCfg
+    (make-vaddspcfg 0.5 0.35 8 4 6 6))
+
+  ;; Copies a clamped PCM slice into an f64-vec for num.dsp/dsp-rms evaluation.
+  (def- copy-slice-f64 ((pcm f32-vec) (off i64) (dst !f64-vec) (i i64) (cnt i64)) -> f64-vec
+    (if (fx>= i cnt) dst
+      (copy-slice-f64 pcm off (f64-vec-set dst i (f32-vec-ref pcm (fx+ off i))) (fx+ i 1) cnt)))
+
+  ;; Computes window RMS energy reusing num.dsp/dsp-rms; returns 0.0 on empty or invalid slices.
+  (def energy-prefilter-rms ((pcm f32-vec) (off i64) (win-len i64)) -> f64
+    (ensures (not (f64< result 0.0)))
+    (let ((n (f32-vec-len pcm)))
+      (if (or (fx< off 0) (fx<= win-len 0) (fx>= off n))
+        0.0
+        (let* ((rem (fx- n off))
+               (cnt (if (fx< win-len rem) win-len rem))
+               (slice (copy-slice-f64 pcm off (f64-vec-make cnt 0.0) 0 cnt)))
+          (match (nd/dsp-rms slice)
+            ((res/Ok v) v)
+            ((res/Err _) 0.0))))))
+
+  ;; Appends one padded raw segment, merging with the previous segment when intervals overlap or touch.
+  (def- merge-seg ((out (vec VadSeg)) (s-samp i64) (e-samp i64) (mp f64)) -> (vec VadSeg)
+    (requires (and (>= s-samp 0) (> e-samp s-samp)))
+    (ensures (>= (vec-len result) (vec-len out)))
+    (let ((n (vec-len out)))
+      (if (fx= n 0)
+        (vec-push out (make-vadseg s-samp e-samp mp))
+        (let ((prev (vec-ref out (fx- n 1))))
+          (if (fx<= s-samp (vadseg-end-sample prev))
+            (let* ((ne (if (fx> e-samp (vadseg-end-sample prev)) e-samp (vadseg-end-sample prev)))
+                   (nm (if (f64> mp (vadseg-max-prob prev)) mp (vadseg-max-prob prev))))
+              (vec-set out (fx- n 1) (make-vadseg (vadseg-start-sample prev) ne nm)))
+            (vec-push out (make-vadseg s-samp e-samp mp)))))))
+
+  ;; Pads a chunk-indexed segment [s, e) with pre/post chunks, clamps to total samples, and merges.
+  (def- emit-padded ((out (vec VadSeg)) (s i64) (e i64) (mp f64)
+                     (cfg VadDspCfg) (chunk-len i64) (total-samples i64)) -> (vec VadSeg)
+    (let* ((pre (if (fx> (vaddspcfg-pre-pad-chunks cfg) 0) (vaddspcfg-pre-pad-chunks cfg) 0))
+           (post (if (fx> (vaddspcfg-post-pad-chunks cfg) 0) (vaddspcfg-post-pad-chunks cfg) 0))
+           (s0 (fx* (fx- s pre) chunk-len))
+           (e0 (fx* (fx+ e post) chunk-len))
+           (ps (if (fx< s0 0) 0 s0))
+           (pe (if (fx> e0 total-samples) total-samples e0)))
+      (if (fx<= pe ps) out (merge-seg out ps pe mp))))
+
+  ;; Scans chunk probabilities with on/off hysteresis, min-speech filtering, and silence closing.
+  (def- vad-scan ((probs f32-vec) (n i64) (idx i64) (cfg VadDspCfg) (chunk-len i64)
+                  (start i64) (quiet i64) (mp f64) (out (vec VadSeg))) -> (vec VadSeg)
+    (let* ((min-sp (if (fx> (vaddspcfg-min-speech-chunks cfg) 0) (vaddspcfg-min-speech-chunks cfg) 0))
+           (min-sil (if (fx> (vaddspcfg-min-sil-chunks cfg) 1) (vaddspcfg-min-sil-chunks cfg) 1))
+           (total (fx* n chunk-len)))
+      (if (fx>= idx n)
+        (if (fx< start 0)
+          out
+          (let ((e (if (fx>= quiet 0) quiet n)))
+            (if (fx>= (fx- e start) min-sp)
+              (emit-padded out start e mp cfg chunk-len total)
+              out)))
+        (let ((p (f32-vec-ref probs idx)))
+          (cond
+            ((fx< start 0)
+             (if (f64> p (vaddspcfg-vad-on cfg))
+               (vad-scan probs n (fx+ idx 1) cfg chunk-len idx -1 p out)
+               (vad-scan probs n (fx+ idx 1) cfg chunk-len -1 -1 0.0 out)))
+            ((f64> p (vaddspcfg-vad-off cfg))
+             (let ((nmp (if (f64> p mp) p mp)))
+               (vad-scan probs n (fx+ idx 1) cfg chunk-len start -1 nmp out)))
+            (t (let* ((q (if (fx>= quiet 0) quiet idx)))
+                 (if (fx>= (fx- (fx+ idx 1) q) min-sil)
+                   (let ((out1 (if (fx>= (fx- q start) min-sp)
+                                 (emit-padded out start q mp cfg chunk-len total)
+                                 out)))
+                     (vad-scan probs n (fx+ idx 1) cfg chunk-len -1 -1 0.0 out1))
+                   (vad-scan probs n (fx+ idx 1) cfg chunk-len start q mp out)))))))))
+
+  ;; Converts per-chunk VAD probabilities into padded, merged sample-range speech segments.
+  (def vad-probs-to-segments ((probs f32-vec) (cfg VadDspCfg) (chunk-len i64)) -> (vec VadSeg)
+    (ensures (<= (vec-len result) (f32-vec-len probs)))
+    (let ((n (f32-vec-len probs)))
+      (if (or (fx<= n 0) (fx<= chunk-len 0))
+        (vec)
+        (vad-scan probs n 0 cfg chunk-len -1 -1 0.0 (vec))))))

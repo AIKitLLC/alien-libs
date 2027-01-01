@@ -7,6 +7,7 @@ own.
 |---|---|---|
 | [`flowmatch/`](flowmatch/) | `alien-flowmatch` | Flow-matching schedule for few-step image models |
 | [`membudget/`](membudget/) | `alien-membudget` | Will a model fit in memory, and how fast can it run at best |
+| [`pitcore/`](pitcore/) | `alien-pitcore` | PITest-style S-expression mutation testing engine core |
 | [`redact/`](redact/) | `alien-redact` | Masks credentials and personal data in free text |
 | [`rope/`](rope/) | `alien-rope` | Rotary position tables for text and pictures |
 | [`safetensors/`](safetensors/) | `alien-safetensors` | SafeTensors index reader, float decoder and writer |

@@ -25,6 +25,60 @@
   (let* (((w !i32-vec) (x/bits-finish v 16)) (over (i32-vec-ref w (x/S-OVER))) (n (i32-vec-ref w (x/S-NBYTES))))
     (if (fx= over 0) (cat (str n) " " (str (sum-cells-of w 16 80 0))) "OVERFLOW")))
 (def- after ((v !i32-vec)) -> i64 (i32-vec-ref v 18))
+
+;; Reference 1-bit-at-a-time emitter (never shifts by > 1 bit).
+(def- put-bits-1 ((v !i32-vec) (n i64) (val i64)) -> !i32-vec
+  (if (fx<= n 0) v
+    (let ((b (fxand (fxshr val (fx- n 1)) 1)))
+      (put-bits-1 (x/put-bits v 1 b) (fx- n 1) val))))
+
+(def- mask-n ((n i64)) -> i64
+  (if (fx<= n 0) 0 (fx- (fxshl 1 n) 1)))
+
+(def- wide-one ((p i64) (vp i64) (w i64) (vw i64)) -> i64
+  (let ((got (done (x/put-bits (x/put-bits (fresh 100) p vp) w vw)))
+        (want (done (put-bits-1 (put-bits-1 (fresh 100) p vp) w vw))))
+    (if (equal got want) 0 1)))
+
+(def- wide-widths ((p i64) (w i64) (bad i64)) -> i64
+  (if (fx> w 32) bad
+    (let* ((mp (mask-n p))
+           (mw (mask-n w))
+           (msb-p (if (fx> p 0) (fxor (fxshl 1 (fx- p 1)) 1) 0))
+           (msb-w (fxor (fxshl 1 (fx- w 1)) 1))
+           (e1 (wide-one p msb-p w msb-w))
+           (e2 (wide-one p (fxand 2863311530 mp) w (fxand 1431655765 mw)))
+           (e3 (wide-one p mp w mw)))
+      (wide-widths p (fx+ w 1) (fx+ bad (fx+ e1 (fx+ e2 e3)))))))
+
+(def- wide-all ((p i64) (bad i64)) -> i64
+  (if (fx> p 31) bad (wide-all (fx+ p 1) (wide-widths p 25 bad))))
+
+(def- bit-len-ref ((x i64) (c i64)) -> i64
+  (if (fx= x 0) c (bit-len-ref (fxshr x 1) (fx+ c 1))))
+
+(def- ue-ref ((v !i32-vec) (val i64)) -> !i32-vec
+  (let* ((k (fx+ val 1))
+         (n (bit-len-ref k 0)))
+    (put-bits-1 (put-bits-1 v (fx- n 1) 0) n k)))
+
+(def- se-ref ((v !i32-vec) (val i64)) -> !i32-vec
+  (ue-ref v (if (fx> val 0) (fx- (fx* 2 val) 1) (fx* -2 val))))
+
+(def- ue-wide-ok? ((p i64) (val i64)) -> i64
+  (let ((got (done (x/put-ue (x/put-bits (fresh 100) p (mask-n p)) val)))
+        (want (done (ue-ref (put-bits-1 (fresh 100) p (mask-n p)) val))))
+    (if (equal got want) 0 1)))
+
+(def- se-wide-ok? ((p i64) (val i64)) -> i64
+  (let ((got (done (x/put-se (x/put-bits (fresh 100) p (mask-n p)) val)))
+        (want (done (se-ref (put-bits-1 (fresh 100) p (mask-n p)) val))))
+    (if (equal got want) 0 1)))
+
+(def- exact-31-32-word () -> i64
+  (let (((w !i32-vec) (x/put-bits (x/put-bits (fresh 100) 31 1073741824) 32 0)))
+    (if (fx= (i32-vec-ref w (x/S-OVER)) 0) (i32-vec-ref w 16) 0)))
+
 (def xa-cli-main () -> i64 (!io)
   (finish "bitwriter" (list
     (eq-s "raw bits" (done (raws (fresh 100) (list 13 703 23 8382161 19 206688 13 3957 10 808 4 3 21 1718190 2 3 13 1814 9 411 5 15 21 1695612 3 5 18 186020 21 668558 19 441413 16 46192 10 172 1 1 13 674 24 6050612 22 1925581 23 4102233 10 14 6 45 18 58852 1 1 4 7 7 102 10 652 4 0 1 1 7 45 2 3 4 13 10 458 10 396 21 1535171 21 1298993 14 10574 20 128079 16 16969 10 311 23 6732685 24 959876 22 852048 8 253 2 0 19 181109 13 3382 19 71597 19 226287 16 15663 23 2480405 6 52 6 9 21 1238654 1 0 23 2324542 6 15))) "97 581374810")
@@ -66,4 +120,10 @@
     (eq-s "ends after 33 bits" (done (ones (fresh 100) 33 0)) "5 562167290")
     (eq-s "two words fill two words" (sub (done (ones (fresh 18) 63 0)) 0 2) "8 ")
     (eq-s "one bit more overflows" (done (ones (fresh 18) 64 0)) "OVERFLOW")
-    (eq-i "nothing is written past the end" (after (ones (fresh 18) 100 0)) 0))))
+    (eq-i "nothing is written past the end" (after (ones (fresh 18) 100 0)) 0)
+    (eq-i "31 pending + 32-bit zero emits 0x80000000" (exact-31-32-word) -2147483648)
+    (eq-i "all widths 25..32 across all pending 0..31 (768 cases)" (wide-all 0 0) 0)
+    (eq-i "put-ue 31-bit at pending 30" (ue-wide-ok? 30 1073741823) 0)
+    (eq-i "put-ue 32-bit at pending 31" (ue-wide-ok? 31 2147483646) 0)
+    (eq-i "put-se +31-bit at pending 31" (se-wide-ok? 31 536870912) 0)
+    (eq-i "put-se -31-bit at pending 31" (se-wide-ok? 31 -536870912) 0))))

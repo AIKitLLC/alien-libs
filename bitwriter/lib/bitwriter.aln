@@ -13,9 +13,11 @@
   (def bits-reset ((st !i32-vec) (first i64) (end i64)) -> !i32-vec
     (i32-vec-set (i32-vec-set (i32-vec-set (i32-vec-set (i32-vec-set st 0 0) 1 0) 2 first) 3 end) 4 0))
 
-  ;; Append the low n bits of v, 0 <= n <= 32. A full buffer sets the overflow cell instead of writing.
-  (def put-bits ((st !i32-vec) (n i64) (v i64)) -> !i32-vec
-    (let* ((acc (fxor (fxshl (fxand (i32-vec-ref st 0) 4294967295) n) v))
+  ;; Append the low n bits of v for 1 <= n <= 16. With pending <= 31, (pending + n) <= 47 bits,
+  ;; staying strictly inside 61-bit signed fixnum range with zero wraparound.
+  (def- put-bits-small ((st !i32-vec) (n i64) (v i64)) -> !i32-vec
+    (let* ((mask (fx- (fxshl 1 n) 1))
+           (acc (fxor (fxshl (fxand (i32-vec-ref st 0) 4294967295) n) (fxand v mask)))
            (nb (fx+ (i32-vec-ref st 1) n)))
       (if (fx< nb 32)
         (i32-vec-set (i32-vec-set st 0 (to-i32 acc)) 1 nb)
@@ -28,6 +30,16 @@
           (if (fx>= at end)
             (i32-vec-set b 4 1)
             (i32-vec-set (i32-vec-set b at word) 2 (fx+ at 1)))))))
+
+  ;; Append the low n bits of v, 0 <= n <= 32. Writes wider than 16 bits are split so pending + n
+  ;; never exceeds 47 bits. A full buffer sets the overflow cell instead of writing.
+  (def put-bits ((st !i32-vec) (n i64) (v i64)) -> !i32-vec
+    (cond
+      ((fx<= n 0) st)
+      ((fx> n 16)
+       (let ((lo (fx- n 16)))
+         (put-bits (put-bits-small st 16 (fxshr v lo)) lo (fxand v (fx- (fxshl 1 lo) 1)))))
+      (t (put-bits-small st n v))))
 
   (def- bit-len ((v i64) (n i64)) -> i64
     (if (fx= v 0) n (bit-len (fxshr v 1) (fx+ n 1))))

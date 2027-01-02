@@ -10,8 +10,9 @@ Passive docs drift and external ADE agents miss canonical invariants (`WHY First
 
 - `ade/mcp/server.mjs` — Zero-dependency Node.js (`>=18`) stdio MCP server (JSON-RPC 2.0):
   - Mandatory `instructions` referencing `AIKitLLC/lumilink-be#8033`
-  - Read-only MCP Resource `studio://principles/core` with deterministic hash change detection
-  - Tools: `alien_get_started`, `coreprinciples_score`, `coreprinciples_audit`, `alien_list_packages`, `alien_run_leaf`
+  - Read-only MCP Resources: `studio://principles/core` (hash change detection) and `studio://registry/index` (live Pure-Alien `regcheck` + `registry/alien_abi.json` ABI pin)
+  - Tools: `alien_get_started`, `coreprinciples_score`, `coreprinciples_audit`, `alien_list_packages`, `alien_run_leaf`, `alien_libs.registry.list`, `alien_libs.registry.inspect`
+- `ade/bootstrap.mjs` — 1-command Cross-ADE setup & diagnostics CLI (`node ade/bootstrap.mjs --client antigravity|claude-code|codex|gemini-cli|cursor|all`)
 - `ade/mcp/coreprinciples_cli.aln` — Thin Pure-Alien CLI adapter bridging `coreprinciples/lib/coreprinciples.aln` to JSON stdout
 - `ade/configs/` — Drop-in stdio + HTTP MCP v2 configs (env-var parameterized, zero hardcoded paths):
   - `antigravity.mcp.json`
@@ -25,9 +26,9 @@ Passive docs drift and external ADE agents miss canonical invariants (`WHY First
   - `aikit-creative-stack/SKILL.md`
 - `ade/smoke-test.mjs` — 1-command end-to-end verification (config parsing, leak hygiene, skill frontmatter, live stdio MCP handshake)
 
-## 1-Command Verification
+## 1-Command Verification & Bootstrap
 
 ```bash
 export ALIEN_LIBS_DIR="$PWD"
-make -C coreprinciples test && node ade/smoke-test.mjs
+node ade/bootstrap.mjs --verify && node registry/verify_registry.mjs && node ade/smoke-test.mjs
 ```

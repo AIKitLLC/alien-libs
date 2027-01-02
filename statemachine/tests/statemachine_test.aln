@@ -1,0 +1,250 @@
+;;; alien/lib/statemachine/pit_statemachine_test.aln -- Deterministic PIT mutation-killing tests for statemachine.aln
+;;; Run under both default GC and --gc-size 65536.
+
+(import statemachine :as sm)
+
+(def- fail ((msg str)) -> i64 !io
+  (print (cat "FAIL: " (cat msg "\n")))
+  (error msg)
+  1)
+
+(def- assert-true ((ok bool) (msg str)) -> i64 !io
+  (if ok 0 (fail msg)))
+
+(def- assert-eq ((got i64) (want i64) (msg str)) -> i64 !io
+  (if (fx= got want)
+    0
+    (fail (cat msg (cat " got=" (cat (str got) (cat " want=" (str want))))))))
+
+(def- push-i32-le ((sb !strbuf) (v i64)) -> !strbuf
+  (let ((u (if (fx< v 0) (fx+ v 4294967296) v)))
+    (strbuf-push-byte!
+      (strbuf-push-byte!
+        (strbuf-push-byte!
+          (strbuf-push-byte! sb (fxand u 255))
+          (fxand (fxshr u 8) 255))
+        (fxand (fxshr u 16) 255))
+      (fxand (fxshr u 24) 255))))
+
+(def- pack-inputs-loop ((xs (list i64)) (sb !strbuf)) -> str
+  (if (null xs)
+    (strbuf-to-str sb)
+    (pack-inputs-loop (cdr xs) (push-i32-le sb (car xs)))))
+
+(def- make-hdr ((b0 i64) (b1 i64) (b2 i64) (b3 i64) (b4 i64) (b5 i64) (b6 i64) (b7 i64)) -> str
+  (strbuf-to-str
+    (strbuf-push-byte!
+      (strbuf-push-byte!
+        (strbuf-push-byte!
+          (strbuf-push-byte!
+            (strbuf-push-byte!
+              (strbuf-push-byte!
+                (strbuf-push-byte!
+                  (strbuf-push-byte! (strbuf-new 8) b0)
+                  b1)
+                b2)
+              b3)
+            b4)
+          b5)
+        b6)
+      b7)))
+
+(def- pack-inputs ((xs (list i64))) -> str
+  (pack-inputs-loop xs (strbuf-new (fx* (len xs) 4))))
+
+(def- test-constants-and-guards () -> i64 !io
+  (assert-eq (sm/max-policy-bytes) 1024 "max-policy-bytes")
+  (assert-eq (sm/max-states) 64 "max-states")
+  (assert-eq (sm/max-transitions) 256 "max-transitions")
+  (assert-eq (sm/max-inputs) 32 "max-inputs")
+  (assert-eq (sm/max-steps-per-tick) 8 "max-steps-per-tick")
+  (assert-eq (sm/op-always) 0 "op-always")
+  (assert-eq (sm/op-eq) 1 "op-eq")
+  (assert-eq (sm/op-ne) 2 "op-ne")
+  (assert-eq (sm/op-lt) 3 "op-lt")
+  (assert-eq (sm/op-le) 4 "op-le")
+  (assert-eq (sm/op-gt) 5 "op-gt")
+  (assert-eq (sm/op-ge) 6 "op-ge")
+  (assert-eq (sm/op-trigger) 7 "op-trigger")
+  (assert-eq (sm/action-none) 0 "action-none")
+  (assert-eq (sm/action-set-prop-mood) 1 "action-mood")
+  (assert-eq (sm/action-trigger-branch-node) 2 "action-branch")
+  (assert-eq (sm/action-toggle-cutaway) 3 "action-cutaway")
+  (assert-eq (sm/action-advance-beat) 4 "action-beat")
+
+  ;; Exact boundary coverage for every guard opcode (0..7 + invalid)
+  (assert-true (sm/guard-holds? 0 -5 100) "always")
+  (assert-true (sm/guard-holds? 1 500 500) "eq true")
+  (assert-true (not (sm/guard-holds? 1 500 501)) "eq false")
+  (assert-true (sm/guard-holds? 2 500 501) "ne true")
+  (assert-true (not (sm/guard-holds? 2 500 500)) "ne false")
+  (assert-true (sm/guard-holds? 3 499 500) "lt true")
+  (assert-true (not (sm/guard-holds? 3 500 500)) "lt boundary false")
+  (assert-true (sm/guard-holds? 4 500 500) "le boundary true")
+  (assert-true (sm/guard-holds? 4 499 500) "le true")
+  (assert-true (not (sm/guard-holds? 4 501 500)) "le false")
+  (assert-true (sm/guard-holds? 5 501 500) "gt true")
+  (assert-true (not (sm/guard-holds? 5 500 500)) "gt boundary false")
+  (assert-true (sm/guard-holds? 6 500 500) "ge boundary true")
+  (assert-true (sm/guard-holds? 6 501 500) "ge true")
+  (assert-true (not (sm/guard-holds? 6 499 500)) "ge false")
+  (assert-true (sm/guard-holds? 7 1 0) "trigger >0 true")
+  (assert-true (not (sm/guard-holds? 7 0 0)) "trigger 0 false")
+  (assert-true (not (sm/guard-holds? 7 -1 0)) "trigger -1 false")
+  (assert-true (not (sm/guard-holds? 8 1 1)) "unknown op false")
+  (assert-true (not (sm/guard-holds? -1 1 1)) "neg op false")
+  0)
+
+(def- test-validation-boundaries () -> i64 !io
+  ;; Policy header boundaries (one invalid parameter at a time)
+  (assert-eq (sm/validate-policy-header 1 0 0 0) 0 "hdr min valid")
+  (assert-eq (sm/validate-policy-header 64 63 32 256) 0 "hdr max valid")
+  (assert-eq (sm/validate-policy-header 0 0 0 0) -1 "hdr ns<1")
+  (assert-eq (sm/validate-policy-header 65 0 0 0) -1 "hdr ns>64")
+  (assert-eq (sm/validate-policy-header 4 -1 0 0) -2 "hdr init<0")
+  (assert-eq (sm/validate-policy-header 4 4 0 0) -2 "hdr init==ns")
+  (assert-eq (sm/validate-policy-header 4 0 -1 0) -3 "hdr ni<0")
+  (assert-eq (sm/validate-policy-header 4 0 33 0) -3 "hdr ni>32")
+  (assert-eq (sm/validate-policy-header 4 0 2 -1) -4 "hdr nt<0")
+  (assert-eq (sm/validate-policy-header 4 0 2 257) -4 "hdr nt>256")
+
+  ;; Transition boundaries
+  (assert-eq (sm/validate-transition (sm/make-transition 0 3 0 0 -32768 0 0) 4 0) 0 "tr op-always allows 0 inputs")
+  (assert-eq (sm/validate-transition (sm/make-transition 3 0 2 7 32767 4 255) 4 3) 0 "tr max bounds valid")
+  (assert-eq (sm/validate-transition (sm/make-transition -1 1 0 1 0 0 0) 4 2) -5 "tr from<0")
+  (assert-eq (sm/validate-transition (sm/make-transition 4 1 0 1 0 0 0) 4 2) -5 "tr from>=ns")
+  (assert-eq (sm/validate-transition (sm/make-transition 0 -1 0 1 0 0 0) 4 2) -5 "tr to<0")
+  (assert-eq (sm/validate-transition (sm/make-transition 0 4 0 1 0 0 0) 4 2) -5 "tr to>=ns")
+  (assert-eq (sm/validate-transition (sm/make-transition 0 1 0 -1 0 0 0) 4 2) -5 "tr op<0")
+  (assert-eq (sm/validate-transition (sm/make-transition 0 1 0 8 0 0 0) 4 2) -5 "tr op>7")
+  (assert-eq (sm/validate-transition (sm/make-transition 0 1 -1 1 0 0 0) 4 2) -5 "tr inp<0")
+  (assert-eq (sm/validate-transition (sm/make-transition 0 1 2 1 0 0 0) 4 2) -5 "tr inp>=ni")
+  (assert-eq (sm/validate-transition (sm/make-transition 0 1 0 1 -32769 0 0) 4 2) -5 "tr thr<-32768")
+  (assert-eq (sm/validate-transition (sm/make-transition 0 1 0 1 32768 0 0) 4 2) -5 "tr thr>32767")
+  (assert-eq (sm/validate-transition (sm/make-transition 0 1 0 1 0 -1 0) 4 2) -5 "tr ak<0")
+  (assert-eq (sm/validate-transition (sm/make-transition 0 1 0 1 0 5 0) 4 2) -5 "tr ak>4")
+  (assert-eq (sm/validate-transition (sm/make-transition 0 1 0 1 0 1 -1) 4 2) -5 "tr aa<0")
+  (assert-eq (sm/validate-transition (sm/make-transition 0 1 0 1 0 1 256) 4 2) -5 "tr aa>255")
+  0)
+
+(def- make-n-dummy-trans ((n i64) (acc (list sm/Transition))) -> (list sm/Transition)
+  (if (fx<= n 0)
+    acc
+    (make-n-dummy-trans (fx- n 1) (cons (sm/make-transition 0 1 0 1 1 0 0) acc))))
+
+(def- test-codec-and-eval () -> i64 !io
+  (let* ((t0 (sm/make-transition 0 1 0 7 0 1 2))
+         (t1 (sm/make-transition 1 2 1 6 5000 2 7))
+         (t2 (sm/make-transition 2 3 2 3 -100 3 1))
+         (t3 (sm/make-transition 3 0 0 7 0 4 5))
+         (trs (list t0 t1 t2 t3))
+         (inputs (list 1 6200 -250))
+         (bin (sm/encode-policy-bytes 4 0 3 trs)))
+    ;; 8 + 4*8 = 40 bytes
+    (assert-eq (len bin) 40 "encoded length")
+    (assert-eq (sm/validate-policy-bytes bin) 0 "encoded bytes valid")
+
+    ;; Round-trip decode checks every field including negative threshold (-100)
+    (let* ((dec (sm/decode-policy-transitions bin))
+           (d0 (car dec))
+           (d2 (car (cdr (cdr dec)))))
+      (assert-eq (len dec) 4 "decoded count")
+      (assert-eq (sm/tr-from d0) 0 "d0 from")
+      (assert-eq (sm/tr-to d0) 1 "d0 to")
+      (assert-eq (sm/tr-op d0) 7 "d0 op")
+      (assert-eq (sm/tr-action-kind d0) 1 "d0 ak")
+      (assert-eq (sm/tr-action-arg d0) 2 "d0 aa")
+      (assert-eq (sm/tr-threshold d2) -100 "d2 negative threshold roundtrip")
+      (assert-eq (sm/tr-action-kind d2) 3 "d2 ak")
+      (assert-eq (sm/tr-action-arg d2) 1 "d2 aa"))
+
+    ;; Chained reactive tick:
+    ;; input0=1 (trigger fires once at step 0: 0->1, action (1,2)),
+    ;; input1=6200 (>=5000: 1->2, action (2,7)),
+    ;; input2=-250 (<-100: 2->3, action (3,1)),
+    ;; at state 3: t3 requires trigger (op 7), which is consumed after step 0 -> stops at state 3 in 3 steps!
+    (let* ((res (sm/eval-tick 0 4 inputs trs 8))
+           (acts (at res 2))
+           (in-bin (pack-inputs inputs))
+           (packed (sm/eval-policy-bytes-tick bin 0 in-bin 8)))
+      (assert-eq (at res 0) 3 "eval-tick final state")
+      (assert-eq (at res 1) 3 "eval-tick steps")
+      (assert-eq (at res 3) 0 "eval-tick ok status")
+      (assert-eq (len acts) 3 "eval-tick emitted 3 actions")
+      (assert-eq (at (car acts) 0) 1 "act0 kind")
+      (assert-eq (at (car acts) 1) 2 "act0 arg")
+      ;; Bit-exact parity between structured eval-tick and zero-alloc byte evaluator!
+      (assert-eq (sm/unpack-tick-state packed) 3 "bytes-tick state")
+      (assert-eq (sm/unpack-tick-steps packed) 3 "bytes-tick steps")
+      (assert-eq (sm/unpack-tick-action-kind packed) 3 "bytes-tick last action kind")
+      (assert-eq (sm/unpack-tick-action-arg packed) 1 "bytes-tick last action arg"))
+
+    ;; Action-none transition does not overwrite previous non-none action in bytes-tick and emits no action in eval-tick
+    (let* ((tn0 (sm/make-transition 0 1 0 1 1 2 9))
+           (tn1 (sm/make-transition 1 2 0 1 1 0 0))
+           (b2 (sm/encode-policy-bytes 3 0 1 (list tn0 tn1)))
+           (r2 (sm/eval-tick 0 3 (list 1) (list tn0 tn1) 8))
+           (p2 (sm/eval-policy-bytes-tick b2 0 (pack-inputs (list 1)) 8)))
+      (assert-eq (at r2 0) 2 "action-none state")
+      (assert-eq (len (at r2 2)) 1 "action-none skipped in action list")
+      (assert-eq (sm/unpack-tick-action-kind p2) 2 "bytes-tick preserves last non-none ak")
+      (assert-eq (sm/unpack-tick-action-arg p2) 9 "bytes-tick preserves last non-none aa"))
+
+    ;; Cycle DoS protection: 0->1->0 always-true cycle caps strictly at max_steps_per_tick=8 (even if caller asks 20)
+    (let* ((cyc (list (sm/make-transition 0 1 0 0 0 4 1) (sm/make-transition 1 0 0 0 0 4 2)))
+           (bc (sm/encode-policy-bytes 2 0 0 cyc))
+           (rc (sm/eval-tick 0 2 nil cyc 20))
+           (pc (sm/eval-policy-bytes-tick bc 0 "" 20))
+           (rc3 (sm/eval-tick 0 2 nil cyc 3))
+           (pc3 (sm/eval-policy-bytes-tick bc 0 "" 3)))
+      (assert-eq (at rc 1) 8 "cycle capped at 8")
+      (assert-eq (at rc 0) 0 "cycle 8 steps returns to 0")
+      (assert-eq (sm/unpack-tick-steps pc) 8 "bytes cycle capped at 8")
+      (assert-eq (at rc3 1) 3 "respects caller max-steps=3")
+      (assert-eq (at rc3 0) 1 "3 steps ends at state 1")
+      (assert-eq (sm/unpack-tick-steps pc3) 3 "bytes respects caller max-steps=3")
+      (assert-eq (sm/unpack-tick-state pc3) 1 "bytes 3 steps ends at state 1"))
+
+    ;; Pack/unpack bitfield boundaries
+    (let ((pk (sm/pack-tick-result 63 8 4 255)))
+      (assert-eq (sm/unpack-tick-state pk) 63 "unpack state 63")
+      (assert-eq (sm/unpack-tick-steps pk) 8 "unpack steps 8")
+      (assert-eq (sm/unpack-tick-action-kind pk) 4 "unpack ak 4")
+      (assert-eq (sm/unpack-tick-action-arg pk) 255 "unpack aa 255"))
+
+    ;; Reject invalid policies & corrupt bytes fail-closed
+    (assert-true (equal (sm/encode-policy-bytes 0 0 1 trs) "") "encode bad header -> empty")
+    (assert-true (equal (sm/encode-policy-bytes 4 0 1 (list (sm/make-transition 0 9 0 0 0 0 0))) "") "encode bad tr -> empty")
+    ;; 128 transitions -> 8 + 128*8 = 1032 > 1024 -> rejected!
+    (assert-true (equal (sm/encode-policy-bytes 2 0 1 (make-n-dummy-trans 128 nil)) "") "encode >1024B rejected")
+    ;; 127 transitions -> 8 + 127*8 = 1024 == max -> accepted!
+    (let ((max-bin (sm/encode-policy-bytes 2 0 1 (make-n-dummy-trans 127 nil))))
+      (assert-eq (len max-bin) 1024 "127 trans == 1024B exact boundary")
+      (assert-eq (sm/validate-policy-bytes max-bin) 0 "1024B valid"))
+
+    (assert-eq (sm/validate-policy-bytes "SHORT") -6 "short buf")
+    (assert-eq (sm/validate-policy-bytes (cat bin "x")) -6 "trailing byte")
+    (assert-eq (sm/validate-policy-bytes (make-hdr 88 77 1 4 0 1 0 0)) -6 "bad magic 0")
+    (assert-eq (sm/validate-policy-bytes (make-hdr 83 88 1 4 0 1 0 0)) -6 "bad magic 1")
+    (assert-eq (sm/validate-policy-bytes (make-hdr 83 77 2 4 0 1 0 0)) -6 "bad version")
+    (assert-eq (sm/validate-policy-bytes (make-hdr 83 77 1 4 0 1 0 1)) -6 "bad reserved")
+    (assert-eq (sm/validate-policy-bytes (make-hdr 83 77 1 0 0 1 0 0)) -1 "bad header ns=0")
+    (assert-eq (sm/validate-policy-bytes (make-hdr 83 77 1 4 0 1 0 0)) 0 "valid 8B empty policy")
+    (assert-true (null (sm/decode-policy-transitions "BAD")) "decode invalid -> nil")
+
+    ;; eval-tick & eval-policy-bytes-tick error codes
+    (assert-eq (at (sm/eval-tick 9 4 inputs trs 4) 3) -2 "eval-tick bad cur-state")
+    (assert-eq (at (sm/eval-tick 0 4 inputs trs 0) 3) -7 "eval-tick max-steps<1")
+    (assert-eq (sm/eval-policy-bytes-tick "BAD" 0 "" 4) -6 "bytes-tick bad policy")
+    (assert-eq (sm/eval-policy-bytes-tick bin -1 (pack-inputs inputs) 4) -2 "bytes-tick cur<0")
+    (assert-eq (sm/eval-policy-bytes-tick bin 4 (pack-inputs inputs) 4) -2 "bytes-tick cur>=ns")
+    (assert-eq (sm/eval-policy-bytes-tick bin 0 (pack-inputs (list 1)) 4) -3 "bytes-tick too few inputs")
+    (assert-eq (sm/eval-policy-bytes-tick bin 0 (pack-inputs inputs) 0) -7 "bytes-tick max-steps<1")
+    0))
+
+(def xa-cli-main () -> i64 !io
+  (test-constants-and-guards)
+  (test-validation-boundaries)
+  (test-codec-and-eval)
+  (print "PIT_STATEMACHINE_TEST_PASS\n")
+  0)

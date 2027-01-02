@@ -1,0 +1,32 @@
+{
+  "schemaVersion": "1.0",
+  "anchorRef": "AIKitLLC/lumilink-be#8033",
+  "ciPin": {
+    "version": "0.1.1",
+    "asset": "alien-linux-x86_64.tar.gz",
+    "sha256": "b76fddab3d6837abab616ff439effa132d50f35a35235f6725388c7c8da68b39",
+    "releaseUrl": "https://github.com/alienlang/alien/releases/download/v0.1.1/alien-linux-x86_64.tar.gz"
+  },
+  "supportedCompilerVersions": [
+    {
+      "version": "0.1.1",
+      "tier": "ci-pinned",
+      "status": "verified",
+      "notes": "SHA-256 verified CI baseline; all packages pass make -j test."
+    },
+    {
+      "version": "0.1.2",
+      "tier": "local-verified",
+      "status": "verified-run3-run4",
+      "notes": "All Run #3 and Run #4 pure-Alien leaf packages pass on both v0.1.1 and v0.1.2. Pre-existing legacy tests in flowmatch/ and rope/ define local (def- eq ...) that conflicts with v0.1.2 built-in 2-arg eq and remain pinned to v0.1.1 in CI."
+    }
+  ],
+  "defaultPackageRange": {
+    "alienAbiMin": "0.1.1",
+    "alienAbiMax": "0.2.0"
+  },
+  "legacyVersionNotes": {
+    "flowmatch": "Tests verified on v0.1.1 (legacy test helper name `eq` conflicts with v0.1.2 stdlib).",
+    "rope": "Tests verified on v0.1.1 (legacy test helper name `eq` conflicts with v0.1.2 stdlib)."
+  }
+}

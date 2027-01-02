@@ -1,0 +1,494 @@
+;;; alien/lib/temporalflicker.aln -- Pure-Alien Temporal Luma Flicker, Optical-Flow Jitter & Multi-Viewport Stability Leaf
+;;; Zero I/O, zero external binaries, --caps none --strict-types clean.
+;;; Designed for standalone reuse (AIKitLLC/alien-libs/temporalflicker) and Blind Critic (#30/#54) prompt-free handoff.
+(module temporalflicker
+  (export min-frame-side max-frame-side min-frame-count max-frame-count
+          min-grid-side max-grid-side default-grid-side min-viewports max-viewports
+          valid-dims? valid-frame-count? valid-grid? valid-viewport-count?
+          valid-threshold-bps? valid-frame-luma?
+          Flicker make-flicker
+          flicker-frame-count flicker-mean-delta-bps flicker-p95-delta-bps
+          flicker-oscillation-index-bps flicker-strobe-tile-count
+          flicker-max-tile-strobe-bps flicker-worst-frame-index flicker-score-bps
+          Flow make-flow
+          flow-block-count flow-mean-mag-bps flow-mean-accel-jitter-bps
+          flow-max-accel-spike-bps flow-worst-transition-index flow-motion-score-bps
+          Viewport make-viewport
+          viewport-id viewport-crop-drift-bps viewport-silhouette-delta-bps
+          viewport-luma-delta-bps viewport-regression-detected
+          VpSummary make-vpsummary
+          vpsummary-valid vpsummary-count vpsummary-worst-id vpsummary-max-drift-bps
+          vpsummary-max-silhouette-delta-bps vpsummary-mean-stability-bps
+          vpsummary-regressed-count vpsummary-overall-score-bps
+          vpsummary-verdict vpsummary-defect-code
+          Report make-report
+          report-valid report-frame-count report-grid-w report-grid-h
+          report-mean-delta-bps report-p95-delta-bps report-oscillation-index-bps
+          report-strobe-tile-count report-max-tile-strobe-bps
+          report-mean-flow-mag-bps report-mean-accel-jitter-bps report-max-accel-spike-bps
+          report-flicker-score-bps report-motion-score-bps report-overall-score-bps
+          report-verdict report-defect-code report-worst-frame-index
+          analyze-temporal-luma analyze-block-motion
+          score-multi-viewport evaluate-temporal-stability)
+
+  ;; ---- Hard DoS & Bounds Guards ----
+
+  (def min-frame-side () -> i64 16)
+  (def max-frame-side () -> i64 2048)
+  (def min-frame-count () -> i64 2)
+  (def max-frame-count () -> i64 120)
+  (def min-grid-side () -> i64 4)
+  (def max-grid-side () -> i64 64)
+  (def default-grid-side () -> i64 16)
+  (def min-viewports () -> i64 1)
+  (def max-viewports () -> i64 8)
+
+  (def valid-dims? ((w i64) (h i64)) -> bool
+    (and (fx>= w 16) (fx<= w 2048) (fx>= h 16) (fx<= h 2048)))
+
+  (def valid-frame-count? ((n i64)) -> bool
+    (and (fx>= n 2) (fx<= n 120)))
+
+  (def valid-grid? ((gw i64) (gh i64)) -> bool
+    (and (fx>= gw 4) (fx<= gw 64) (fx>= gh 4) (fx<= gh 64)))
+
+  (def valid-viewport-count? ((n i64)) -> bool
+    (and (fx>= n 1) (fx<= n 8)))
+
+  (def valid-threshold-bps? ((bps i64)) -> bool
+    (and (fx>= bps 0) (fx<= bps 10000)))
+
+  (def valid-frame-luma? ((frame str) (gw i64) (gh i64)) -> bool
+    (and (valid-grid? gw gh) (fx= (len frame) (fx* gw gh))))
+
+  ;; ---- Structs ----
+
+  (struct Flicker
+    (frame-count i64)
+    (mean-delta-bps i64)
+    (p95-delta-bps i64)
+    (oscillation-index-bps i64)
+    (strobe-tile-count i64)
+    (max-tile-strobe-bps i64)
+    (worst-frame-index i64)
+    (score-bps i64))
+
+  (struct Flow
+    (block-count i64)
+    (mean-mag-bps i64)
+    (mean-accel-jitter-bps i64)
+    (max-accel-spike-bps i64)
+    (worst-transition-index i64)
+    (motion-score-bps i64))
+
+  (struct Viewport
+    (id str)
+    (crop-drift-bps i64)
+    (silhouette-delta-bps i64)
+    (luma-delta-bps i64)
+    (regression-detected bool))
+
+  (struct VpSummary
+    (valid bool)
+    (count i64)
+    (worst-id str)
+    (max-drift-bps i64)
+    (max-silhouette-delta-bps i64)
+    (mean-stability-bps i64)
+    (regressed-count i64)
+    (overall-score-bps i64)
+    (verdict str)
+    (defect-code str))
+
+  (struct Report
+    (valid bool)
+    (frame-count i64)
+    (grid-w i64)
+    (grid-h i64)
+    (mean-delta-bps i64)
+    (p95-delta-bps i64)
+    (oscillation-index-bps i64)
+    (strobe-tile-count i64)
+    (max-tile-strobe-bps i64)
+    (mean-flow-mag-bps i64)
+    (mean-accel-jitter-bps i64)
+    (max-accel-spike-bps i64)
+    (flicker-score-bps i64)
+    (motion-score-bps i64)
+    (overall-score-bps i64)
+    (verdict str)
+    (defect-code str)
+    (worst-frame-index i64))
+
+  ;; ---- Integer Helpers ----
+
+  (def- abs-i64 ((x i64)) -> i64
+    (if (fx< x 0) (fx- 0 x) x))
+
+  (def- min-i64 ((a i64) (b i64)) -> i64
+    (if (fx< a b) a b))
+
+  (def- max-i64 ((a i64) (b i64)) -> i64
+    (if (fx> a b) a b))
+
+  (def- clamp-bps ((v i64)) -> i64
+    (cond ((fx< v 0) 0)
+          ((fx> v 10000) 10000)
+          (t v)))
+
+  (def- list-len-str ((xs (list str)) (acc i64)) -> i64
+    (if (null xs) acc (list-len-str (cdr xs) (fx+ acc 1))))
+
+  (def- list-len-vp ((xs (list Viewport)) (acc i64)) -> i64
+    (if (null xs) acc (list-len-vp (cdr xs) (fx+ acc 1))))
+
+  (def- all-frames-valid? ((frames (list str)) (expected-len i64)) -> bool
+    (cond
+      ((null frames) t)
+      ((not (fx= (len (car frames)) expected-len)) nil)
+      (t (all-frames-valid? (cdr frames) expected-len))))
+
+  (def- frames-valid? ((frames (list str)) (gw i64) (gh i64)) -> bool
+    (let ((n (list-len-str frames 0)))
+      (and (valid-frame-count? n)
+           (valid-grid? gw gh)
+           (all-frames-valid? frames (fx* gw gh)))))
+
+  (def- insert-i64 ((v i64) (xs (list i64))) -> (list i64)
+    (cond
+      ((null xs) (list v))
+      ((fx<= v (car xs)) (cons v xs))
+      (t (cons (car xs) (insert-i64 v (cdr xs))))))
+
+  (def- sort-i64 ((xs (list i64)) (acc (list i64))) -> (list i64)
+    (if (null xs) acc (sort-i64 (cdr xs) (insert-i64 (car xs) acc))))
+
+  (def- nth-i64 ((xs (list i64)) (idx i64)) -> i64
+    (cond
+      ((null xs) 0)
+      ((fx<= idx 0) (car xs))
+      (t (nth-i64 (cdr xs) (fx- idx 1)))))
+
+  ;; ---- 1. Temporal Luma Flicker Metric ----
+
+  (def- sum-bytes ((s str) (i i64) (n i64) (acc i64)) -> i64
+    (if (fx>= i n)
+      acc
+      (sum-bytes s (fx+ i 1) n (fx+ acc (fxand (byte s i) 255)))))
+
+  (def- frame-means ((frames (list str)) (n-px i64) (acc (list i64))) -> (list i64)
+    (if (null frames)
+      (reverse acc)
+      (let ((m (fx/ (sum-bytes (car frames) 0 n-px 0) n-px)))
+        (frame-means (cdr frames) n-px (cons m acc)))))
+
+  (def- signed-deltas ((means (list i64)) (acc (list i64))) -> (list i64)
+    (if (or (null means) (null (cdr means)))
+      (reverse acc)
+      (let ((d (fx- (car (cdr means)) (car means))))
+        (signed-deltas (cdr means) (cons d acc)))))
+
+  (def- deltas-to-abs-bps ((ds (list i64)) (acc (list i64))) -> (list i64)
+    (if (null ds)
+      (reverse acc)
+      (let ((bps (clamp-bps (fx/ (fx* (abs-i64 (car ds)) 10000) 255))))
+        (deltas-to-abs-bps (cdr ds) (cons bps acc)))))
+
+  (def- sum-i64 ((xs (list i64)) (acc i64)) -> i64
+    (if (null xs) acc (sum-i64 (cdr xs) (fx+ acc (car xs)))))
+
+  (def- worst-delta-frame ((ds (list i64)) (idx i64) (best-abs i64) (best-frame i64)) -> i64
+    (if (null ds)
+      best-frame
+      (let ((a (abs-i64 (car ds))))
+        (if (fx> a best-abs)
+          (worst-delta-frame (cdr ds) (fx+ idx 1) a idx)
+          (worst-delta-frame (cdr ds) (fx+ idx 1) best-abs best-frame)))))
+
+  (def- sign-flip? ((d1 i64) (d2 i64) (thresh i64)) -> bool
+    (or (and (fx>= d1 thresh) (fx<= d2 (fx- 0 thresh)))
+        (and (fx<= d1 (fx- 0 thresh)) (fx>= d2 thresh))))
+
+  (def- count-osc-flips ((ds (list i64)) (thresh i64) (acc i64)) -> i64
+    (if (or (null ds) (null (cdr ds)))
+      acc
+      (let ((inc (if (sign-flip? (car ds) (car (cdr ds)) thresh) 1 0)))
+        (count-osc-flips (cdr ds) thresh (fx+ acc inc)))))
+
+  (def- tile-flips-loop ((frames (list str)) (p i64) (has-prev bool) (prev-d i64) (flips i64)) -> i64
+    (if (or (null frames) (null (cdr frames)))
+      flips
+      (let* ((b0 (fxand (byte (car frames) p) 255))
+             (b1 (fxand (byte (car (cdr frames)) p) 255))
+             (d (fx- b1 b0))
+             (inc (if (and has-prev (sign-flip? prev-d d 8)) 1 0)))
+        (tile-flips-loop (cdr frames) p t d (fx+ flips inc)))))
+
+  (def- scan-tile-strobe ((frames (list str)) (p i64) (n-px i64) (triples i64)
+                          (strobe-cnt i64) (max-bps i64)) -> (list i64)
+    (if (fx>= p n-px)
+      (list strobe-cnt max-bps)
+      (let* ((flips (tile-flips-loop frames p nil 0 0))
+             (bps (clamp-bps (fx/ (fx* flips 10000) triples)))
+             (next-cnt (if (fx>= bps 2500) (fx+ strobe-cnt 1) strobe-cnt))
+             (next-max (max-i64 max-bps bps)))
+        (scan-tile-strobe frames (fx+ p 1) n-px triples next-cnt next-max))))
+
+  (def analyze-temporal-luma ((frames (list str)) (gw i64) (gh i64)) -> Flicker
+    (if (not (frames-valid? frames gw gh))
+      (make-flicker 0 0 0 0 0 0 0 0)
+      (let* ((n (list-len-str frames 0))
+             (n-px (fx* gw gh))
+             (trans (fx- n 1))
+             (means (frame-means frames n-px nil))
+             (ds (signed-deltas means nil))
+             (abs-bps (deltas-to-abs-bps ds nil))
+             (mean-d-bps (fx/ (sum-i64 abs-bps 0) trans))
+             (sorted-bps (sort-i64 abs-bps nil))
+             (p95-idx (fx/ (fx* (fx- trans 1) 95) 100))
+             (p95-d-bps (nth-i64 sorted-bps p95-idx))
+             (worst-f (worst-delta-frame ds 1 0 0))
+             (triples (fx- n 2))
+             (osc-bps (if (fx> triples 0)
+                        (clamp-bps (fx/ (fx* (count-osc-flips ds 4 0) 10000) triples))
+                        0))
+             (tile-res (if (fx> triples 0)
+                         (scan-tile-strobe frames 0 n-px triples 0 0)
+                         (list 0 0)))
+             (strobe-cnt (car tile-res))
+             (max-tile-bps (car (cdr tile-res))))
+        (->>
+          (fx+ (fx+ (min-i64 5000 (fx* p95-d-bps 2))
+                    (min-i64 3000 (fx/ (fx* osc-bps 3) 10)))
+               (min-i64 2000 (fx/ max-tile-bps 5)))
+          (fx- 10000)
+          clamp-bps
+          (make-flicker n
+            mean-d-bps
+            p95-d-bps
+            osc-bps
+            strobe-cnt
+            max-tile-bps
+            worst-f)))))
+
+  ;; ---- 2. Block-Matching Optical-Flow Jitter ----
+
+  (def- block-sad-row ((a str) (b str) (gw i64) (ax i64) (ay i64) (bx i64) (by i64)
+                        (c i64) (acc i64)) -> i64
+    (if (fx>= c 4)
+      acc
+      (let* ((va (fxand (byte a (fx+ (fx* ay gw) (fx+ ax c))) 255))
+             (vb (fxand (byte b (fx+ (fx* by gw) (fx+ bx c))) 255)))
+        (block-sad-row a b gw ax ay bx by (fx+ c 1) (fx+ acc (abs-i64 (fx- va vb)))))))
+
+  (def- block-sad ((a str) (b str) (gw i64) (ax i64) (ay i64) (bx i64) (by i64)
+                    (r i64) (acc i64)) -> i64
+    (if (fx>= r 4)
+      acc
+      (let ((row-s (block-sad-row a b gw ax (fx+ ay r) bx (fx+ by r) 0 0)))
+        (block-sad a b gw ax ay bx by (fx+ r 1) (fx+ acc row-s)))))
+
+  (def- pack-vec ((dx i64) (dy i64)) -> i64
+    (fx+ (fx* (fx+ dx 8) 16) (fx+ dy 8)))
+
+  (def- vec-dx ((v i64)) -> i64 (fx- (fx/ v 16) 8))
+  (def- vec-dy ((v i64)) -> i64 (fx- (fxand v 15) 8))
+
+  (def- search-block ((a str) (b str) (gw i64) (gh i64) (x0 i64) (y0 i64)
+                      (dx i64) (dy i64) (best-sad i64) (best-dist i64) (best-v i64)) -> i64
+    (cond
+      ((fx> dy 2) best-v)
+      ((fx> dx 2) (search-block a b gw gh x0 y0 -2 (fx+ dy 1) best-sad best-dist best-v))
+      (t
+       (let ((tx (fx+ x0 dx))
+             (ty (fx+ y0 dy)))
+         (if (or (fx< tx 0) (fx> (fx+ tx 4) gw) (fx< ty 0) (fx> (fx+ ty 4) gh))
+           (search-block a b gw gh x0 y0 (fx+ dx 1) dy best-sad best-dist best-v)
+           (let* ((sad (block-sad a b gw x0 y0 tx ty 0 0))
+                  (dist (fx+ (abs-i64 dx) (abs-i64 dy)))
+                  (better (or (fx< sad best-sad)
+                              (and (fx= sad best-sad) (fx< dist best-dist)))))
+             (if better
+               (search-block a b gw gh x0 y0 (fx+ dx 1) dy sad dist (pack-vec dx dy))
+               (search-block a b gw gh x0 y0 (fx+ dx 1) dy best-sad best-dist best-v))))))))
+
+  (def- frame-flow-vecs ((a str) (b str) (gw i64) (gh i64) (bx i64) (by i64)
+                         (bx-cnt i64) (by-cnt i64) (acc (list i64))) -> (list i64)
+    (cond
+      ((fx>= by by-cnt) (reverse acc))
+      ((fx>= bx bx-cnt) (frame-flow-vecs a b gw gh 0 (fx+ by 1) bx-cnt by-cnt acc))
+      (t
+       (let* ((x0 (fx* bx 4))
+              (y0 (fx* by 4))
+              (sad0 (block-sad a b gw x0 y0 x0 y0 0 0))
+              (v (search-block a b gw gh x0 y0 -2 -2 sad0 0 (pack-vec 0 0))))
+         (frame-flow-vecs a b gw gh (fx+ bx 1) by bx-cnt by-cnt (cons v acc))))))
+
+  (def- sum-vec-mags ((vs (list i64)) (acc i64)) -> i64
+    (if (null vs)
+      acc
+      (let ((v (car vs)))
+        (sum-vec-mags (cdr vs) (fx+ acc (fx+ (abs-i64 (vec-dx v)) (abs-i64 (vec-dy v))))))))
+
+  (def- accel-stats ((prev (list i64)) (cur (list i64)) (sum-a i64) (max-bps i64)) -> (list i64)
+    (if (or (null prev) (null cur))
+      (list sum-a max-bps)
+      (let* ((vp (car prev))
+             (vc (car cur))
+             (acc (fx+ (abs-i64 (fx- (vec-dx vc) (vec-dx vp)))
+                       (abs-i64 (fx- (vec-dy vc) (vec-dy vp)))))
+             (abps (clamp-bps (fx/ (fx* acc 10000) 8))))
+        (accel-stats (cdr prev) (cdr cur) (fx+ sum-a abps) (max-i64 max-bps abps)))))
+
+  (def- flow-loop ((frames (list str)) (gw i64) (gh i64) (bx-cnt i64) (by-cnt i64)
+                   (b-cnt i64) (t-idx i64) (has-prev bool) (prev-vs (list i64))
+                   (sum-mag-bps i64) (sum-acc-bps i64) (max-acc-bps i64)
+                   (best-acc-frame i64) (worst-t i64)) -> (list i64)
+    (if (or (null frames) (null (cdr frames)))
+      (list sum-mag-bps sum-acc-bps max-acc-bps worst-t)
+      (let* ((vs (frame-flow-vecs (car frames) (car (cdr frames)) gw gh 0 0 bx-cnt by-cnt nil))
+             (mag-bps (clamp-bps (fx/ (fx* (sum-vec-mags vs 0) 10000) (fx* b-cnt 4))))
+             (next-mag (fx+ sum-mag-bps mag-bps)))
+        (if (not has-prev)
+          (flow-loop (cdr frames) gw gh bx-cnt by-cnt b-cnt (fx+ t-idx 1) t vs
+                     next-mag sum-acc-bps max-acc-bps best-acc-frame worst-t)
+          (let* ((st (accel-stats prev-vs vs 0 0))
+                 (f-mean (fx/ (car st) b-cnt))
+                 (f-max (car (cdr st)))
+                 (n-max (max-i64 max-acc-bps f-max))
+                 (better (fx> f-mean best-acc-frame))
+                 (n-best (if better f-mean best-acc-frame))
+                 (n-worst (if better t-idx worst-t)))
+            (flow-loop (cdr frames) gw gh bx-cnt by-cnt b-cnt (fx+ t-idx 1) t vs
+                       next-mag (fx+ sum-acc-bps f-mean) n-max n-best n-worst))))))
+
+  (def analyze-block-motion ((frames (list str)) (gw i64) (gh i64)) -> Flow
+    (if (not (frames-valid? frames gw gh))
+      (make-flow 0 0 0 0 0 0)
+      (let* ((n (list-len-str frames 0))
+             (bx-cnt (fx/ gw 4))
+             (by-cnt (fx/ gh 4))
+             (b-cnt (fx* bx-cnt by-cnt))
+             (trans (fx- n 1))
+             (acc-cnt (fx- n 2))
+             (res (flow-loop frames gw gh bx-cnt by-cnt b-cnt 1 nil nil 0 0 0 0 0))
+             (mean-mag (fx/ (car res) trans))
+             (mean-acc (if (fx> acc-cnt 0) (fx/ (car (cdr res)) acc-cnt) 0))
+             (max-acc (car (cdr (cdr res))))
+             (worst-t (car (cdr (cdr (cdr res))))))
+        (->>
+          (fx+ (min-i64 6000 (fx* mean-acc 2))
+               (min-i64 4000 (fx/ (fx* max-acc 4) 10)))
+          (fx- 10000)
+          clamp-bps
+          (make-flow b-cnt mean-mag mean-acc max-acc worst-t)))))
+
+  ;; ---- 3. Multi-Viewport Consistency Scorer ----
+
+  (def- vp-loop ((xs (list Viewport)) (max-d-lim i64) (max-s-lim i64)
+                 (max-d i64) (max-s i64) (sum-stab i64) (reg-cnt i64)) -> (list i64)
+    (if (null xs)
+      (list max-d max-s sum-stab reg-cnt)
+      (let* ((s (car xs))
+             (cd (clamp-bps (viewport-crop-drift-bps s)))
+             (sd (clamp-bps (viewport-silhouette-delta-bps s)))
+             (ld (clamp-bps (viewport-luma-delta-bps s)))
+             (stab (clamp-bps (fx- 10000 (max-i64 cd (max-i64 sd ld)))))
+             (reg (or (viewport-regression-detected s) (fx> cd max-d-lim) (fx> sd max-s-lim)))
+             (n-reg (if reg (fx+ reg-cnt 1) reg-cnt)))
+        (vp-loop (cdr xs) max-d-lim max-s-lim
+                 (max-i64 max-d cd) (max-i64 max-s sd) (fx+ sum-stab stab) n-reg))))
+
+  (def- vp-worst-id-loop ((xs (list Viewport)) (best-id str) (best-stab i64)) -> str
+    (if (null xs)
+      best-id
+      (let* ((s (car xs))
+             (cd (clamp-bps (viewport-crop-drift-bps s)))
+             (sd (clamp-bps (viewport-silhouette-delta-bps s)))
+             (ld (clamp-bps (viewport-luma-delta-bps s)))
+             (stab (clamp-bps (fx- 10000 (max-i64 cd (max-i64 sd ld))))))
+        (if (fx< stab best-stab)
+          (vp-worst-id-loop (cdr xs) (viewport-id s) stab)
+          (vp-worst-id-loop (cdr xs) best-id best-stab)))))
+
+  (def score-multi-viewport ((samples (list Viewport))
+                             (max-drift-bps i64) (max-sil-bps i64)) -> VpSummary
+    (let ((cnt (list-len-vp samples 0)))
+      (if (not (and (valid-viewport-count? cnt)
+                    (valid-threshold-bps? max-drift-bps)
+                    (valid-threshold-bps? max-sil-bps)))
+        (make-vpsummary nil 0 "" 0 0 0 0 0 "fail" "invalid_input")
+        (let* ((stats (vp-loop samples max-drift-bps max-sil-bps 0 0 0 0))
+               (max-d (car stats))
+               (max-s (car (cdr stats)))
+               (sum-stab (car (cdr (cdr stats))))
+               (reg-cnt (car (cdr (cdr (cdr stats)))))
+               (worst-id (vp-worst-id-loop samples (viewport-id (car samples)) 10001))
+               (mean-stab (fx/ sum-stab cnt))
+               (overall (clamp-bps (fx- mean-stab (min-i64 4000 (fx* reg-cnt 1500)))))
+               (failed (fx> reg-cnt 0))
+               (verdict (cond
+                          (failed "fail")
+                          ((fx< overall 8500) "warn")
+                          (t "pass")))
+               (defect (cond
+                         ((fx> max-s max-sil-bps) "viewport_silhouette_pop")
+                         (failed "viewport_regression")
+                         ((fx< overall 8500) "viewport_drift_warn")
+                         (t "stable"))))
+          (make-vpsummary t cnt worst-id max-d max-s mean-stab reg-cnt overall verdict defect)))))
+
+  ;; ---- 4. Combined Temporal Stability Gate ----
+
+  (def evaluate-temporal-stability ((frames (list str)) (gw i64) (gh i64)
+                                    (max-flicker-bps i64) (max-jitter-bps i64)) -> Report
+    (if (not (and (frames-valid? frames gw gh)
+                  (valid-threshold-bps? max-flicker-bps)
+                  (valid-threshold-bps? max-jitter-bps)))
+      (make-report nil 0 gw gh 0 0 0 0 0 0 0 0 0 0 0 "fail" "invalid_input" 0)
+      (let* ((fl (analyze-temporal-luma frames gw gh))
+             (fm (analyze-block-motion frames gw gh))
+             (f-score (flicker-score-bps fl))
+             (m-score (flow-motion-score-bps fm))
+             (overall (clamp-bps (fx/ (fx+ (fx* f-score 55) (fx* m-score 45)) 100)))
+             (p95-d (flicker-p95-delta-bps fl))
+             (osc (flicker-oscillation-index-bps fl))
+             (st-cnt (flicker-strobe-tile-count fl))
+             (st-max (flicker-max-tile-strobe-bps fl))
+             (m-acc (flow-mean-accel-jitter-bps fm))
+             (x-acc (flow-max-accel-spike-bps fm))
+             (flicker-fail (or (fx> p95-d max-flicker-bps) (fx>= osc 5000)))
+             (strobe-fail (and (fx>= st-max 5000) (fx>= st-cnt 4)))
+             (motion-fail (or (fx> m-acc max-jitter-bps) (fx>= x-acc 6250)))
+             (verdict (cond
+                        ((or flicker-fail strobe-fail motion-fail) "fail")
+                        ((fx< overall 8500) "warn")
+                        (t "pass")))
+             (defect (cond
+                       (flicker-fail "temporal_luma_flicker")
+                       (strobe-fail "local_tile_strobe")
+                       (motion-fail "optical_flow_jitter")
+                       ((fx< overall 8500) "minor_temporal_instability")
+                       (t "stable")))
+             (worst-f (if (fx> (flicker-worst-frame-index fl) 0)
+                        (flicker-worst-frame-index fl)
+                        (flow-worst-transition-index fm))))
+        (make-report
+          t
+          (flicker-frame-count fl)
+          gw
+          gh
+          (flicker-mean-delta-bps fl)
+          p95-d
+          osc
+          st-cnt
+          st-max
+          (flow-mean-mag-bps fm)
+          m-acc
+          x-acc
+          f-score
+          m-score
+          overall
+          verdict
+          defect
+          worst-f)))))

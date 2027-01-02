@@ -1,0 +1,353 @@
+;;; tests/q8_test.aln -- Oracle, boundary and parallel-parity tests for the quant.q8 leaf
+;;;
+;;; The oracle below shares no code with the kernel: it quantizes each activation block with its own
+;;; round-half-even and accumulates plain i64 dot products per block.
+
+(import quant.q8 :as k8)
+
+(def- check ((label str) (ok bool)) -> i64 !io
+  (let ((_ (print (cat (if ok "[PASS] " "[FAIL] ") label))))
+    (if ok 1 0)))
+
+;; ---- Deterministic data ----
+
+(def- fill-lcg ((i i64) (n i64) (seed i64) (scale f64) (out !f32-vec)) -> f32-vec
+  (if (fx>= i n) out
+    (let ((s (fxand (fx+ (fx* seed 1103515245) 12345) 2147483647)))
+      (fill-lcg (fx+ i 1) n s scale
+        (f32-vec-set out i (f64* scale (f64- (f64/ (f64 (fxshr s 8)) 4194304.0) 1.0)))))))
+
+(def- randv ((n i64) (seed i64) (scale f64)) -> f32-vec
+  (fill-lcg 0 n seed scale (f32-vec-make n 0.0)))
+
+(def- slice-loop ((v f32-vec) (off i64) (i i64) (n i64) (out !f32-vec)) -> f32-vec
+  (if (fx>= i n) out
+    (slice-loop v off (fx+ i 1) n (f32-vec-set out i (f32-vec-ref v (fx+ off i))))))
+
+(def- slice ((v f32-vec) (off i64) (n i64)) -> f32-vec
+  (slice-loop v off 0 n (f32-vec-make n 0.0)))
+
+(def- put ((v f32-vec) (n i64) (at-i i64) (x f64)) -> f32-vec
+  (let (((o !f32-vec) (f32-vec-make n 0.0)))
+    (put-loop v n at-i x 0 o)))
+
+(def- put-loop ((v f32-vec) (n i64) (at-i i64) (x f64) (i i64) (out !f32-vec)) -> f32-vec
+  (if (fx>= i n) out
+    (put-loop v n at-i x (fx+ i 1) (f32-vec-set out i (if (fx= i at-i) x (f32-vec-ref v i))))))
+
+;; ---- Independent oracle ----
+
+(def- absf ((x f64)) -> f64 (if (f64< x 0.0) (f64- 0.0 x) x))
+
+(def- amax ((v f32-vec) (off i64) (i i64) (len i64) (best f64)) -> f64
+  (if (fx>= i len) best
+    (let ((a (absf (f32-vec-ref v (fx+ off i)))))
+      (amax v off (fx+ i 1) len (if (f64> a best) a best)))))
+
+(def- even? ((n i64)) -> bool (fx= (fxand n 1) 0))
+
+;; Round half to even by searching the integer range, independent of any bit trick.
+(def- rhe ((x f64) (q i64)) -> i64
+  (let ((d (f64- x (f64 q))))
+    (cond
+      ((f64> d 0.5) (rhe x (fx+ q 1)))
+      ((f64< d -0.5) (rhe x (fx- q 1)))
+      ((f64= d 0.5) (if (even? q) q (fx+ q 1)))
+      ((f64= d -0.5) (if (even? q) q (fx- q 1)))
+      (t q))))
+
+(def- qref ((x f64) (inv f64)) -> i64
+  (let ((q (rhe (f64* x inv) 0)))
+    (cond ((fx> q 127) 127) ((fx< q -127) -127) (t q))))
+
+(def- blk-dot ((a f32-vec) (aoff i64) (ainv f64) (qb u8-vec) (woff i64) (i i64) (acc i64)) -> i64
+  (if (fx>= i 32) acc
+    (blk-dot a aoff ainv qb woff (fx+ i 1)
+      (fx+ acc (fx* (qref (f32-vec-ref a (fx+ aoff i)) ainv)
+                    (k8/q8k-signed-at qb (fx+ woff i)))))))
+
+(def- row-dot ((a f32-vec) (aoff i64) (sc f32-vec) (qb u8-vec) (woff i64) (b i64) (nb i64) (acc f64)) -> f64
+  (if (fx>= b nb) acc
+    (let* ((ao (fx+ aoff (fx* b 32)))
+           (wo (fx+ woff (fx* b 32)))
+           ;; The kernel stores activation scales as f32, so the oracle rounds the same way.
+           (as (f32-round (f64/ (amax a ao 0 32 0.0) 127.0)))
+           (inv (if (f64> as 0.0) (f64/ 1.0 as) 0.0))
+           (d (blk-dot a ao inv qb wo 0 0)))
+      (row-dot a aoff sc qb woff (fx+ b 1) nb
+        (f64+ acc (f64* (f64 d) (f64* as (f32-vec-ref sc (fxshr wo 5)))))))))
+
+(def- naive-dot ((a f32-vec) (aoff i64) (dw f32-vec) (woff i64) (i i64) (k i64) (acc f64)) -> f64
+  (if (fx>= i k) acc
+    (naive-dot a aoff dw woff (fx+ i 1) k
+      (f64+ acc (f64* (f32-vec-ref a (fx+ aoff i)) (f32-vec-ref dw (fx+ woff i)))))))
+
+;; Largest |kernel - oracle| / (1 + |oracle|) over an [m, n] product.
+(def- max-err ((y f32-vec) (a f32-vec) (sc f32-vec) (qb u8-vec) (dw f32-vec)
+               (i i64) (m i64) (n i64) (k i64) (best f64)) -> f64
+  (if (fx>= i (fx* m n)) best
+    (let* ((ao (fx* (fx/ i n) k))
+           (wo (fx* (fxmod i n) k))
+           (want (if (fx= (fxand k 31) 0)
+                   (row-dot a ao sc qb wo 0 (fxshr k 5) 0.0)
+                   (naive-dot a ao dw wo 0 k 0.0)))
+           (e (f64/ (absf (f64- want (f32-vec-ref y i))) (f64+ 1.0 (absf want)))))
+      (max-err y a sc qb dw (fx+ i 1) m n k (if (f64> e best) e best)))))
+
+(def- case-ok ((m i64) (n i64) (k i64) (ascale f64)) -> bool
+  (let* ((w (randv (fx* n k) (fx+ 11 (fx+ n k)) 0.7))
+         (a (randv (fx* m k) (fx+ 77 (fx+ m k)) ascale))
+         (sc (k8/q8k-quantize-scales w (fx* n k)))
+         (qb (k8/q8k-quantize-bytes w sc (fx* n k)))
+         (y (k8/q8k-matmul-nt a sc qb m n k))
+         (e (max-err y a sc qb (k8/q8k-dequantize sc qb (fx* n k)) 0 m n k 0.0)))
+    (and (fx= (f32-vec-len y) (fx* m n)) (f64< e 0.0000003))))
+
+(def- all-cases ((cs (list (list i64))) (acc i64)) -> i64 !io
+  (if (null cs) acc
+    (let* ((c (car cs)) (m (car c)) (n (car (cdr c))) (k (car (cdr (cdr c)))))
+      (all-cases (cdr cs)
+        (fx+ acc (check (cat "oracle m=" (str m) " n=" (str n) " k=" (str k)) (case-ok m n k 1.3)))))))
+
+;; Small activations expose a nonzero amax seed; the relative bound is scaled down to match.
+(def- test-small-act () -> i64 !io
+  (let* ((w (randv 128 41 100.0))
+         (a (randv 64 42 0.01))
+         (sc (k8/q8k-quantize-scales w 128))
+         (qb (k8/q8k-quantize-bytes w sc 128))
+         (y (k8/q8k-matmul-nt a sc qb 1 2 64)))
+    (check "activations far below 1.0 keep full precision"
+           (f64< (max-err y a sc qb w 0 1 2 64 0.0) 0.0000003))))
+
+(def- shapes () -> (list (list i64))
+  (list (list 1 1 1) (list 1 2 16) (list 2 3 31) (list 1 5 32) (list 3 4 33) (list 2 7 45)
+        (list 1 2 64) (list 2 5 64) (list 3 5 96) (list 1 1 128) (list 2 6 128) (list 2 7 128)
+        (list 2 9 160) (list 3 8 192) (list 1 7 256) (list 2 3 288) (list 1 3 512)))
+
+;; ---- Parallel parity: every parallel split must equal one-row, one-weight-row calls ----
+
+(def- same-row? ((y f32-vec) (yoff i64) (r f32-vec) (i i64) (n i64)) -> bool
+  (cond
+    ((fx>= i n) t)
+    ((not (fx= (f64->f32-bits (f32-vec-ref y (fx+ yoff i))) (f64->f32-bits (f32-vec-ref r i)))) nil)
+    (t (same-row? y yoff r (fx+ i 1) n))))
+
+;; Splits weight rows into chunks of 8 so the reference always runs sequentially.
+(def- rows-match? ((y f32-vec) (a f32-vec) (sc f32-vec) (qb u8-vec) (w f32-vec)
+                   (i i64) (j i64) (m i64) (n i64) (k i64)) -> bool
+  (cond
+    ((fx>= i m) t)
+    ((fx>= j n) (rows-match? y a sc qb w (fx+ i 1) 0 m n k))
+    (t
+     (let* ((c (if (fx< (fx- n j) 8) (fx- n j) 8))
+            (ws (slice w (fx* j k) (fx* c k)))
+            (s1 (k8/q8k-quantize-scales ws (fx* c k)))
+            (r (k8/q8k-matmul-nt (slice a (fx* i k) k) s1 (k8/q8k-quantize-bytes ws s1 (fx* c k)) 1 c k)))
+       (and (same-row? y (fx+ (fx* i n) j) r 0 c)
+            (rows-match? y a sc qb w i (fx+ j 8) m n k))))))
+
+(def- parity ((m i64) (n i64) (k i64)) -> i64 !io
+  (let* ((w (randv (fx* n k) 5 0.9))
+         (a (randv (fx* m k) 6 1.1))
+         (sc (k8/q8k-quantize-scales w (fx* n k)))
+         (qb (k8/q8k-quantize-bytes w sc (fx* n k)))
+         (y (k8/q8k-matmul-nt a sc qb m n k)))
+    (check (cat "parallel parity (0 ULP) m=" (str m) " n=" (str n) " k=" (str k))
+           (rows-match? y a sc qb w 0 0 m n k))))
+
+;; ---- Quantizer boundaries ----
+
+(def- sgn ((qb u8-vec) (i i64) (want i64)) -> bool (fx= (k8/q8k-signed-at qb i) want))
+
+(def- test-rounding () -> i64 !io
+  ;; amax = 127 gives scale 1.0, so inputs are their own quotients and ties are exact.
+  (let* ((v (f32-vec-from-list (list 127.0 -127.0 0.5 1.5 2.5 -0.5 -1.5 -2.5 0.49 126.5 -126.5 3.0)))
+         (sc (k8/q8k-quantize-scales v 12))
+         (qb (k8/q8k-quantize-bytes v sc 12)))
+    (check "ties round to even, extremes map to +/-127"
+      (and (f64= (f32-vec-ref sc 0) 1.0) (fx= (f32-vec-len sc) 1) (fx= (u8-vec-len qb) 12)
+           (sgn qb 0 127) (sgn qb 1 -127) (sgn qb 2 0) (sgn qb 3 2) (sgn qb 4 2) (sgn qb 5 0)
+           (sgn qb 6 -2) (sgn qb 7 -2) (sgn qb 8 0) (sgn qb 9 126) (sgn qb 10 -126) (sgn qb 11 3)))))
+
+;; Each weight must land within half a step of its input, on the right side of the scale inversion.
+(def- near? ((v f32-vec) (sc f32-vec) (d f32-vec) (i i64) (n i64)) -> bool
+  (cond
+    ((fx>= i n) t)
+    ((f64> (absf (f64- (f32-vec-ref v i) (f32-vec-ref d i)))
+           (f64* 0.5001 (f32-vec-ref sc (fx/ i 32)))) nil)
+    (t (near? v sc d (fx+ i 1) n))))
+
+(def- test-half-step () -> i64 !io
+  (let* ((v (randv 109 31 0.01))
+         (sc (k8/q8k-quantize-scales v 109))
+         (qb (k8/q8k-quantize-bytes v sc 109)))
+    (check "every weight round-trips within half a quantization step"
+           (near? v sc (k8/q8k-dequantize sc qb 109) 0 109))))
+
+;; Subnormal blocks: the f32 scale is coarse, so quotients pass 127 (clamp) or the scale is zero.
+(def- subn ((k i64)) -> f64 (f32-bits->f64 k))
+
+(def- test-subnormal () -> i64 !io
+  (let* ((hi (subn 178))
+         (v (f32-vec-from-list (list hi (f64- 0.0 hi) (subn 3))))
+         (sc (k8/q8k-quantize-scales v 3))
+         (qb (k8/q8k-quantize-bytes v sc 3))
+         (u (f32-vec-from-list (list (subn 50) (f64- 0.0 (subn 50)))))
+         (su (k8/q8k-quantize-scales u 2))
+         (qu (k8/q8k-quantize-bytes u su 2))
+         ;; Full 32-element subnormal block with zero scale exercises quant-bytes-full zero-scale guard.
+         (u32 (f32-vec-make 32 (subn 50)))
+         (su32 (k8/q8k-quantize-scales u32 32))
+         (qu32 (k8/q8k-quantize-bytes u32 su32 32)))
+    (check "subnormal blocks clamp to +/-127 and a zero scale quantizes to zero"
+      (and (f64= (f32-vec-ref sc 0) (subn 1)) (sgn qb 0 127) (sgn qb 1 -127) (sgn qb 2 3)
+           (f64= (f32-vec-ref su 0) 0.0) (sgn qu 0 0) (sgn qu 1 0)
+           (f64= (f32-vec-ref su32 0) 0.0) (sgn qu32 0 0) (sgn qu32 31 0)))))
+
+;; Callers reject NaN with q8k-nonfinite?; if one slips through (at any lane, trailing, or with non-zero payload),
+;; finite neighbors keep their exact scale & quants and the NaN quantizes to zero.
+(def- test-nan-weight () -> i64 !io
+  (let* ((nan-p (f32-bits->f64 2143289349))
+         (v1 (f32-vec-from-list (list (f64/ 0.0 0.0) 127.0 5.0)))
+         (sc1 (k8/q8k-quantize-scales v1 3))
+         (qb1 (k8/q8k-quantize-bytes v1 sc1 3))
+         (v2 (f32-vec-from-list (list 127.0 5.0 nan-p)))
+         (sc2 (k8/q8k-quantize-scales v2 3))
+         (qb2 (k8/q8k-quantize-bytes v2 sc2 3))
+         (v3 (put (f32-vec-make 32 127.0) 32 31 nan-p))
+         (sc3 (k8/q8k-quantize-scales v3 32))
+         (qb3 (k8/q8k-quantize-bytes v3 sc3 32)))
+    (check "an unchecked NaN weight (leading, trailing, full-block, payloaded) quantizes to zero"
+           (and (f64= (f32-vec-ref sc1 0) 1.0) (sgn qb1 0 0) (sgn qb1 1 127) (sgn qb1 2 5)
+                (f64= (f32-vec-ref sc2 0) 1.0) (sgn qb2 0 127) (sgn qb2 1 5) (sgn qb2 2 0)
+                (f64= (f32-vec-ref sc3 0) 1.0) (sgn qb3 0 127) (sgn qb3 31 0)))))
+
+;; amax must see every lane of the unrolled scan and of the tail, with either sign.
+(def- amax-lanes? ((i i64) (n i64)) -> bool
+  (if (fx>= i n) t
+    (let* ((v (put (f32-vec-make n 1.0) n i (if (even? i) 254.0 -254.0)))
+           (sc (k8/q8k-quantize-scales v n))
+           (qb (k8/q8k-quantize-bytes v sc n)))
+      (and (f64= (f32-vec-ref sc (fxshr i 5)) 2.0)
+           (sgn qb i (if (even? i) 127 -127))
+           (amax-lanes? (fx+ i 1) n)))))
+
+(def- test-blocks () -> i64 !io
+  (check "block counts 0,1,31,32,33,64,65"
+    (and (fx= (k8/q8k-block-count 0) 0) (fx= (k8/q8k-block-count 1) 1) (fx= (k8/q8k-block-count 31) 1)
+         (fx= (k8/q8k-block-count 32) 1) (fx= (k8/q8k-block-count 33) 2)
+         (fx= (k8/q8k-block-count 64) 2) (fx= (k8/q8k-block-count 65) 3) (fx= (k8/q8k-block-size) 32))))
+
+(def- test-pack () -> i64 !io
+  (let* ((qb (k8/q8k-pack-i32 (i32-vec-from-list (list 126 127 128 -127 -128 -129 0 -1 1000 -1000))))
+         (u (k8/q8k-unpack-i32 qb)))
+    (check "pack clamps to [-128, 127] and unpack inverts it"
+      (and (fx= (i32-vec-len u) 10)
+           (sgn qb 0 126) (sgn qb 1 127) (sgn qb 2 127) (sgn qb 3 -127) (sgn qb 4 -128)
+           (sgn qb 5 -128) (sgn qb 6 0) (sgn qb 7 -1)
+           (fx= (i32-vec-ref u 0) 126) (fx= (i32-vec-ref u 1) 127) (fx= (i32-vec-ref u 3) -127)
+           (fx= (i32-vec-ref u 7) -1) (fx= (i32-vec-ref u 8) 127) (fx= (i32-vec-ref u 9) -128)))))
+
+(def- test-zero () -> i64 !io
+  (let* ((z (f32-vec-make 64 0.0))
+         (sc (k8/q8k-quantize-scales z 64))
+         (qb (k8/q8k-quantize-bytes z sc 64))
+         (y (k8/q8k-matmul-nt (randv 64 3 1.0) sc qb 1 1 64))
+         (w (randv 64 4 1.0))
+         (s2 (k8/q8k-quantize-scales w 64))
+         (y2 (k8/q8k-matmul-nt z s2 (k8/q8k-quantize-bytes w s2 64) 1 1 64))
+         (yk0 (k8/q8k-matmul-nt (f32-vec-make 0 0.0) (f32-vec-make 0 0.0) (u8-vec-make 0 0) 2 3 0)))
+    (check "all-zero weights, activations, or k=0 give exact zero"
+      (and (f64= (f32-vec-ref sc 0) 0.0) (sgn qb 0 0) (sgn qb 63 0)
+           (f64= (f32-vec-ref y 0) 0.0) (f64= (f32-vec-ref y2 0) 0.0)
+           (fx= (f32-vec-len yk0) 6) (f64= (f32-vec-ref yk0 0) 0.0) (f64= (f32-vec-ref yk0 5) 0.0)))))
+
+(def- test-project-packed () -> i64 !io
+  (let* ((w1 (randv (fx* 7 128) 51 0.8))
+         (a1 (randv 128 52 1.2))
+         (sc1 (k8/q8k-quantize-scales w1 (fx* 7 128)))
+         (qb1 (k8/q8k-quantize-bytes w1 sc1 (fx* 7 128)))
+         (asc1 (k8/q8k-quantize-scales a1 128))
+         (aqb1 (k8/q8k-quantize-bytes a1 asc1 128))
+         (p1 (k8/q8k-project-packed qb1 sc1 aqb1 asc1 7 128))
+         (r1 (k8/q8k-matmul-nt a1 sc1 qb1 1 7 128))
+         (w2 (randv (fx* 4101 128) 53 0.7))
+         (a2 (randv 128 54 1.1))
+         (sc2 (k8/q8k-quantize-scales w2 (fx* 4101 128)))
+         (qb2 (k8/q8k-quantize-bytes w2 sc2 (fx* 4101 128)))
+         (asc2 (k8/q8k-quantize-scales a2 128))
+         (aqb2 (k8/q8k-quantize-bytes a2 asc2 128))
+         (p2 (k8/q8k-project-packed qb2 sc2 aqb2 asc2 4101 128))
+         (r2 (k8/q8k-matmul-nt a2 sc2 qb2 1 4101 128)))
+    (check "q8k-project-packed matches q8k-matmul-nt (0 ULP, small & parallel)"
+      (and (fx= (f32-vec-len p1) 7) (same-row? p1 0 r1 0 7)
+           (fx= (f32-vec-len p2) 4101) (same-row? p2 0 r2 0 4101)))))
+
+(def- nan? ((x f64)) -> bool (not (f64= x x)))
+
+;; Row 1 of 3 is poisoned at position p: it alone must be NaN.
+(def- nan-row? ((k i64) (p i64) (bad f64)) -> bool
+  (let* ((w (randv (fx* 2 k) 8 1.0))
+         (sc (k8/q8k-quantize-scales w (fx* 2 k)))
+         (a (put (randv (fx* 3 k) 9 1.0) (fx* 3 k) (fx+ k p) bad))
+         (y (k8/q8k-matmul-nt a sc (k8/q8k-quantize-bytes w sc (fx* 2 k)) 3 2 k)))
+    (and (not (nan? (f32-vec-ref y 0))) (not (nan? (f32-vec-ref y 1)))
+         (nan? (f32-vec-ref y 2)) (nan? (f32-vec-ref y 3))
+         (not (nan? (f32-vec-ref y 4))) (not (nan? (f32-vec-ref y 5))))))
+
+;; Row 2 (last row) of 3 is poisoned at position p: tests end-of-buffer fill-row-nan boundary.
+(def- nan-last-row? ((k i64) (p i64) (bad f64)) -> bool
+  (let* ((w (randv (fx* 2 k) 10 1.0))
+         (sc (k8/q8k-quantize-scales w (fx* 2 k)))
+         (a (put (randv (fx* 3 k) 11 1.0) (fx* 3 k) (fx+ (fx* 2 k) p) bad))
+         (y (k8/q8k-matmul-nt a sc (k8/q8k-quantize-bytes w sc (fx* 2 k)) 3 2 k)))
+    (and (not (nan? (f32-vec-ref y 0))) (not (nan? (f32-vec-ref y 1)))
+         (not (nan? (f32-vec-ref y 2))) (not (nan? (f32-vec-ref y 3)))
+         (nan? (f32-vec-ref y 4)) (nan? (f32-vec-ref y 5)))))
+
+(def- test-nonfinite () -> i64 !io
+  (let* ((inf (f64/ 1.0 0.0))
+         (v (randv 40 2 1.0))
+         (p1 (check "nonfinite scan sees first, last and infinite values, and stops at n"
+               (and (not (k8/q8k-nonfinite? v 40))
+                    (k8/q8k-nonfinite? (put v 40 0 inf) 40)
+                    (k8/q8k-nonfinite? (put v 40 39 (f64/ 0.0 0.0)) 40)
+                    (k8/q8k-nonfinite? (put v 40 7 (f64- 0.0 inf)) 40)
+                    (not (k8/q8k-nonfinite? (put v 40 39 inf) 39)))))
+         (p2 (check "NaN/Inf activation row yields one all-NaN output row"
+               (and (nan-row? 64 0 inf) (nan-row? 64 0 (f64/ 0.0 0.0)) (nan-row? 64 63 (f64/ 0.0 0.0))
+                    (nan-last-row? 64 0 inf) (nan-last-row? 45 44 (f64/ 0.0 0.0))
+                    (nan-row? 45 0 inf) (nan-row? 45 44 (f64/ 0.0 0.0))))))
+    (fx+ p1 p2)))
+
+(def- deq-ok? ((sc f32-vec) (qb u8-vec) (d f32-vec) (i i64) (n i64)) -> bool
+  (cond
+    ((fx>= i n) t)
+    ((not (f64= (f32-vec-ref d i)
+                (f32-round (f64* (f32-vec-ref sc (fx/ i 32)) (f64 (k8/q8k-signed-at qb i)))))) nil)
+    (t (deq-ok? sc qb d (fx+ i 1) n))))
+
+(def- test-dequant () -> i64 !io
+  (let* ((v (randv 77 21 3.0))
+         (sc (k8/q8k-quantize-scales v 77))
+         (qb (k8/q8k-quantize-bytes v sc 77))
+         (d (k8/q8k-dequantize sc qb 77)))
+    (check "dequantize equals scale * quant for a partial last block"
+           (and (fx= (f32-vec-len d) 77) (fx= (f32-vec-len sc) 3) (deq-ok? sc qb d 0 77)))))
+
+(def xa-cli-main () -> i64 !io
+  (let* ((n (all-cases (shapes) 0))
+         (u (fx+ (fx+ (test-rounding) (test-blocks))
+                 (fx+ (fx+ (test-pack) (test-zero)) (fx+ (test-nonfinite) (test-dequant)))))
+         (l (fx+ (check "amax sees all 64 lanes of full blocks" (amax-lanes? 0 64))
+                 (check "amax sees every lane of a 13-value tail" (amax-lanes? 0 45))))
+         ;; Row-parallel (m < 4), uneven rows; then batch-parallel with every m mod 4.
+         (z (fx+ (fx+ (test-small-act) (test-half-step))
+                 (fx+ (fx+ (test-subnormal) (test-nan-weight)) (test-project-packed))))
+         (r (fx+ (parity 1 4101 128) (parity 1 3283 160)))
+         (q (fx+ (fx+ (parity 1 1027 512) (parity 2 2050 256))
+                 (fx+ (fx+ (parity 4 512 256) (parity 5 819 128)) (fx+ (parity 6 341 288) (parity 7 293 256)))))
+         (total (fx+ (fx+ (fx+ n u) (fx+ l q)) (fx+ z r)))
+         (want 39)
+         (_ (print (cat "=== Q8 KERNEL SUMMARY: " (str total) "/" (str want) " PASSED ==="))))
+    (if (fx= total want) 0 1)))

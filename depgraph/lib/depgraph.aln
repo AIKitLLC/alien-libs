@@ -1,0 +1,246 @@
+;;; lib/depgraph.aln -- Deterministic Dependency DAG Scheduler & Minimal Version Selection (MVS)
+;;;
+;;; Standalone zero-import pure-Alien leaf (--caps none --strict-types).
+;;; Inspired by Go Modules MVS (golang/go) and deterministic DAG build schedulers (Zig/Cargo/WASI):
+;;;   - Packed 48-bit SemVer (major, minor, patch in 0..65535; safe inside Alien 61-bit fixnums)
+;;;   - Lexicographically-smallest-ID-first Kahn topological build ordering
+;;;   - Exact residual cycle node count & acyclic verification
+;;;   - Reverse-dependency transitive rebuild impact analysis
+;;;   - Fixed-point Minimal Version Selection (MVS) and major-version conflict detection
+
+(module depgraph
+  (export DG-MAX-NODES DG-MAX-EDGES DG-MAX-COMP
+          dg-pack-ver dg-ver-major dg-ver-minor dg-ver-patch dg-ver-cmp
+          dg-edges-valid? dg-topo-sort dg-cycle-count
+          dg-impact-mask dg-impact-count
+          dg-mvs-resolve dg-mvs-major-conflicts)
+
+  ;; Hard DoS caps keeping all graph passes bounded and deterministic.
+  (def DG-MAX-NODES () -> i64 256)
+  (def DG-MAX-EDGES () -> i64 4096)
+  (def DG-MAX-COMP () -> i64 65535)
+
+  ;; ---- Packed SemVer Triple (48-bit: major<<32 | minor<<16 | patch) ----
+
+  (def- valid-comp? ((c i64)) -> bool
+    (and (fx>= c 0) (fx<= c (DG-MAX-COMP))))
+
+  ;; Packs (major, minor, patch) in 0..65535 into a single monotonic non-negative fixnum; -1 if invalid.
+  (def dg-pack-ver ((major i64) (minor i64) (patch i64)) -> i64
+    (if (and (valid-comp? major) (valid-comp? minor) (valid-comp? patch))
+      (fxor (fxor (fxshl major 32) (fxshl minor 16)) patch)
+      -1))
+
+  ;; Upper packed bound: (65535<<32)|(65535<<16)|65535 = 281474976710655.
+  (def- valid-packed? ((v i64)) -> bool
+    (and (fx>= v 0) (fx<= v 281474976710655)))
+
+  (def dg-ver-major ((v i64)) -> i64
+    (if (valid-packed? v) (fxand (fxshr v 32) 65535) -1))
+
+  (def dg-ver-minor ((v i64)) -> i64
+    (if (valid-packed? v) (fxand (fxshr v 16) 65535) -1))
+
+  (def dg-ver-patch ((v i64)) -> i64
+    (if (valid-packed? v) (fxand v 65535) -1))
+
+  ;; Compares two packed versions: -1 if a<b, 0 if a==b, 1 if a>b, -2 if either is invalid.
+  (def dg-ver-cmp ((a i64) (b i64)) -> i64
+    (cond
+      ((or (not (valid-packed? a)) (not (valid-packed? b))) -2)
+      ((fx< a b) -1)
+      ((fx> a b) 1)
+      (t 0)))
+
+  ;; ---- Graph Edge Validation ----
+
+  (def- edges-in-bounds? ((n i64) (from (vec i64)) (to (vec i64)) (e i64) (m i64)) -> bool
+    (if (fx>= e m)
+      t
+      (let ((u (vec-ref from e))
+            (v (vec-ref to e)))
+        (if (or (fx< u 0) (fx>= u n) (fx< v 0) (fx>= v n))
+          nil
+          (edges-in-bounds? n from to (fx+ e 1) m)))))
+
+  ;; True iff 1 <= n <= DG-MAX-NODES, len(from) == len(to) <= DG-MAX-EDGES, and all endpoints in [0, n).
+  ;; Edge (u, v) means node u depends on node v (v must build before u).
+  (def dg-edges-valid? ((n i64) (from (vec i64)) (to (vec i64))) -> bool
+    (let ((m (vec-len from)))
+      (and (fx>= n 1)
+           (fx<= n (DG-MAX-NODES))
+           (fx= m (vec-len to))
+           (fx<= m (DG-MAX-EDGES))
+           (edges-in-bounds? n from to 0 m))))
+
+  ;; ---- Lexicographically-Smallest-ID-First Kahn Topological Sort ----
+
+  ;; Builds dependency-count vector: dep-cnt[u] = number of outgoing dependencies of u.
+  (def- count-deps-loop ((from (vec i64)) (e i64) (m i64) (cnt (!vec i64))) -> (!vec i64)
+    (if (fx>= e m)
+      cnt
+      (let ((u (vec-ref from e)))
+        (count-deps-loop from (fx+ e 1) m (put cnt u (fx+ (vec-ref cnt u) 1))))))
+
+  ;; Decrements dep-cnt[u] for every edge (u, v) where v == picked.
+  (def- release-dependents ((from (vec i64)) (to (vec i64)) (picked i64) (e i64) (m i64) (cnt (!vec i64))) -> (!vec i64)
+    (cond
+      ((fx>= e m) cnt)
+      ((fx= (vec-ref to e) picked)
+       (let ((u (vec-ref from e)))
+         (release-dependents from to picked (fx+ e 1) m (put cnt u (fx- (vec-ref cnt u) 1)))))
+      (t (release-dependents from to picked (fx+ e 1) m cnt))))
+
+  ;; Scans i = 0..n-1 for smallest node with cnt[i] == 0 (cnt[i] == -1 marks placed).
+  (def- kahn-scan ((n i64) (from (vec i64)) (to (vec i64)) (m i64)
+                   (cnt (!vec i64)) (out (!vec i64)) (placed i64) (i i64)) -> (vec i64)
+    (cond
+      ((fx>= placed n) (let ((res out)) res))
+      ((fx>= i n) (vec))
+      ((fx= (vec-ref cnt i) 0)
+       (kahn-scan n from to m
+                  (release-dependents from to i 0 m (put cnt i -1))
+                  (put out placed i)
+                  (fx+ placed 1)
+                  0))
+      (t (kahn-scan n from to m cnt out placed (fx+ i 1)))))
+
+  ;; Deterministic build order: dependencies always appear before dependents; ties pick lowest node ID.
+  ;; Returns empty (vec) if graph is invalid or contains a cycle.
+  (def dg-topo-sort ((n i64) (from (vec i64)) (to (vec i64))) -> (vec i64)
+    (if (not (dg-edges-valid? n from to))
+      (vec)
+      (let ((m (vec-len from)))
+        (kahn-scan n from to m
+                   (count-deps-loop from 0 m (vec-make n 0))
+                   (vec-make n 0)
+                   0
+                   0))))
+
+  ;; Counts nodes that could not be scheduled due to cycles; 0 if DAG, -1 if graph inputs are invalid.
+  (def- kahn-count-scan ((n i64) (from (vec i64)) (to (vec i64)) (m i64)
+                         (cnt (!vec i64)) (placed i64) (i i64)) -> i64
+    (cond
+      ((fx>= placed n) 0)
+      ((fx>= i n) (fx- n placed))
+      ((fx= (vec-ref cnt i) 0)
+       (kahn-count-scan n from to m
+                        (release-dependents from to i 0 m (put cnt i -1))
+                        (fx+ placed 1)
+                        0))
+      (t (kahn-count-scan n from to m cnt placed (fx+ i 1)))))
+
+  (def dg-cycle-count ((n i64) (from (vec i64)) (to (vec i64))) -> i64
+    (if (not (dg-edges-valid? n from to))
+      -1
+      (let ((m (vec-len from)))
+        (kahn-count-scan n from to m
+                         (count-deps-loop from 0 m (vec-make n 0))
+                         0
+                         0))))
+
+  ;; ---- Reverse-Dependency Rebuild Impact Analysis ----
+
+  ;; One Bellman-style propagation pass: if edge (u, v) has mark[v] == 1, set mark[u] = 1.
+  (def- impact-pass ((from (vec i64)) (to (vec i64)) (e i64) (m i64) (mark (!vec i64))) -> (!vec i64)
+    (if (fx>= e m)
+      mark
+      (let ((u (vec-ref from e))
+            (v (vec-ref to e)))
+        (if (fx= (vec-ref mark v) 1)
+          (impact-pass from to (fx+ e 1) m (put mark u 1))
+          (impact-pass from to (fx+ e 1) m mark)))))
+
+  (def- impact-fixpoint ((from (vec i64)) (to (vec i64)) (m i64) (mark (!vec i64)) (iters i64)) -> (vec i64)
+    (if (fx<= iters 0)
+      (let ((res mark)) res)
+      (impact-fixpoint from to m (impact-pass from to 0 m mark) (fx- iters 1))))
+
+  ;; Returns length-n 0/1 mask of all nodes transitively depending on changed-node (including itself).
+  ;; Returns empty (vec) if graph or changed-node is invalid.
+  (def dg-impact-mask ((n i64) (from (vec i64)) (to (vec i64)) (changed-node i64)) -> (vec i64)
+    (if (or (not (dg-edges-valid? n from to))
+            (fx< changed-node 0)
+            (fx>= changed-node n))
+      (vec)
+      (impact-fixpoint from to (vec-len from) (put (vec-make n 0) changed-node 1) (fx- n 1))))
+
+  (def- sum-vec ((v (vec i64)) (i i64) (n i64) (acc i64)) -> i64
+    (if (fx>= i n) acc (sum-vec v (fx+ i 1) n (fx+ acc (vec-ref v i)))))
+
+  ;; Number of nodes impacted by changing changed-node (1..n), or -1 if inputs are invalid.
+  (def dg-impact-count ((n i64) (from (vec i64)) (to (vec i64)) (changed-node i64)) -> i64
+    (let ((mask (dg-impact-mask n from to changed-node)))
+      (if (fx= (vec-len mask) 0) -1 (sum-vec mask 0 n 0))))
+
+  ;; ---- Go-Style Minimal Version Selection (MVS) ----
+
+  (def- all-valid-vers? ((vs (vec i64)) (i i64) (n i64) (allow-zero bool)) -> bool
+    (if (fx>= i n)
+      t
+      (let ((v (vec-ref vs i)))
+        (if (and (valid-packed? v) (or allow-zero (fx> v 0)))
+          (all-valid-vers? vs (fx+ i 1) n allow-zero)
+          nil))))
+
+  (def- copy-vec-loop ((src (vec i64)) (dst (!vec i64)) (i i64) (n i64)) -> (!vec i64)
+    (if (fx>= i n) dst (copy-vec-loop src (put dst i (vec-ref src i)) (fx+ i 1) n)))
+
+  ;; One MVS relaxation pass: if selected[u] > 0 and req > selected[v], raise selected[v] to req.
+  (def- mvs-pass ((from (vec i64)) (to (vec i64)) (reqs (vec i64)) (e i64) (m i64)
+                  (sel (!vec i64))) -> (!vec i64)
+    (if (fx>= e m)
+      sel
+      (let ((u (vec-ref from e))
+            (v (vec-ref to e))
+            (req (vec-ref reqs e)))
+        (if (and (fx> (vec-ref sel u) 0) (fx> req (vec-ref sel v)))
+          (mvs-pass from to reqs (fx+ e 1) m (put sel v req))
+          (mvs-pass from to reqs (fx+ e 1) m sel)))))
+
+  (def- mvs-fixpoint ((from (vec i64)) (to (vec i64)) (reqs (vec i64)) (m i64)
+                      (sel (!vec i64)) (iters i64)) -> (vec i64)
+    (if (fx<= iters 0)
+      (let ((res sel)) res)
+      (mvs-fixpoint from to reqs m (mvs-pass from to reqs 0 m sel) (fx- iters 1))))
+
+  ;; Deterministic Go-style MVS resolver:
+  ;; initial-vers[i] is 0 (not root-required) or packed version > 0.
+  ;; Every active edge (u, v, req) requires selected[v] >= req whenever selected[u] > 0.
+  ;; Runs n passes so length-n cycles and 1-node self-loops always reach the exact fixed point.
+  ;; Returns length-n selected packed versions, or empty (vec) if any input is invalid.
+  (def dg-mvs-resolve ((n i64) (initial-vers (vec i64)) (from (vec i64)) (to (vec i64)) (reqs (vec i64))) -> (vec i64)
+    (let ((m (vec-len from)))
+      (if (or (not (dg-edges-valid? n from to))
+              (not (fx= (vec-len initial-vers) n))
+              (not (fx= (vec-len reqs) m))
+              (not (all-valid-vers? initial-vers 0 n t))
+              (not (all-valid-vers? reqs 0 m nil)))
+        (vec)
+        (mvs-fixpoint from to reqs m (copy-vec-loop initial-vers (vec-make n 0) 0 n) n))))
+
+  ;; Counts active edges whose resolved major version differs from the requested major version.
+  ;; Returns -1 if any input is invalid.
+  (def- count-major-conflicts-loop ((sel (vec i64)) (from (vec i64)) (to (vec i64)) (reqs (vec i64))
+                                    (e i64) (m i64) (acc i64)) -> i64
+    (if (fx>= e m)
+      acc
+      (let* ((u (vec-ref from e))
+             (v (vec-ref to e))
+             (su (vec-ref sel u))
+             (sv (vec-ref sel v))
+             (req (vec-ref reqs e)))
+        (if (and (fx> su 0)
+                 (or (fx= sv 0) (not (fx= (dg-ver-major sv) (dg-ver-major req)))))
+          (count-major-conflicts-loop sel from to reqs (fx+ e 1) m (fx+ acc 1))
+          (count-major-conflicts-loop sel from to reqs (fx+ e 1) m acc)))))
+
+  (def dg-mvs-major-conflicts ((n i64) (sel (vec i64)) (from (vec i64)) (to (vec i64)) (reqs (vec i64))) -> i64
+    (let ((m (vec-len from)))
+      (if (or (not (dg-edges-valid? n from to))
+              (not (fx= (vec-len sel) n))
+              (not (fx= (vec-len reqs) m))
+              (not (all-valid-vers? sel 0 n t))
+              (not (all-valid-vers? reqs 0 m nil)))
+        -1
+        (count-major-conflicts-loop sel from to reqs 0 m 0)))))

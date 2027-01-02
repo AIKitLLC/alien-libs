@@ -1,0 +1,198 @@
+;;; tests/depgraph_test.aln -- Comprehensive mutation-killing test suite for depgraph.aln
+
+(import depgraph :as dg)
+
+(def check-eq ((name str) (got i64) (want i64)) -> i64 !io
+  (if (fx= got want)
+    0
+    (progn
+      (print (cat "FAIL " name ": got=" (format-sexp got) " want=" (format-sexp want)))
+      1)))
+
+(def check-bool ((name str) (got bool) (want bool)) -> i64 !io
+  (if (if got want (not want))
+    0
+    (progn
+      (print (cat "FAIL " name ": bool mismatch"))
+      1)))
+
+(def check-vec ((name str) (got (vec i64)) (want (vec i64))) -> i64 !io
+  (let ((gn (vec-len got))
+        (wn (vec-len want)))
+    (if (not (fx= gn wn))
+      (progn
+        (print (cat "FAIL " name ": len got=" (format-sexp gn) " want=" (format-sexp wn)))
+        1)
+      (check-vec-loop name got want 0 gn))))
+
+(def check-vec-loop ((name str) (got (vec i64)) (want (vec i64)) (i i64) (n i64)) -> i64 !io
+  (cond
+    ((fx>= i n) 0)
+    ((fx= (vec-ref got i) (vec-ref want i))
+     (check-vec-loop name got want (fx+ i 1) n))
+    (t
+     (progn
+       (print (cat "FAIL " name "[" (format-sexp i) "]: got=" (format-sexp (vec-ref got i))
+                   " want=" (format-sexp (vec-ref want i))))
+       1))))
+
+(def sum-checks ((xs (list i64)) (acc i64)) -> i64
+  (if (pairp xs) (sum-checks (cdr xs) (fx+ acc (car xs))) acc))
+
+(def xa-cli-main () -> i64 !io
+  (let* ((v0 (dg/dg-pack-ver 0 0 0))
+         (v100 (dg/dg-pack-ver 1 0 0))
+         (v120 (dg/dg-pack-ver 1 2 0))
+         (v123 (dg/dg-pack-ver 1 2 3))
+         (v150 (dg/dg-pack-ver 1 5 0))
+         (v200 (dg/dg-pack-ver 2 0 0))
+         (v300 (dg/dg-pack-ver 3 0 0))
+         (v500 (dg/dg-pack-ver 5 0 0))
+         (vmax (dg/dg-pack-ver 65535 65535 65535))
+         (vover (fx+ vmax 1))
+         ;; Diamond DAG: 0 -> {1, 2}, 1 -> 3, 2 -> 3 (deps build first: 3, 1, 2, 0)
+         (df (vec 0 0 1 2))
+         (dt (vec 1 2 3 3))
+         ;; Chain 0 -> 1 -> 2 -> 3 (3 builds first)
+         (cf (vec 0 1 2))
+         (ct (vec 1 2 3))
+         ;; Cyclic graph: 0 -> 1, 1 -> 2, 2 -> 1, 3 -> 4 (nodes 3, 4 acyclic; 0, 1, 2 blocked = 3)
+         (cyf (vec 0 1 2 3))
+         (cyt (vec 1 2 1 4))
+         ;; Self-loop on single node 0
+         (sf (vec 0))
+         (st (vec 0))
+         ;; Oversize edges vector (4097 edges)
+         (big-f (let ((v (vec-make 4097 0))) v))
+         (big-t (let ((v (vec-make 4097 0))) v))
+         ;; Exact boundary edges vector (4096 edges)
+         (max-f (let ((v (vec-make 4096 0))) v))
+         (max-t (let ((v (vec-make 4096 1))) v))
+         ;; MVS diamond: root selects 0@1.0.0; 0->1@1.2.0, 0->2@1.0.0, 1->3@1.2.3, 2->3@1.5.0
+         (mvs-init (vec v100 0 0 0))
+         (mvs-reqs (vec v120 v100 v123 v150))
+         (mvs-res (dg/dg-mvs-resolve 4 mvs-init df dt mvs-reqs))
+         ;; MVS multi-hop reversed-edge chain: (2->3, 1->2, 0->1) requires all n-1=3 passes!
+         (mvs-chain (dg/dg-mvs-resolve 4 (vec v100 0 0 0) (vec 2 1 0) (vec 3 2 1) (vec v200 v150 v120)))
+         ;; MVS major conflict: 0->1@1.2.0, 0->2@1.0.0, 1->3@1.2.3, 2->3@2.0.0 => sel[3]=2.0.0 conflicts with 1->3@1.2.3
+         (mvs-reqs-brk (vec v120 v100 v123 v200))
+         (mvs-res-brk (dg/dg-mvs-resolve 4 mvs-init df dt mvs-reqs-brk))
+         ;; MVS with inactive node 4 (sel[4]=0) depending on 3@1.0.0 (must NOT raise sel[3] or conflict)
+         (mvs-inact (dg/dg-mvs-resolve 5 (vec v100 0 0 0 0) (vec 0 4) (vec 1 1) (vec v120 v200)))
+         ;; MVS 3-node cycle with reverse-order edges: requires all n=3 passes to raise sel[0] -> v500
+         (mvs-cyc3 (dg/dg-mvs-resolve 3 (vec v100 0 0) (vec 2 1 0) (vec 0 2 1) (vec v500 v300 v200)))
+         ;; MVS 1-node self-loop: requires n=1 pass (not n-1=0) to raise sel[0] -> v500
+         (mvs-self1 (dg/dg-mvs-resolve 1 (vec v100) (vec 0) (vec 0) (vec v500)))
+         (fails
+           (sum-checks
+             (list
+               ;; 1. Constants & packed SemVer
+               (check-eq "const-max-nodes" (dg/DG-MAX-NODES) 256)
+               (check-eq "const-max-edges" (dg/DG-MAX-EDGES) 4096)
+               (check-eq "const-max-comp" (dg/DG-MAX-COMP) 65535)
+               (check-eq "pack-zero" v0 0)
+               (check-eq "pack-max" vmax 281474976710655)
+               (check-eq "pack-123-maj" (dg/dg-ver-major v123) 1)
+               (check-eq "pack-123-min" (dg/dg-ver-minor v123) 2)
+               (check-eq "pack-123-pat" (dg/dg-ver-patch v123) 3)
+               (check-eq "pack-asym-maj" (dg/dg-ver-major (dg/dg-pack-ver 7 19 413)) 7)
+               (check-eq "pack-asym-min" (dg/dg-ver-minor (dg/dg-pack-ver 7 19 413)) 19)
+               (check-eq "pack-asym-pat" (dg/dg-ver-patch (dg/dg-pack-ver 7 19 413)) 413)
+               (check-eq "pack-max-maj" (dg/dg-ver-major vmax) 65535)
+               (check-eq "pack-max-min" (dg/dg-ver-minor vmax) 65535)
+               (check-eq "pack-max-pat" (dg/dg-ver-patch vmax) 65535)
+               ;; Boundary rejections one param at a time
+               (check-eq "pack-neg-maj" (dg/dg-pack-ver -1 0 0) -1)
+               (check-eq "pack-hi-maj" (dg/dg-pack-ver 65536 0 0) -1)
+               (check-eq "pack-neg-min" (dg/dg-pack-ver 0 -1 0) -1)
+               (check-eq "pack-hi-min" (dg/dg-pack-ver 0 65536 0) -1)
+               (check-eq "pack-neg-pat" (dg/dg-pack-ver 0 0 -1) -1)
+               (check-eq "pack-hi-pat" (dg/dg-pack-ver 0 0 65536) -1)
+               (check-eq "maj-neg" (dg/dg-ver-major -1) -1)
+               (check-eq "maj-over" (dg/dg-ver-major vover) -1)
+               (check-eq "min-neg" (dg/dg-ver-minor -1) -1)
+               (check-eq "min-over" (dg/dg-ver-minor vover) -1)
+               (check-eq "pat-neg" (dg/dg-ver-patch -1) -1)
+               (check-eq "pat-over" (dg/dg-ver-patch vover) -1)
+               (check-eq "cmp-lt" (dg/dg-ver-cmp v120 v123) -1)
+               (check-eq "cmp-gt" (dg/dg-ver-cmp v200 v150) 1)
+               (check-eq "cmp-eq" (dg/dg-ver-cmp v123 v123) 0)
+               (check-eq "cmp-zero-max" (dg/dg-ver-cmp v0 vmax) -1)
+               (check-eq "cmp-bad-a-neg" (dg/dg-ver-cmp -1 v100) -2)
+               (check-eq "cmp-bad-a-hi" (dg/dg-ver-cmp vover v100) -2)
+               (check-eq "cmp-bad-b-neg" (dg/dg-ver-cmp v100 -1) -2)
+               (check-eq "cmp-bad-b-hi" (dg/dg-ver-cmp v100 vover) -2)
+
+               ;; 2. dg-edges-valid?
+               (check-bool "valid-1-node-0-edges" (dg/dg-edges-valid? 1 (vec) (vec)) t)
+               (check-bool "valid-256-nodes" (dg/dg-edges-valid? 256 (vec 0) (vec 255)) t)
+               (check-bool "valid-4096-edges" (dg/dg-edges-valid? 2 max-f max-t) t)
+               (check-bool "invalid-n-0" (dg/dg-edges-valid? 0 (vec) (vec)) nil)
+               (check-bool "invalid-n-257" (dg/dg-edges-valid? 257 (vec) (vec)) nil)
+               (check-bool "invalid-len-mismatch" (dg/dg-edges-valid? 3 (vec 0 1) (vec 1)) nil)
+               (check-bool "invalid-4097-edges" (dg/dg-edges-valid? 2 big-f big-t) nil)
+               (check-bool "invalid-u-neg" (dg/dg-edges-valid? 3 (vec -1) (vec 0)) nil)
+               (check-bool "invalid-u-oob" (dg/dg-edges-valid? 3 (vec 3) (vec 0)) nil)
+               (check-bool "invalid-v-neg" (dg/dg-edges-valid? 3 (vec 0) (vec -1)) nil)
+               (check-bool "invalid-v-oob" (dg/dg-edges-valid? 3 (vec 0) (vec 3)) nil)
+
+               ;; 3. dg-topo-sort & dg-cycle-count
+               (check-vec "topo-empty-edges" (dg/dg-topo-sort 3 (vec) (vec)) (vec 0 1 2))
+               (check-vec "topo-diamond" (dg/dg-topo-sort 4 df dt) (vec 3 1 2 0))
+               (check-vec "topo-chain" (dg/dg-topo-sort 4 cf ct) (vec 3 2 1 0))
+               ;; Tie-break test: 2->0, 1->0 => 0 ready first, then 1 and 2 ready; lowest ID 1 precedes 2
+               (check-vec "topo-tiebreak" (dg/dg-topo-sort 3 (vec 2 1) (vec 0 0)) (vec 0 1 2))
+               (check-vec "topo-cycle-empty" (dg/dg-topo-sort 5 cyf cyt) (vec))
+               (check-vec "topo-selfloop" (dg/dg-topo-sort 1 sf st) (vec))
+               (check-vec "topo-invalid" (dg/dg-topo-sort 0 (vec) (vec)) (vec))
+               (check-eq "cycle-dag" (dg/dg-cycle-count 4 df dt) 0)
+               (check-eq "cycle-partial" (dg/dg-cycle-count 5 cyf cyt) 3)
+               (check-eq "cycle-selfloop" (dg/dg-cycle-count 1 sf st) 1)
+               (check-eq "cycle-invalid" (dg/dg-cycle-count 0 (vec) (vec)) -1)
+
+               ;; 4. dg-impact-mask & dg-impact-count
+               (check-vec "impact-leaf-3" (dg/dg-impact-mask 4 df dt 3) (vec 1 1 1 1))
+               (check-vec "impact-mid-1" (dg/dg-impact-mask 4 df dt 1) (vec 1 1 0 0))
+               (check-vec "impact-root-0" (dg/dg-impact-mask 4 df dt 0) (vec 1 0 0 0))
+               (check-vec "impact-chain-3" (dg/dg-impact-mask 4 cf ct 3) (vec 1 1 1 1))
+               (check-vec "impact-bad-graph" (dg/dg-impact-mask 0 (vec) (vec) 0) (vec))
+               (check-vec "impact-neg-node" (dg/dg-impact-mask 4 df dt -1) (vec))
+               (check-vec "impact-oob-node" (dg/dg-impact-mask 4 df dt 4) (vec))
+               (check-eq "impact-cnt-3" (dg/dg-impact-count 4 df dt 3) 4)
+               (check-eq "impact-cnt-1" (dg/dg-impact-count 4 df dt 1) 2)
+               (check-eq "impact-cnt-0" (dg/dg-impact-count 4 df dt 0) 1)
+               (check-eq "impact-cnt-bad" (dg/dg-impact-count 4 df dt 4) -1)
+
+               ;; 5. dg-mvs-resolve & dg-mvs-major-conflicts
+               (check-vec "mvs-diamond" mvs-res (vec v100 v120 v100 v150))
+               (check-vec "mvs-chain" mvs-chain (vec v100 v120 v150 v200))
+               (check-vec "mvs-breaking" mvs-res-brk (vec v100 v120 v100 v200))
+               (check-vec "mvs-inactive-ignored" mvs-inact (vec v100 v120 0 0 0))
+               (check-vec "mvs-cycle-3node" mvs-cyc3 (vec v500 v200 v300))
+               (check-vec "mvs-self-loop-1node" mvs-self1 (vec v500))
+               ;; Root version already higher than edge req stays unchanged
+               (check-vec "mvs-keep-higher" (dg/dg-mvs-resolve 2 (vec v100 v150) (vec 0) (vec 1) (vec v120)) (vec v100 v150))
+               ;; MVS validation failures one param at a time
+               (check-vec "mvs-bad-graph" (dg/dg-mvs-resolve 0 (vec) (vec) (vec) (vec)) (vec))
+               (check-vec "mvs-bad-init-len" (dg/dg-mvs-resolve 4 (vec v100) df dt mvs-reqs) (vec))
+               (check-vec "mvs-bad-reqs-len" (dg/dg-mvs-resolve 4 mvs-init df dt (vec v100)) (vec))
+               (check-vec "mvs-bad-init-val" (dg/dg-mvs-resolve 4 (vec -1 0 0 0) df dt mvs-reqs) (vec))
+               (check-vec "mvs-bad-req-zero" (dg/dg-mvs-resolve 4 mvs-init df dt (vec 0 v100 v123 v150)) (vec))
+               (check-vec "mvs-bad-req-over" (dg/dg-mvs-resolve 4 mvs-init df dt (vec vover v100 v123 v150)) (vec))
+               ;; Major conflicts
+               (check-eq "mvs-conf-0" (dg/dg-mvs-major-conflicts 4 mvs-res df dt mvs-reqs) 0)
+               (check-eq "mvs-conf-1" (dg/dg-mvs-major-conflicts 4 mvs-res-brk df dt mvs-reqs-brk) 1)
+               ;; Missing target selected version (sel[1] = 0 while sel[0] > 0) counts as conflict
+               (check-eq "mvs-conf-missing" (dg/dg-mvs-major-conflicts 2 (vec v100 0) (vec 0) (vec 1) (vec v100)) 1)
+               ;; Inactive node (sel[0]=0) has 0 conflicts even if req major differs
+               (check-eq "mvs-conf-inactive" (dg/dg-mvs-major-conflicts 2 (vec 0 v200) (vec 0) (vec 1) (vec v100)) 0)
+               ;; Major conflict validation failures
+               (check-eq "mvs-conf-bad-graph" (dg/dg-mvs-major-conflicts 0 (vec) (vec) (vec) (vec)) -1)
+               (check-eq "mvs-conf-bad-sel-len" (dg/dg-mvs-major-conflicts 4 (vec v100) df dt mvs-reqs) -1)
+               (check-eq "mvs-conf-bad-req-len" (dg/dg-mvs-major-conflicts 4 mvs-res df dt (vec v100)) -1)
+               (check-eq "mvs-conf-bad-sel-val" (dg/dg-mvs-major-conflicts 4 (vec vover 0 0 0) df dt mvs-reqs) -1)
+               (check-eq "mvs-conf-bad-req-val" (dg/dg-mvs-major-conflicts 4 mvs-res df dt (vec 0 v100 v123 v150)) -1))
+             0)))
+    (if (fx= fails 0)
+      (progn (print "[PASS] depgraph") 0)
+      (progn (print (cat "[FAIL] depgraph count=" (format-sexp fails))) 1))))

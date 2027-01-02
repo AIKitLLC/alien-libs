@@ -1,0 +1,926 @@
+;;; tests/nf4_test.aln -- Comprehensive NF4 & Double-Quantized NF4-DQ Test & Bench Suite
+;;;
+;;; Verifies:
+;;;   1. Constants, exact 16-level QLoRA / bitsandbytes NF4 codebook bijection (0 error),
+;;;      exact 15-midpoint tie-breaking (x == mid[k] -> k, x > mid[k] -> k+1), and out-of-range guards.
+;;;   2. Edge blocks: all-zero (0x77 nibbles, scale=0, exact 0.0 decode), -0.0, constant +/-,
+;;;      symmetric extremes, subnormals, mixed zero+nonzero DQ scale non-negative clamp,
+;;;      multi-superblock (256 & 300 blocks) & round-clamp-i7 +/-127 saturation.
+;;;   3. Exact storage bytes, effective bpw (4.500 vs 4.127), 7B (~315 MiB) & 30B (~1.35 GiB) savings,
+;;;      and 61-bit overflow guards.
+;;;   4. Controlled Gaussian LLM-Weight A/B (4,096 Box-Muller & CLT weights):
+;;;      proves NF4 strictly beats linear Q4_0 on rel_l2, cosine_sim, and SQNR dB while NF4-DQ
+;;;      preserves accuracy within < 0.002 rel_l2 delta at 4.127 bpw vs 4.500 bpw.
+;;;   5. Direct nf4-dot & nf4-dq-dot parity vs dequant + f32 dot (rel_l2 <= 1e-6) and
+;;;      WebLLM-style nf4-eval-metrics / nf4-verify-group-accuracy boundary tests.
+;;;   6. Hostile fuzz (NaN/+Inf/-Inf/mixed +-Inf, zero/non-64 lengths, truncated/corrupted structs,
+;;;      negative scales/offsets, 61-bit overflow -> 0 crashes).
+;;;   7. Perf benchmark: nf4-encode, nf4-decode, nf4-dq-encode, nf4-dq-decode (MB/s),
+;;;      nf4-dot & nf4-dq-dot (GB/s).
+
+(import quant.nf4 :as nf4)
+
+;; ---- Helpers (no runtime f64<= / f64>=; finite-guarded) ----
+
+(def- finite-f64? ((v f64)) -> bool
+  (u64< (u64-and (f64->bits v) 9223372036854775807) 9218868437227405312))
+
+(def- f64-le? ((a f64) (b f64)) -> bool
+  (and (finite-f64? a) (finite-f64? b) (not (f64> a b))))
+
+(def- f64-ge? ((a f64) (b f64)) -> bool
+  (and (finite-f64? a) (finite-f64? b) (not (f64< a b))))
+
+(def- abs-f64 ((v f64)) -> f64
+  (if (f64< v 0.0) (f64- 0.0 v) v))
+
+(def- check ((label str) (ok bool)) -> i64 !io
+  (if ok
+    (progn (print (cat "[PASS] " label)) 1)
+    (progn (print (cat "[FAIL] " label)) 0)))
+
+(def- all-ok ((xs (list bool))) -> bool
+  (cond
+    ((null xs) t)
+    ((car xs) (all-ok (cdr xs)))
+    (t nil)))
+
+(def- is-err-i64? ((res (or (tuple 'ok i64) (tuple 'err str)))) -> bool
+  (equal (at res 0) 'err))
+
+(def- is-exact-err-i64? ((res (or (tuple 'ok i64) (tuple 'err str))) (want str)) -> bool
+  (and (equal (at res 0) 'err) (equal (at res 1) want)))
+
+(def- is-err-f64? ((res (or (tuple 'ok f64) (tuple 'err str)))) -> bool
+  (equal (at res 0) 'err))
+
+(def- is-err-bool? ((res (or (tuple 'ok bool) (tuple 'err str)))) -> bool
+  (equal (at res 0) 'err))
+
+(def- is-err-f32v? ((res (or (tuple 'ok f32-vec) (tuple 'err str)))) -> bool
+  (equal (at res 0) 'err))
+
+(def- is-err-nf4? ((res (or (tuple 'ok nf4/NF4BlockTensor) (tuple 'err str)))) -> bool
+  (equal (at res 0) 'err))
+
+(def- is-err-dq? ((res (or (tuple 'ok nf4/NF4DQTensor) (tuple 'err str)))) -> bool
+  (equal (at res 0) 'err))
+
+(def- is-err-met? ((res (or (tuple 'ok nf4/NF4Metrics) (tuple 'err str)))) -> bool
+  (equal (at res 0) 'err))
+
+(def- lcg-next ((seed i64)) -> i64
+  (fxand (fx+ (fx* seed 1103515245) 12345) 2147483647))
+
+;; Pure-Alien ln and sincos for exact Box-Muller Gaussian generation in tests.
+(def- test-ln-f64 ((x f64)) -> f64
+  (let* ((b (f64->bits x))
+         (e-raw (f64- (f64 (u64-and (u64-shr b 52) 2047)) 1023.0))
+         (m-raw (bits->f64 (u64-or (u64-and b 4503599627370495) 4607182418800017408)))
+         (hi-m (f64> m-raw 1.4142135623730951))
+         (m (if hi-m (f64* m-raw 0.5) m-raw))
+         (e (if hi-m (f64+ e-raw 1.0) e-raw))
+         (t1 (f64/ (f64- m 1.0) (f64+ m 1.0)))
+         (t2 (f64* t1 t1))
+         (p (f64-fma t2 0.058823529411764705 0.066666666666666666))
+         (p (f64-fma t2 p 0.076923076923076927))
+         (p (f64-fma t2 p 0.090909090909090912))
+         (p (f64-fma t2 p 0.1111111111111111))
+         (p (f64-fma t2 p 0.14285714285714285))
+         (p (f64-fma t2 p 0.2))
+         (p (f64-fma t2 p 0.33333333333333331))
+         (lm (f64* (f64+ t1 t1) (f64-fma t2 p 1.0))))
+    (f64-fma e 0.6931471803691238 (f64-fma e 1.9082149292705877e-10 lm))))
+
+(def- test-sincos-f64 ((x f64)) -> (tuple f64 f64)
+  (let* ((k (f64-floor (f64-fma x 0.6366197723675814 0.5)))
+         (r0 (f64- x (f64* k 1.57079632673412561417)))
+         (r1 (f64- r0 (f64* k 6.07710050650619224932e-11)))
+         (r (f64- r1 (f64* k 2.02226624879595063154e-21)))
+         (r2 (f64* r r))
+         (sp (f64-fma r2 -7.6471637318198164e-13 1.6059043836821613e-10))
+         (sp (f64-fma r2 sp -2.505210838544172e-8))
+         (sp (f64-fma r2 sp 0.0000027557319223985893))
+         (sp (f64-fma r2 sp -0.00019841269841269841))
+         (sp (f64-fma r2 sp 0.0083333333333333332))
+         (sp (f64-fma r2 sp -0.16666666666666666))
+         (s (f64* r (f64-fma r2 sp 1.0)))
+         (cp (f64-fma r2 4.7794773323873853e-14 -1.1470745597729725e-11))
+         (cp (f64-fma r2 cp 2.08767569878681e-9))
+         (cp (f64-fma r2 cp -2.7557319223985888e-7))
+         (cp (f64-fma r2 cp 0.000024801587301587302))
+         (cp (f64-fma r2 cp -0.0013888888888888889))
+         (cp (f64-fma r2 cp 0.041666666666666664))
+         (cp (f64-fma r2 cp -0.5))
+         (c (f64-fma r2 cp 1.0))
+         (q (u64-and (f64->bits (f64+ k 6755399441055744.0)) 3)))
+    (cond
+      ((u64= q 0) (vec s c))
+      ((u64= q 1) (vec c (f64- 0.0 s)))
+      ((u64= q 2) (vec (f64- 0.0 s) (f64- 0.0 c)))
+      (t (vec (f64- 0.0 c) s)))))
+
+;; Deterministic Box-Muller N(0, std^2) generator (even n).
+(def- gen-gaussian-bm-loop ((out !f32-vec) (i i64) (n i64) (seed i64) (std f64)) -> f32-vec
+  (if (fx>= i n)
+    out
+    (let* ((s1 (lcg-next seed))
+           (s2 (lcg-next s1))
+           (u1 (f64/ (f64+ (f64 s1) 0.5) 2147483648.0))
+           (u2 (f64/ (f64+ (f64 s2) 0.5) 2147483648.0))
+           (rad (f64sqrt (f64* -2.0 (test-ln-f64 u1))))
+           (sc (test-sincos-f64 (f64* 6.28318530717958647692 u2)))
+           (z0 (f64* (f64* rad (at sc 1)) std))
+           (z1 (f64* (f64* rad (at sc 0)) std))
+           ((o1 !f32-vec) (f32-vec-set out i z0)))
+      (gen-gaussian-bm-loop (f32-vec-set o1 (fx+ i 1) z1) (fx+ i 2) n s2 std))))
+
+(def- gen-gaussian-bm ((n i64) (seed i64) (std f64)) -> f32-vec
+  (gen-gaussian-bm-loop (f32-vec-make n 0.0) 0 n seed std))
+
+;; Deterministic CLT-12 N(0, std^2) generator (fast for large bench vectors).
+(def- clt12-sample ((seed i64) (k i64) (acc f64)) -> (tuple f64 i64)
+  (if (fx>= k 12)
+    (vec (f64- acc 6.0) seed)
+    (let ((ns (lcg-next seed)))
+      (clt12-sample ns (fx+ k 1) (f64+ acc (f64/ (f64 ns) 2147483648.0))))))
+
+(def- gen-gaussian-clt-loop ((out !f32-vec) (i i64) (n i64) (seed i64) (std f64)) -> f32-vec
+  (if (fx>= i n)
+    out
+    (let* ((p (clt12-sample seed 0 0.0))
+           (z (f64* (at p 0) std)))
+      (gen-gaussian-clt-loop (f32-vec-set out i z) (fx+ i 1) n (at p 1) std))))
+
+(def- gen-gaussian-clt ((n i64) (seed i64) (std f64)) -> f32-vec
+  (gen-gaussian-clt-loop (f32-vec-make n 0.0) 0 n seed std))
+
+(def- gen-uniform-loop ((out !f32-vec) (i i64) (n i64) (seed i64) (scale f64)) -> f32-vec
+  (if (fx>= i n)
+    out
+    (let* ((ns (lcg-next seed))
+           (u (f64- (f64/ (f64 (fxand ns 65535)) 32768.0) 1.0)))
+      (gen-uniform-loop (f32-vec-set out i (f64* u scale)) (fx+ i 1) n ns scale))))
+
+(def- gen-uniform ((n i64) (seed i64) (scale f64)) -> f32-vec
+  (gen-uniform-loop (f32-vec-make n 0.0) 0 n seed scale))
+
+(def- clone-f32-loop ((src f32-vec) (i i64) (n i64) (dst !f32-vec)) -> !f32-vec
+  (if (fx>= i n)
+    dst
+    (clone-f32-loop src (fx+ i 1) n (f32-vec-set dst i (f32-vec-ref src i)))))
+
+(def- clone-f32 ((src f32-vec)) -> !f32-vec
+  (let ((n (f32-vec-len src)))
+    (clone-f32-loop src 0 n (f32-vec-make n 0.0))))
+
+(def- f32-dot-ref ((a f32-vec) (b f32-vec) (i i64) (n i64) (acc f64)) -> f64
+  (if (fx>= i n)
+    acc
+    (f32-dot-ref a b (fx+ i 1) n (f64-fma (f32-vec-ref a i) (f32-vec-ref b i) acc))))
+
+(def- f32-all-eq-loop ((a f32-vec) (i i64) (n i64) (val f64)) -> bool
+  (cond
+    ((fx>= i n) t)
+    ((not (f64= (f32-vec-ref a i) val)) nil)
+    (t (f32-all-eq-loop a (fx+ i 1) n val))))
+
+(def- u8-all-eq-loop ((a u8-vec) (i i64) (n i64) (val i64)) -> bool
+  (cond
+    ((fx>= i n) t)
+    ((not (fx= (u8-vec-ref a i) val)) nil)
+    (t (u8-all-eq-loop a (fx+ i 1) n val))))
+
+(def- f32-bits-exact-loop ((a f32-vec) (b f32-vec) (i i64) (n i64)) -> bool
+  (cond
+    ((fx>= i n) t)
+    ((not (fx= (f64->f32-bits (f32-vec-ref a i)) (f64->f32-bits (f32-vec-ref b i)))) nil)
+    (t (f32-bits-exact-loop a b (fx+ i 1) n))))
+
+;; Linear Q4_0 block-64 reference quantizer (GGML asymmetric [-8..7], matched 4.500 bpw) for A/B.
+(def- q40-blk-signed-max ((src f32-vec) (off i64) (j i64) (bs i64) (best-abs f64) (best-val f64)) -> f64
+  (if (fx>= j bs)
+    best-val
+    (let* ((v (f32-vec-ref src (fx+ off j)))
+           (av (abs-f64 v)))
+      (if (f64> av best-abs)
+        (q40-blk-signed-max src off (fx+ j 1) bs av v)
+        (q40-blk-signed-max src off (fx+ j 1) bs best-abs best-val)))))
+
+(def- q40-deq-blk ((src f32-vec) (off i64) (j i64) (bs i64) (d f64) (id f64) (out !f32-vec)) -> !f32-vec
+  (if (fx>= j bs)
+    out
+    (let* ((idx (fx+ off j))
+           (s (f64+ (f64* (f32-vec-ref src idx) id) 8.5))
+           (qi (int (f64-floor s)))
+           (q (cond ((fx< qi 0) 0) ((fx> qi 15) 15) (t qi))))
+      (q40-deq-blk src off (fx+ j 1) bs d id (f32-vec-set out idx (f64* (f64 (fx- q 8)) d))))))
+
+(def- q40-roundtrip-loop ((src f32-vec) (b i64) (nb i64) (bs i64) (out !f32-vec)) -> f32-vec
+  (if (fx>= b nb)
+    out
+    (let* ((off (fx* b bs))
+           (maxv (q40-blk-signed-max src off 0 bs 0.0 0.0))
+           (d (f64/ maxv -8.0))
+           (id (if (f64= d 0.0) 0.0 (f64/ 1.0 d))))
+      (q40-roundtrip-loop src (fx+ b 1) nb bs (q40-deq-blk src off 0 bs d id out)))))
+
+(def- q40-roundtrip-bs64 ((src f32-vec)) -> f32-vec
+  (let ((n (f32-vec-len src)))
+    (q40-roundtrip-loop src 0 (fxshr n 6) 64 (f32-vec-make n 0.0))))
+
+(def- fmt-fixed2 ((num f64) (den f64)) -> str
+  (let* ((v100 (int (f64+ (f64* (f64/ num den) 100.0) 0.5)))
+         (w (fx/ v100 100))
+         (f (fxmod v100 100)))
+    (cat (str w) "." (if (fx< f 10) (cat "0" (str f)) (str f)))))
+
+;; ---- 1. Constants, Exact 16-Level Codebook Bijection & Midpoint Ties ----
+
+(def- check-codebook-bijection-loop ((cb f64-vec) (k i64)) -> bool
+  (if (fx>= k 16)
+    t
+    (let* ((v (nf4/nf4-codebook-ref k))
+           (v2 (f64-vec-ref cb k))
+           (q (nf4/nf4-quantize-scalar v))
+           (ok (and (f64= v v2) (fx= q k) (f64= (nf4/nf4-codebook-ref q) v))))
+      (if ok (check-codebook-bijection-loop cb (fx+ k 1)) nil))))
+
+(def- check-midpoints-loop ((k i64)) -> bool
+  (if (fx>= k 15)
+    t
+    (let* ((m (nf4/nf4-midpoint-ref k))
+           (lo (nf4/nf4-codebook-ref k))
+           (hi (nf4/nf4-codebook-ref (fx+ k 1)))
+           (exp-m (f64* 0.5 (f64+ lo hi)))
+           (q-eq (nf4/nf4-quantize-scalar m))
+           (q-dn (nf4/nf4-quantize-scalar (f64- m 1e-12)))
+           (q-up (nf4/nf4-quantize-scalar (f64+ m 1e-12)))
+           (ok (and (f64= m exp-m) (fx= q-eq k) (fx= q-dn k) (fx= q-up (fx+ k 1)))))
+      (if ok (check-midpoints-loop (fx+ k 1)) nil))))
+
+(def- fill-codebook-block64 ((cb f64-vec) (i i64) (scale f64) (out !f32-vec)) -> f32-vec
+  (if (fx>= i 64)
+    out
+    (fill-codebook-block64 cb (fx+ i 1) scale
+      (f32-vec-set out i (f64* (f64-vec-ref cb (fxand i 15)) scale)))))
+
+(def- check-packed-codebook-bytes ((pk u8-vec) (j i64)) -> bool
+  (if (fx>= j 32)
+    t
+    (let* ((lo (fxand (fxshl j 1) 15))
+           (hi (fxand (fx+ (fxshl j 1) 1) 15))
+           (exp-b (fxor lo (fxshl hi 4))))
+      (if (fx= (u8-vec-ref pk j) exp-b)
+        (check-packed-codebook-bytes pk (fx+ j 1))
+        nil))))
+
+(def- test-codebook-bijection () -> i64 (!io !try)
+  (let* ((cb (nf4/nf4-codebook-vec))
+         (ok-const
+           (all-ok (list (fx= (nf4/NF4-MAX-FX) 1152921504606846975)
+                         (fx= (nf4/NF4-BLOCK-SIZE) 64)
+                         (fx= (nf4/NF4-BLOCK-PAYLOAD-BYTES) 32)
+                         (fx= (nf4/NF4-BLOCK-BYTES) 36)
+                         (fx= (nf4/NF4-DQ-SUPERBLOCK-SIZE) 256)
+                         (fx= (nf4/NF4-LEVELS) 16)
+                         (f64= (nf4/nf4-dq-asymptotic-bpw) 4.126953125)
+                         (f64= (nf4/nf4-codebook-ref 0) -1.0)
+                         (f64= (nf4/nf4-codebook-ref 1) -0.6961928009986877)
+                         (f64= (nf4/nf4-codebook-ref 2) -0.5250730514526367)
+                         (f64= (nf4/nf4-codebook-ref 3) -0.39491748809814453)
+                         (f64= (nf4/nf4-codebook-ref 4) -0.28444138169288635)
+                         (f64= (nf4/nf4-codebook-ref 5) -0.18477343022823334)
+                         (f64= (nf4/nf4-codebook-ref 6) -0.09105003625154495)
+                         (f64= (nf4/nf4-codebook-ref 7) 0.0)
+                         (f64= (nf4/nf4-codebook-ref 8) 0.07958029955625534)
+                         (f64= (nf4/nf4-codebook-ref 9) 0.16093020141124725)
+                         (f64= (nf4/nf4-codebook-ref 10) 0.24611230194568634)
+                         (f64= (nf4/nf4-codebook-ref 11) 0.33791524171829224)
+                         (f64= (nf4/nf4-codebook-ref 12) 0.44070982933044434)
+                         (f64= (nf4/nf4-codebook-ref 13) 0.5626170039176941)
+                         (f64= (nf4/nf4-codebook-ref 14) 0.7229568362236023)
+                         (f64= (nf4/nf4-codebook-ref 15) 1.0))))
+         (ok-bij (check-codebook-bijection-loop cb 0))
+         (ok-mid (check-midpoints-loop 0))
+         (ok-ext
+           (all-ok (list (fx= (nf4/nf4-quantize-scalar -10.0) 0)
+                         (fx= (nf4/nf4-quantize-scalar 10.0) 15)
+                         (fx= (nf4/nf4-quantize-scalar -0.0) 7)
+                         (fx= (nf4/nf4-quantize-scalar 0.0) 7))))
+         ;; Full 64-weight block bijection at scale 1.0 and 2.5 (exact 0 error!)
+         (w1 (fill-codebook-block64 cb 0 1.0 (f32-vec-make 64 0.0)))
+         (q1 (nf4/nf4-encode w1))
+         (d1 (nf4/nf4-decode q1))
+         (m1 (nf4/nf4-eval-metrics w1 d1))
+         (w2 (fill-codebook-block64 cb 0 2.5 (f32-vec-make 64 0.0)))
+         (q2 (nf4/nf4-encode w2))
+         (d2 (nf4/nf4-decode q2))
+         (m2 (nf4/nf4-eval-metrics w2 d2))
+         (ok-blk
+           (all-ok (list (fx= (nf4/NF4BlockTensor-n-weights q1) 64)
+                         (fx= (nf4/NF4BlockTensor-n-blocks q1) 1)
+                         (f64= (f32-vec-ref (nf4/NF4BlockTensor-scales q1) 0) 1.0)
+                         (check-packed-codebook-bytes (nf4/NF4BlockTensor-packed q1) 0)
+                         (f32-bits-exact-loop w1 d1 0 64)
+                         (f64= (nf4/NF4Metrics-rel-l2 m1) 0.0)
+                         (f64= (nf4/NF4Metrics-max-abs m1) 0.0)
+                         (f64= (nf4/NF4Metrics-cosine-sim m1) 1.0)
+                         (f64= (nf4/NF4Metrics-sqnr-db m1) 120.0)
+                         (f64= (f32-vec-ref (nf4/NF4BlockTensor-scales q2) 0) 2.5)
+                         (check-packed-codebook-bytes (nf4/NF4BlockTensor-packed q2) 0)
+                         (f64-le? (nf4/NF4Metrics-rel-l2 m2) 1e-7))))
+         (ok-oob
+           (all-ok (list (is-err-f64? (xa-try (lambda () -> f64 (nf4/nf4-codebook-ref -1))))
+                         (is-err-f64? (xa-try (lambda () -> f64 (nf4/nf4-codebook-ref 16))))
+                         (is-err-f64? (xa-try (lambda () -> f64 (nf4/nf4-midpoint-ref -1))))
+                         (is-err-f64? (xa-try (lambda () -> f64 (nf4/nf4-midpoint-ref 15))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-quantize-scalar (f64/ 0.0 0.0)))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-quantize-scalar (f64/ 1.0 0.0)))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-quantize-scalar (f64/ -1.0 0.0)))))))))
+    (check "exact 16-level NF4 codebook bijection, 15 midpoint ties & OOB guards"
+      (all-ok (list ok-const ok-bij ok-mid ok-ext ok-blk ok-oob)))))
+
+;; ---- 2. Edge Blocks & Multi-Superblock NF4-DQ ----
+
+(def- fill-alt-extremes ((out !f32-vec) (i i64) (n i64) (amp f64)) -> f32-vec
+  (if (fx>= i n)
+    out
+    (let ((v (if (fx= (fxand i 1) 0) (f64- 0.0 amp) amp)))
+      (fill-alt-extremes (f32-vec-set out i v) (fx+ i 1) n amp))))
+
+(def- fill-block-const ((out !f32-vec) (off i64) (j i64) (val f64)) -> !f32-vec
+  (if (fx>= j 64)
+    out
+    (fill-block-const (f32-vec-set out (fx+ off j) val) off (fx+ j 1) val)))
+
+;; Builds a 3-block tensor with block scales [0.0, 1.0, 3.0]:
+;; offset = 4/3, centered[0] = -4/3, super_scale = 5/3 -> q[0] rounds to -102 -> raw < 0.0 (clamped to 0.0!).
+(def- make-dq-negclamp-vec () -> f32-vec
+  (let* (((v0 !f32-vec) (f32-vec-make 192 0.0))
+         ((v1 !f32-vec) (fill-block-const v0 64 0 1.0)))
+    (fill-block-const v1 128 0 3.0)))
+
+;; Builds multi-superblock vector with distinct superblock scale ranges across 300 blocks (256 + 44):
+;; superblock 0 stays <= 2.45, while superblock 1 has a large block (50.0) so superblock boundaries matter.
+(def- fill-multi-sb-loop ((out !f32-vec) (b i64) (nb i64) (seed i64)) -> f32-vec
+  (if (fx>= b nb)
+    out
+    (let* ((s1 (lcg-next seed))
+           (base-amp (f64+ 0.05 (f64* (f64 (fxmod b 17)) 0.15)))
+           (amp (if (fx= b 256) 50.0 base-amp))
+           (val (if (fx= (fxand b 3) 0) (f64- 0.0 amp) amp))
+           ((o1 !f32-vec) (fill-block-const out (fxshl b 6) 0 val))
+           ((o2 !f32-vec) (f32-vec-set o1 (fx+ (fxshl b 6) 7) (f64* val 0.25))))
+      (fill-multi-sb-loop o2 (fx+ b 1) nb s1))))
+
+(def- test-edge-blocks-and-dq () -> i64 !io
+  (let* (;; All-zero & -0.0 blocks
+         (z64 (f32-vec-make 64 0.0))
+         (nz64 (f32-vec-make 64 -0.0))
+         (qz (nf4/nf4-encode z64))
+         (qnz (nf4/nf4-encode nz64))
+         (dz (nf4/nf4-decode qz))
+         (dqz (nf4/nf4-dq-encode z64))
+         (ddqz (nf4/nf4-dq-decode dqz))
+         (x64 (gen-uniform 64 11 1.0))
+         (ok-zero
+           (all-ok (list (f64= (f32-vec-ref (nf4/NF4BlockTensor-scales qz) 0) 0.0)
+                         (u8-all-eq-loop (nf4/NF4BlockTensor-packed qz) 0 32 119)
+                         (u8-all-eq-loop (nf4/NF4BlockTensor-packed qnz) 0 32 119)
+                         (f32-all-eq-loop dz 0 64 0.0)
+                         (f32-all-eq-loop (nf4/nf4-decode qnz) 0 64 0.0)
+                         (f64= (nf4/NF4DQTensor-offset dqz) 0.0)
+                         (f64= (f32-vec-ref (nf4/NF4DQTensor-super-scales dqz) 0) 0.0)
+                         (fx= (u8-vec-ref (nf4/NF4DQTensor-q-scales dqz) 0) 128)
+                         (f32-all-eq-loop ddqz 0 64 0.0)
+                         (f64= (nf4/nf4-dot qz x64) 0.0)
+                         (f64= (nf4/nf4-dq-dot dqz x64) 0.0))))
+         ;; Constant positive, constant negative, symmetric +/- extremes, subnormals
+         (cp (f32-vec-make 128 3.5))
+         (cn (f32-vec-make 128 -2.25))
+         (sym (fill-alt-extremes (f32-vec-make 64 0.0) 0 64 100.0))
+         (sub (f32-vec-make 64 1.401298464324817e-45))
+         (qcp (nf4/nf4-encode cp))
+         (qcn (nf4/nf4-encode cn))
+         (qsym (nf4/nf4-encode sym))
+         (qsub (nf4/nf4-encode sub))
+         (dqcp (nf4/nf4-dq-encode cp))
+         (ok-const
+           (all-ok (list (f64= (f32-vec-ref (nf4/NF4BlockTensor-scales qcp) 0) 3.5)
+                         (u8-all-eq-loop (nf4/NF4BlockTensor-packed qcp) 0 64 255)
+                         (f32-all-eq-loop (nf4/nf4-decode qcp) 0 128 3.5)
+                         (f64= (nf4/NF4DQTensor-offset dqcp) 3.5)
+                         (f64= (f32-vec-ref (nf4/NF4DQTensor-super-scales dqcp) 0) 0.0)
+                         (u8-all-eq-loop (nf4/NF4DQTensor-q-scales dqcp) 0 2 128)
+                         (f32-all-eq-loop (nf4/nf4-dq-decode dqcp) 0 128 3.5)
+                         (f64= (f32-vec-ref (nf4/NF4BlockTensor-scales qcn) 0) 2.25)
+                         (u8-all-eq-loop (nf4/NF4BlockTensor-packed qcn) 0 64 0)
+                         (f32-all-eq-loop (nf4/nf4-decode qcn) 0 128 -2.25)
+                         (f32-bits-exact-loop sym (nf4/nf4-decode qsym) 0 64)
+                         (f32-bits-exact-loop sub (nf4/nf4-decode qsub) 0 64))))
+         ;; Mixed zero+nonzero DQ scale non-negative clamp + round-clamp-i7 saturation
+         (vclamp (make-dq-negclamp-vec))
+         (dqclamp (nf4/nf4-dq-encode vclamp))
+         (exclamp (nf4/nf4-dq-to-nf4 dqclamp))
+         (decclamp (nf4/nf4-dq-decode dqclamp))
+         (ok-clamp
+           (all-ok (list (f64= (f32-vec-ref (nf4/NF4BlockTensor-scales exclamp) 0) 0.0)
+                         (f32-all-eq-loop decclamp 0 64 0.0)
+                         (f32-bits-exact-loop decclamp (nf4/nf4-decode exclamp) 0 192))))
+         ;; Explicit +/-127 saturation in round-clamp-i7 via f32 super_scale round-down:
+         ;; scales = [0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0] (7 blocks -> mean=6/7=0.8571428656578064,
+         ;; centered[0] = -0.8571428656578064) AND [2.0000002, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+         ;; Also test exact 1-superblock (256 blocks) and 2-superblock (300 blocks = 19,200 weights)
+         (v256 (fill-multi-sb-loop (f32-vec-make 16384 0.0) 0 256 77))
+         (dq256 (nf4/nf4-dq-encode v256))
+         (v300 (fill-multi-sb-loop (f32-vec-make 19200 0.0) 0 300 99))
+         (dq300 (nf4/nf4-dq-encode v300))
+         (nf300 (nf4/nf4-dq-to-nf4 dq300))
+         (dec300 (nf4/nf4-dq-decode dq300))
+         (m300 (nf4/nf4-eval-metrics v300 dec300))
+         ;; Construct exact round-clamp-i7 > 127.0 and < -127.0 triggers using valid NF4BlockTensor scales:
+         ;; offset = f32((1.0 + 1.0000001 + 1.0000002)/3) etc. -> centered exceeds f32-rounded smax slightly!
+         (sc-hi
+           (let* (((s0 !f32-vec) (f32-vec-make 3 0.0))
+                  ((s1 !f32-vec) (f32-vec-set s0 0 0.1))
+                  ((s2 !f32-vec) (f32-vec-set s1 1 0.1)))
+             (f32-vec-set s2 2 1.6777218)))
+         (qt-hi (nf4/make-NF4BlockTensor 192 3 sc-hi (u8-vec-make 96 119)))
+         (dq-hi (nf4/nf4-to-dq qt-hi))
+         (sc-lo
+           (let* (((s0 !f32-vec) (f32-vec-make 3 0.0))
+                  ((s1 !f32-vec) (f32-vec-set s0 0 1.6777218))
+                  ((s2 !f32-vec) (f32-vec-set s1 1 1.6777218)))
+             (f32-vec-set s2 2 0.1)))
+         (qt-lo (nf4/make-NF4BlockTensor 192 3 sc-lo (u8-vec-make 96 119)))
+         (dq-lo (nf4/nf4-to-dq qt-lo))
+         (ok-sb
+           (all-ok (list (fx= (nf4/NF4DQTensor-n-superblocks dq256) 1)
+                         (fx= (nf4/NF4DQTensor-n-blocks dq256) 256)
+                         (fx= (nf4/NF4DQTensor-n-superblocks dq300) 2)
+                         (fx= (nf4/NF4DQTensor-n-blocks dq300) 300)
+                         (fx= (nf4/NF4DQTensor-n-weights dq300) 19200)
+                         (f64< (f32-vec-ref (nf4/NF4DQTensor-super-scales dq300) 0) 10.0)
+                         (f64> (f32-vec-ref (nf4/NF4DQTensor-super-scales dq300) 1) 40.0)
+                         (f32-bits-exact-loop dec300 (nf4/nf4-decode nf300) 0 19200)
+                         (f64-le? (nf4/NF4Metrics-rel-l2 m300) 0.02)
+                         (fx= (u8-vec-ref (nf4/NF4DQTensor-q-scales dq-hi) 2) 255)
+                         (fx= (u8-vec-ref (nf4/NF4DQTensor-q-scales dq-lo) 2) 1)))))
+    (check "all-zero, constant, extremes, subnormals, DQ clamp & multi-superblock (256/300 blks)"
+      (all-ok (list ok-zero ok-const ok-clamp ok-sb)))))
+
+;; ---- 3. Storage Bytes, Effective BPW & 7B / 30B Memory Savings ----
+
+(def- test-storage-and-bpw () -> i64 !io
+  (let* ((s64 (nf4/nf4-storage-bytes 64))
+         (dq64 (nf4/nf4-dq-storage-bytes 64))
+         (s192 (nf4/nf4-storage-bytes 192))
+         (dq192 (nf4/nf4-dq-storage-bytes 192))
+         (s4096 (nf4/nf4-storage-bytes 4096))
+         (dq4096 (nf4/nf4-dq-storage-bytes 4096))
+         (s16384 (nf4/nf4-storage-bytes 16384))
+         (dq16384 (nf4/nf4-dq-storage-bytes 16384))
+         ;; 7B (7,000,000,000 weights, exact multiple of 64) and 30B (30,000,000,000 weights)
+         (sav-7b (nf4/nf4-dq-savings-bytes 7000000000))
+         (sav-30b (nf4/nf4-dq-savings-bytes 30000000000))
+         (bpw-nf4 (nf4/nf4-effective-bpw 7000000000))
+         (bpw-dq-7b (nf4/nf4-dq-effective-bpw 7000000000))
+         (bpw-dq-30b (nf4/nf4-dq-effective-bpw 30000000000))
+         (bpw-diff (f64- bpw-nf4 bpw-dq-7b))
+         (mb-7b (f64/ (f64 sav-7b) 1048576.0))
+         (gb-30b (f64/ (f64 sav-30b) 1073741824.0))
+         (_ (print (cat "  [BPW] NF4=" (f64->str bpw-nf4) " bpw | NF4-DQ(7B)=" (f64->str bpw-dq-7b)
+                        " bpw | saved=" (f64->str bpw-diff) " bpw (" (fmt-fixed2 mb-7b 1.0)
+                        " MiB @ 7B, " (fmt-fixed2 gb-30b 1.0) " GiB @ 30B)")))
+         (ok
+           (all-ok (list (fx= s64 36)
+                         (fx= dq64 41)
+                         (fx= (nf4/nf4-dq-savings-bytes 64) -5)
+                         (fx= s192 108)
+                         (fx= dq192 107)
+                         (fx= (nf4/nf4-dq-savings-bytes 192) 1)
+                         (fx= s4096 2304)
+                         (fx= dq4096 2120)
+                         (fx= s16384 9216)
+                         (fx= dq16384 8456)
+                         (fx= (nf4/nf4-matrix-bytes 64 64) 2304)
+                         (fx= (nf4/nf4-dq-matrix-bytes 64 64) 2120)
+                         (f64= bpw-nf4 4.5)
+                         (f64-ge? bpw-dq-7b 4.1269)
+                         (f64-le? bpw-dq-7b 4.127)
+                         (f64-ge? bpw-dq-30b 4.1269)
+                         (f64-le? bpw-dq-30b 4.127)
+                         (f64-ge? bpw-diff 0.373)
+                         (fx= sav-7b 326416008)
+                         (fx= sav-30b 1398925776)))))
+    (check "exact storage bytes, effective bpw (4.500 vs 4.127) & 7B/30B savings" ok)))
+
+;; ---- 4. Controlled Gaussian LLM-Weight A/B (NF4 vs NF4-DQ vs Linear Q4_0) ----
+
+(def- test-gaussian-ab () -> i64 !io
+  (let* ((w-bm (gen-gaussian-bm 4096 1234567 0.04))
+         (dec-nf4 (nf4/nf4-decode (nf4/nf4-encode w-bm)))
+         (dec-dq (nf4/nf4-dq-decode (nf4/nf4-dq-encode w-bm)))
+         (dec-q40 (q40-roundtrip-bs64 w-bm))
+         (m-nf4 (nf4/nf4-eval-metrics w-bm dec-nf4))
+         (m-dq (nf4/nf4-eval-metrics w-bm dec-dq))
+         (m-q40 (nf4/nf4-eval-metrics w-bm dec-q40))
+         (dq-delta (abs-f64 (f64- (nf4/NF4Metrics-rel-l2 m-dq) (nf4/NF4Metrics-rel-l2 m-nf4))))
+         (_ (print "  [A/B] 4,096 Box-Muller Gaussian LLM weights (sigma=0.04, block_size=64):"))
+         (_ (print (cat "    NF4    (4.500 bpw): rel_l2=" (f64->str (nf4/NF4Metrics-rel-l2 m-nf4))
+                        " max_abs=" (f64->str (nf4/NF4Metrics-max-abs m-nf4))
+                        " cos=" (f64->str (nf4/NF4Metrics-cosine-sim m-nf4))
+                        " sqnr=" (f64->str (nf4/NF4Metrics-sqnr-db m-nf4)) " dB")))
+         (_ (print (cat "    NF4-DQ (4.127 bpw): rel_l2=" (f64->str (nf4/NF4Metrics-rel-l2 m-dq))
+                        " max_abs=" (f64->str (nf4/NF4Metrics-max-abs m-dq))
+                        " cos=" (f64->str (nf4/NF4Metrics-cosine-sim m-dq))
+                        " sqnr=" (f64->str (nf4/NF4Metrics-sqnr-db m-dq))
+                        " dB (delta_rel_l2=" (f64->str dq-delta) ")")))
+         (_ (print (cat "    Q4_0   (4.500 bpw): rel_l2=" (f64->str (nf4/NF4Metrics-rel-l2 m-q40))
+                        " max_abs=" (f64->str (nf4/NF4Metrics-max-abs m-q40))
+                        " cos=" (f64->str (nf4/NF4Metrics-cosine-sim m-q40))
+                        " sqnr=" (f64->str (nf4/NF4Metrics-sqnr-db m-q40)) " dB")))
+         ;; Also cross-check on 4,096 CLT-12 Gaussian weights
+         (w-clt (gen-gaussian-clt 4096 7654321 0.04))
+         (m-nf4-c (nf4/nf4-eval-metrics w-clt (nf4/nf4-decode (nf4/nf4-encode w-clt))))
+         (m-dq-c (nf4/nf4-eval-metrics w-clt (nf4/nf4-dq-decode (nf4/nf4-dq-encode w-clt))))
+         (m-q40-c (nf4/nf4-eval-metrics w-clt (q40-roundtrip-bs64 w-clt)))
+         (dq-delta-c (abs-f64 (f64- (nf4/NF4Metrics-rel-l2 m-dq-c) (nf4/NF4Metrics-rel-l2 m-nf4-c))))
+         ;; WebLLM group accuracy verifier: passes NF4 & NF4-DQ, fails Q4_0 at tight gate + exact boundary checks
+         (gate-rel (nf4/NF4Metrics-rel-l2 m-nf4))
+         (gate-cos (nf4/NF4Metrics-cosine-sim m-nf4))
+         (gate-sqnr (nf4/NF4Metrics-sqnr-db m-nf4))
+         (ok-bm
+           (all-ok (list (f64< (nf4/NF4Metrics-rel-l2 m-nf4) (nf4/NF4Metrics-rel-l2 m-q40))
+                         (f64> (nf4/NF4Metrics-cosine-sim m-nf4) (nf4/NF4Metrics-cosine-sim m-q40))
+                         (f64> (nf4/NF4Metrics-sqnr-db m-nf4) (nf4/NF4Metrics-sqnr-db m-q40))
+                         (f64< (nf4/NF4Metrics-rel-l2 m-dq) (nf4/NF4Metrics-rel-l2 m-q40))
+                         (f64> (nf4/NF4Metrics-cosine-sim m-dq) (nf4/NF4Metrics-cosine-sim m-q40))
+                         (f64> (nf4/NF4Metrics-sqnr-db m-dq) (nf4/NF4Metrics-sqnr-db m-q40))
+                         (f64< dq-delta 0.002))))
+         (ok-clt
+           (all-ok (list (f64< (nf4/NF4Metrics-rel-l2 m-nf4-c) (nf4/NF4Metrics-rel-l2 m-q40-c))
+                         (f64> (nf4/NF4Metrics-cosine-sim m-nf4-c) (nf4/NF4Metrics-cosine-sim m-q40-c))
+                         (f64> (nf4/NF4Metrics-sqnr-db m-nf4-c) (nf4/NF4Metrics-sqnr-db m-q40-c))
+                         (f64< dq-delta-c 0.002))))
+         (ok-verifier
+           (all-ok (list (nf4/nf4-verify-group-accuracy w-bm dec-nf4 gate-rel gate-cos gate-sqnr)
+                         (nf4/nf4-verify-group-accuracy w-bm dec-dq 0.095 0.9955 20.5)
+                         (not (nf4/nf4-verify-group-accuracy w-bm dec-q40 0.095 0.9955 20.5))
+                         ;; Exact boundary failure checks for each of the 3 thresholds independently
+                         (not (nf4/nf4-verify-group-accuracy w-bm dec-nf4 (f64- gate-rel 1e-9) 0.0 -100.0))
+                         (not (nf4/nf4-verify-group-accuracy w-bm dec-nf4 1.0 (f64+ gate-cos 1e-9) -100.0))
+                         (not (nf4/nf4-verify-group-accuracy w-bm dec-nf4 1.0 0.0 (f64+ gate-sqnr 1e-9)))))))
+    (check "Gaussian 4,096 A/B: NF4 & NF4-DQ strictly beat Q4_0; DQ delta < 0.002; verifier gates"
+      (all-ok (list ok-bm ok-clt ok-verifier)))))
+
+;; ---- 5. Direct nf4-dot & nf4-dq-dot Parity + Metrics Edge Cases ----
+
+(def- check-dot-parity ((n i64) (seed i64)) -> bool
+  (let* ((w (gen-gaussian-clt n seed 0.1))
+         (x (gen-uniform n (fx+ seed 31) 1.0))
+         (qt (nf4/nf4-encode w))
+         (dec (nf4/nf4-decode qt))
+         (ref-dot (f32-dot-ref dec x 0 n 0.0))
+         (got-dot (nf4/nf4-dot qt x))
+         (rel-nf4 (f64/ (abs-f64 (f64- got-dot ref-dot)) (if (f64> (abs-f64 ref-dot) 1e-9) (abs-f64 ref-dot) 1.0)))
+         (dq (nf4/nf4-to-dq qt))
+         (dq-dec (nf4/nf4-dq-decode dq))
+         (ref-dq-dot (f32-dot-ref dq-dec x 0 n 0.0))
+         (got-dq-dot (nf4/nf4-dq-dot dq x))
+         (rel-dq (f64/ (abs-f64 (f64- got-dq-dot ref-dq-dot))
+                       (if (f64> (abs-f64 ref-dq-dot) 1e-9) (abs-f64 ref-dq-dot) 1.0))))
+    (and (f64-le? rel-nf4 1e-6) (f64-le? rel-dq 1e-6))))
+
+(def- test-direct-dot-and-metrics-edges () -> i64 !io
+  (let* ((ok-dots
+           (all-ok (list (check-dot-parity 64 501)
+                         (check-dot-parity 128 502)
+                         (check-dot-parity 4096 503)
+                         (check-dot-parity 19200 504))))
+         ;; Exact metrics edge cases: zero-zero, zero-nonzero, nonzero-zero, exact 20.0 dB SQNR
+         (z (f32-vec-make 64 0.0))
+         (one (f32-vec-make 64 1.0))
+         (ten (f32-vec-make 64 10.0))
+         (nine (f32-vec-make 64 9.0))
+         (m-zz (nf4/nf4-eval-metrics z z))
+         (m-zn (nf4/nf4-eval-metrics z one))
+         (m-nz (nf4/nf4-eval-metrics one z))
+         (m-20 (nf4/nf4-eval-metrics ten nine))
+         ;; Also hit ln-pos-f64 mantissa > sqrt(2) and <= sqrt(2) explicitly:
+         ;; r2 = 64 * 100 = 6400 (mantissa = 6400/4096 = 1.5625 > sqrt(2)), d2 = 64 * 1 = 64 (mantissa = 1.0 <= sqrt(2))
+         (ok-edges
+           (all-ok (list (f64= (nf4/NF4Metrics-rel-l2 m-zz) 0.0)
+                         (f64= (nf4/NF4Metrics-max-abs m-zz) 0.0)
+                         (f64= (nf4/NF4Metrics-cosine-sim m-zz) 1.0)
+                         (f64= (nf4/NF4Metrics-sqnr-db m-zz) 120.0)
+                         (f64= (nf4/NF4Metrics-rel-l2 m-zn) 8.0)
+                         (f64= (nf4/NF4Metrics-max-abs m-zn) 1.0)
+                         (f64= (nf4/NF4Metrics-cosine-sim m-zn) 0.0)
+                         (f64= (nf4/NF4Metrics-sqnr-db m-zn) -120.0)
+                         (f64= (nf4/NF4Metrics-rel-l2 m-nz) 1.0)
+                         (f64= (nf4/NF4Metrics-cosine-sim m-nz) 0.0)
+                         (f64-le? (abs-f64 (nf4/NF4Metrics-sqnr-db m-nz)) 1e-12)
+                         (f64-le? (abs-f64 (f64- (nf4/NF4Metrics-sqnr-db m-20) 20.0)) 1e-12)
+                         (f64-le? (abs-f64 (f64- (nf4/NF4Metrics-rel-l2 m-20) 0.1)) 1e-12)))))
+    (check "direct nf4-dot & nf4-dq-dot parity (rel_l2 <= 1e-6) + metrics edge invariants"
+      (and ok-dots ok-edges))))
+
+;; ---- 6. Hostile Fuzz & Fail-Closed Validation ----
+
+(def- test-hostile-fail-closed () -> i64 (!io !try)
+  (let* ((nan (f64/ 0.0 0.0))
+         (pinf (f64/ 1.0 0.0))
+         (ninf (f64/ -1.0 0.0))
+         (maxfx (nf4/NF4-MAX-FX))
+         (w64 (gen-uniform 64 801 0.5))
+         (w128 (gen-uniform 128 802 0.5))
+         (qt128 (nf4/nf4-encode w128))
+         (dq128 (nf4/nf4-dq-encode w128))
+         (qz64 (nf4/nf4-encode (f32-vec-make 64 0.0)))
+         (dqz64 (nf4/nf4-dq-encode (f32-vec-make 64 0.0)))
+         (x64 (gen-uniform 64 803 0.5))
+         (x128 (gen-uniform 128 804 0.5))
+         ;; Bad lengths & overflow
+         (ok-len
+           (all-ok (list (is-err-nf4? (xa-try (lambda () -> nf4/NF4BlockTensor (nf4/nf4-encode (f32-vec-make 0 0.0)))))
+                         (is-err-nf4? (xa-try (lambda () -> nf4/NF4BlockTensor (nf4/nf4-encode (f32-vec-make 63 0.0)))))
+                         (is-err-nf4? (xa-try (lambda () -> nf4/NF4BlockTensor (nf4/nf4-encode (f32-vec-make 65 0.0)))))
+                         (is-err-dq? (xa-try (lambda () -> nf4/NF4DQTensor (nf4/nf4-dq-encode (f32-vec-make 32 0.0)))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-storage-bytes 0))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-storage-bytes -64))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-storage-bytes 63))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-dq-storage-bytes 0))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-dq-storage-bytes 65))))
+                         (is-exact-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-matrix-bytes 0 64)))
+                                            "quant.nf4: matrix element overflow 0 64")
+                         (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-matrix-bytes -1 64))))
+                         (is-exact-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-matrix-bytes 64 0)))
+                                            "quant.nf4: matrix element overflow 64 0")
+                         (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-matrix-bytes 64 -1))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-matrix-bytes maxfx 64))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-dq-matrix-bytes (fx+ (fx/ maxfx 64) 1) 64))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-matrix-bytes 3 3))))
+                         ;; Exact non-overflow boundary for safe-mul-pos (a == MAX/b succeeds!)
+                         (fx> (nf4/nf4-matrix-bytes (fx/ maxfx 64) 64) 0))))
+         ;; Non-finite weights across all 4 unrolled lanes in block-amax64
+         (w-nan0 (f32-vec-set (clone-f32 w64) 0 nan))
+         (w-pinf1 (f32-vec-set (clone-f32 w64) 1 pinf))
+         (w-ninf2 (f32-vec-set (clone-f32 w64) 2 ninf))
+         (w-nan63 (f32-vec-set (clone-f32 w64) 63 nan))
+         (ok-nan-w
+           (all-ok (list (is-err-nf4? (xa-try (lambda () -> nf4/NF4BlockTensor (nf4/nf4-encode w-nan0))))
+                         (is-err-nf4? (xa-try (lambda () -> nf4/NF4BlockTensor (nf4/nf4-encode w-pinf1))))
+                         (is-err-nf4? (xa-try (lambda () -> nf4/NF4BlockTensor (nf4/nf4-encode w-ninf2))))
+                         (is-err-nf4? (xa-try (lambda () -> nf4/NF4BlockTensor (nf4/nf4-encode w-nan63))))
+                         (is-err-dq? (xa-try (lambda () -> nf4/NF4DQTensor (nf4/nf4-dq-encode w-nan63)))))))
+         ;; Corrupted/truncated NF4BlockTensor structs
+         (sc128 (nf4/NF4BlockTensor-scales qt128))
+         (pk128 (nf4/NF4BlockTensor-packed qt128))
+         (qt-bad-nb0 (nf4/make-NF4BlockTensor 0 0 (f32-vec-make 0 0.0) (u8-vec-make 0 0)))
+         (qt-bad-ovf (nf4/make-NF4BlockTensor 64 (fx+ (fx/ maxfx 64) 1) sc128 pk128))
+         (qt-bad-nw (nf4/make-NF4BlockTensor 64 2 sc128 pk128))
+         (qt-trunc-sc (nf4/make-NF4BlockTensor 128 2 (f32-vec-make 1 1.0) pk128))
+         (qt-trunc-pk (nf4/make-NF4BlockTensor 128 2 sc128 (u8-vec-make 63 0)))
+         (qt-neg-sc (nf4/make-NF4BlockTensor 128 2 (f32-vec-set (clone-f32 sc128) 1 -0.001) pk128))
+         (qt-nan-sc (nf4/make-NF4BlockTensor 128 2 (f32-vec-set (clone-f32 sc128) 0 nan) pk128))
+         (qt-inf-sc (nf4/make-NF4BlockTensor 128 2 (f32-vec-set (clone-f32 sc128) 1 pinf) pk128))
+         (ok-qt-corrupt
+           (all-ok (list (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-validate qt-bad-nb0))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-validate qt-bad-ovf))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-validate qt-bad-nw))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-validate qt-trunc-sc))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-validate qt-trunc-pk))))
+                         (is-err-f32v? (xa-try (lambda () -> f32-vec (nf4/nf4-decode qt-neg-sc))))
+                         (is-err-f64? (xa-try (lambda () -> f64 (nf4/nf4-dot qt-nan-sc x128))))
+                         (is-err-dq? (xa-try (lambda () -> nf4/NF4DQTensor (nf4/nf4-to-dq qt-inf-sc)))))))
+         ;; Corrupted/truncated NF4DQTensor structs
+         (ss128 (nf4/NF4DQTensor-super-scales dq128))
+         (qs128 (nf4/NF4DQTensor-q-scales dq128))
+         (dq-bad-nb0 (nf4/make-NF4DQTensor 0 0 0 0.0 (f32-vec-make 0 0.0) (u8-vec-make 0 0) (u8-vec-make 0 0)))
+         (dq-bad-ovf (nf4/make-NF4DQTensor 64 (fx+ (fx/ maxfx 64) 1) 1 0.0 ss128 qs128 pk128))
+         (dq-bad-nw (nf4/make-NF4DQTensor 64 2 1 0.5 ss128 qs128 pk128))
+         (dq-bad-nsb (nf4/make-NF4DQTensor 128 2 2 0.5 ss128 qs128 pk128))
+         (dq-neg-off (nf4/make-NF4DQTensor 128 2 1 -0.01 ss128 qs128 pk128))
+         (dq-nan-off (nf4/make-NF4DQTensor 128 2 1 nan ss128 qs128 pk128))
+         (dq-ovf-off (nf4/make-NF4DQTensor 128 2 1 1e200 ss128 qs128 pk128))
+         (dq-trunc-ss (nf4/make-NF4DQTensor 128 2 1 0.5 (f32-vec-make 0 0.0) qs128 pk128))
+         (dq-trunc-qs (nf4/make-NF4DQTensor 128 2 1 0.5 ss128 (u8-vec-make 1 128) pk128))
+         (dq-trunc-pk (nf4/make-NF4DQTensor 128 2 1 0.5 ss128 qs128 (u8-vec-make 63 0)))
+         (dq-neg-ss (nf4/make-NF4DQTensor 128 2 1 0.5 (f32-vec-make 1 -0.1) qs128 pk128))
+         (dq-inf-ss (nf4/make-NF4DQTensor 128 2 1 0.5 (f32-vec-make 1 pinf) qs128 pk128))
+         (ok-dq-corrupt
+           (all-ok (list (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-dq-validate dq-bad-nb0))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-dq-validate dq-bad-ovf))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-dq-validate dq-bad-nw))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-dq-validate dq-bad-nsb))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-dq-validate dq-neg-off))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-dq-validate dq-nan-off))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-dq-validate dq-ovf-off))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-dq-validate dq-trunc-ss))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-dq-validate dq-trunc-qs))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-dq-validate dq-trunc-pk))))
+                         (is-err-f32v? (xa-try (lambda () -> f32-vec (nf4/nf4-dq-decode dq-neg-ss))))
+                         (is-err-f64? (xa-try (lambda () -> f64 (nf4/nf4-dq-dot dq-inf-ss x128)))))))
+         ;; Bad dot activations (len mismatch both short AND long, NaN, +Inf, -Inf, mixed +-Inf on zero & nonzero weights!)
+         (x-nan (f32-vec-set (clone-f32 x64) 63 nan))
+         (x-pinf (f32-vec-set (clone-f32 x64) 7 pinf))
+         (x-ninf (f32-vec-set (clone-f32 x64) 15 ninf))
+         (x-mix (f32-vec-set (f32-vec-set (clone-f32 x64) 0 pinf) 63 ninf))
+         (x128-mix (f32-vec-set (f32-vec-set (clone-f32 x128) 0 pinf) 127 ninf))
+         (ok-dot-act
+           (all-ok (list (is-err-f64? (xa-try (lambda () -> f64 (nf4/nf4-dot qt128 x64))))
+                         (is-err-f64? (xa-try (lambda () -> f64 (nf4/nf4-dot qz64 x128))))
+                         (is-err-f64? (xa-try (lambda () -> f64 (nf4/nf4-dq-dot dq128 x64))))
+                         (is-err-f64? (xa-try (lambda () -> f64 (nf4/nf4-dq-dot dqz64 x128))))
+                         (is-err-f64? (xa-try (lambda () -> f64 (nf4/nf4-dot qz64 x-nan))))
+                         (is-err-f64? (xa-try (lambda () -> f64 (nf4/nf4-dot qz64 x-pinf))))
+                         (is-err-f64? (xa-try (lambda () -> f64 (nf4/nf4-dot qz64 x-ninf))))
+                         (is-err-f64? (xa-try (lambda () -> f64 (nf4/nf4-dot qz64 x-mix))))
+                         (is-err-f64? (xa-try (lambda () -> f64 (nf4/nf4-dot qt128 x128-mix))))
+                         (is-err-f64? (xa-try (lambda () -> f64 (nf4/nf4-dq-dot dqz64 x-nan))))
+                         (is-err-f64? (xa-try (lambda () -> f64 (nf4/nf4-dq-dot dqz64 x-pinf))))
+                         (is-err-f64? (xa-try (lambda () -> f64 (nf4/nf4-dq-dot dqz64 x-mix))))
+                         (is-err-f64? (xa-try (lambda () -> f64 (nf4/nf4-dq-dot dq128 x128-mix)))))))
+         ;; Bad metrics & verifier inputs
+         (ok-met
+           (all-ok (list (is-err-met? (xa-try (lambda () -> nf4/NF4Metrics (nf4/nf4-eval-metrics (f32-vec-make 0 0.0) (f32-vec-make 0 0.0)))))
+                         (is-err-met? (xa-try (lambda () -> nf4/NF4Metrics (nf4/nf4-eval-metrics w64 w128))))
+                         (is-err-met? (xa-try (lambda () -> nf4/NF4Metrics (nf4/nf4-eval-metrics w-nan0 w64))))
+                         (is-err-met? (xa-try (lambda () -> nf4/NF4Metrics (nf4/nf4-eval-metrics w64 w-pinf1))))
+                         (is-err-bool? (xa-try (lambda () -> bool (nf4/nf4-verify-group-accuracy w64 w64 -0.1 0.9 10.0))))
+                         (is-err-bool? (xa-try (lambda () -> bool (nf4/nf4-verify-group-accuracy w64 w64 nan 0.9 10.0))))
+                         (is-err-bool? (xa-try (lambda () -> bool (nf4/nf4-verify-group-accuracy w64 w64 0.1 pinf 10.0))))
+                         (is-err-bool? (xa-try (lambda () -> bool (nf4/nf4-verify-group-accuracy w64 w64 0.1 0.9 ninf))))))))
+    (check "hostile fuzz (NaN/+Inf/-Inf/mixed +-Inf, bad len, trunc/corrupt, neg scale, 61-bit ovf)"
+      (all-ok (list ok-len ok-nan-w ok-qt-corrupt ok-dq-corrupt ok-dot-act ok-met)))))
+
+;; ---- 7. Throughput & Memory Benchmark (N = 65,536 weights = 1,024 blocks = 4 super-blocks) ----
+
+(def- bench-enc-loop ((w f32-vec) (i i64) (reps i64) (acc i64)) -> i64
+  (if (fx>= i reps)
+    acc
+    (let ((qt (nf4/nf4-encode w)))
+      (bench-enc-loop w (fx+ i 1) reps (fx+ acc (u8-vec-ref (nf4/NF4BlockTensor-packed qt) 0))))))
+
+(def- bench-dec-loop ((qt nf4/NF4BlockTensor) (i i64) (reps i64) (acc i64)) -> i64
+  (if (fx>= i reps)
+    acc
+    (let ((d (nf4/nf4-decode qt)))
+      (bench-dec-loop qt (fx+ i 1) reps (fx+ acc (f64->f32-bits (f32-vec-ref d 0)))))))
+
+(def- bench-dq-enc-loop ((w f32-vec) (i i64) (reps i64) (acc i64)) -> i64
+  (if (fx>= i reps)
+    acc
+    (let ((dq (nf4/nf4-dq-encode w)))
+      (bench-dq-enc-loop w (fx+ i 1) reps (fx+ acc (u8-vec-ref (nf4/NF4DQTensor-q-scales dq) 0))))))
+
+(def- bench-dq-dec-loop ((dq nf4/NF4DQTensor) (i i64) (reps i64) (acc i64)) -> i64
+  (if (fx>= i reps)
+    acc
+    (let ((d (nf4/nf4-dq-decode dq)))
+      (bench-dq-dec-loop dq (fx+ i 1) reps (fx+ acc (f64->f32-bits (f32-vec-ref d 0)))))))
+
+(def- bench-dot-loop ((qt nf4/NF4BlockTensor) (x f32-vec) (i i64) (reps i64) (acc f64)) -> f64
+  (if (fx>= i reps)
+    acc
+    (bench-dot-loop qt x (fx+ i 1) reps (f64+ acc (nf4/nf4-dot qt x)))))
+
+(def- bench-dq-dot-loop ((dq nf4/NF4DQTensor) (x f32-vec) (i i64) (reps i64) (acc f64)) -> f64
+  (if (fx>= i reps)
+    acc
+    (bench-dq-dot-loop dq x (fx+ i 1) reps (f64+ acc (nf4/nf4-dq-dot dq x)))))
+
+(def- best3-enc ((w f32-vec) (reps i64) (k i64) (best i64) (sink i64)) -> (tuple i64 i64) !io
+  (if (fx>= k 3)
+    (vec best sink)
+    (let* ((t0 (sys-time-ns))
+           (s (bench-enc-loop w 0 reps sink))
+           (dt (fx- (sys-time-ns) t0))
+           (nb (if (or (fx= k 0) (fx< dt best)) dt best)))
+      (best3-enc w reps (fx+ k 1) nb s))))
+
+(def- best3-dec ((qt nf4/NF4BlockTensor) (reps i64) (k i64) (best i64) (sink i64)) -> (tuple i64 i64) !io
+  (if (fx>= k 3)
+    (vec best sink)
+    (let* ((t0 (sys-time-ns))
+           (s (bench-dec-loop qt 0 reps sink))
+           (dt (fx- (sys-time-ns) t0))
+           (nb (if (or (fx= k 0) (fx< dt best)) dt best)))
+      (best3-dec qt reps (fx+ k 1) nb s))))
+
+(def- best3-dq-enc ((w f32-vec) (reps i64) (k i64) (best i64) (sink i64)) -> (tuple i64 i64) !io
+  (if (fx>= k 3)
+    (vec best sink)
+    (let* ((t0 (sys-time-ns))
+           (s (bench-dq-enc-loop w 0 reps sink))
+           (dt (fx- (sys-time-ns) t0))
+           (nb (if (or (fx= k 0) (fx< dt best)) dt best)))
+      (best3-dq-enc w reps (fx+ k 1) nb s))))
+
+(def- best3-dq-dec ((dq nf4/NF4DQTensor) (reps i64) (k i64) (best i64) (sink i64)) -> (tuple i64 i64) !io
+  (if (fx>= k 3)
+    (vec best sink)
+    (let* ((t0 (sys-time-ns))
+           (s (bench-dq-dec-loop dq 0 reps sink))
+           (dt (fx- (sys-time-ns) t0))
+           (nb (if (or (fx= k 0) (fx< dt best)) dt best)))
+      (best3-dq-dec dq reps (fx+ k 1) nb s))))
+
+(def- best3-dot ((qt nf4/NF4BlockTensor) (x f32-vec) (reps i64) (k i64) (best i64) (sink f64)) -> (tuple i64 f64) !io
+  (if (fx>= k 3)
+    (vec best sink)
+    (let* ((t0 (sys-time-ns))
+           (s (bench-dot-loop qt x 0 reps sink))
+           (dt (fx- (sys-time-ns) t0))
+           (nb (if (or (fx= k 0) (fx< dt best)) dt best)))
+      (best3-dot qt x reps (fx+ k 1) nb s))))
+
+(def- best3-dq-dot ((dq nf4/NF4DQTensor) (x f32-vec) (reps i64) (k i64) (best i64) (sink f64)) -> (tuple i64 f64) !io
+  (if (fx>= k 3)
+    (vec best sink)
+    (let* ((t0 (sys-time-ns))
+           (s (bench-dq-dot-loop dq x 0 reps sink))
+           (dt (fx- (sys-time-ns) t0))
+           (nb (if (or (fx= k 0) (fx< dt best)) dt best)))
+      (best3-dq-dot dq x reps (fx+ k 1) nb s))))
+
+(def- test-perf-bench () -> i64 !io
+  (let* ((n 65536)
+         (f32-bytes (fxshl n 2))
+         (nf4-bytes (nf4/nf4-storage-bytes n))
+         (dq-bytes (nf4/nf4-dq-storage-bytes n))
+         (w (gen-gaussian-clt n 9001 0.04))
+         (x (gen-uniform n 9002 1.0))
+         (qt (nf4/nf4-encode w))
+         (dq (nf4/nf4-dq-encode w))
+         ;; Warmup
+         (_w1 (bench-enc-loop w 0 1 0))
+         (_w2 (bench-dec-loop qt 0 1 0))
+         (_w3 (bench-dq-enc-loop w 0 1 0))
+         (_w4 (bench-dq-dec-loop dq 0 1 0))
+         (_w5 (bench-dot-loop qt x 0 2 0.0))
+         (_w6 (bench-dq-dot-loop dq x 0 2 0.0))
+         ;; Min-of-3 timed runs
+         (r-enc 8)
+         (p-enc (best3-enc w r-enc 0 0 0))
+         (ns-enc (at p-enc 0))
+         (s-enc (at p-enc 1))
+         (r-dec 16)
+         (p-dec (best3-dec qt r-dec 0 0 0))
+         (ns-dec (at p-dec 0))
+         (s-dec (at p-dec 1))
+         (r-dqe 8)
+         (p-dqe (best3-dq-enc w r-dqe 0 0 0))
+         (ns-dqe (at p-dqe 0))
+         (s-dqe (at p-dqe 1))
+         (r-dqd 16)
+         (p-dqd (best3-dq-dec dq r-dqd 0 0 0))
+         (ns-dqd (at p-dqd 0))
+         (s-dqd (at p-dqd 1))
+         (r-dot 32)
+         (p-dot (best3-dot qt x r-dot 0 0 0.0))
+         (ns-dot (at p-dot 0))
+         (s-dot (at p-dot 1))
+         (r-dqdot 32)
+         (p-dqdot (best3-dq-dot dq x r-dqdot 0 0 0.0))
+         (ns-dqdot (at p-dqdot 0))
+         (s-dqdot (at p-dqdot 1))
+         ;; MB/s (1e6 B/s = bytes * 1e3 / ns) and GB/s (1e9 B/s = bytes / ns)
+         (enc-mbs (fmt-fixed2 (f64* (f64 (fx* f32-bytes r-enc)) 1000.0) (f64 ns-enc)))
+         (dec-mbs (fmt-fixed2 (f64* (f64 (fx* f32-bytes r-dec)) 1000.0) (f64 ns-dec)))
+         (dqe-mbs (fmt-fixed2 (f64* (f64 (fx* f32-bytes r-dqe)) 1000.0) (f64 ns-dqe)))
+         (dqd-mbs (fmt-fixed2 (f64* (f64 (fx* f32-bytes r-dqd)) 1000.0) (f64 ns-dqd)))
+         (dot-raw-gbs (fmt-fixed2 (f64 (fx* (fx+ nf4-bytes f32-bytes) r-dot)) (f64 ns-dot)))
+         (dot-eff-gbs (fmt-fixed2 (f64 (fx* (fxshl f32-bytes 1) r-dot)) (f64 ns-dot)))
+         (dqdot-raw-gbs (fmt-fixed2 (f64 (fx* (fx+ dq-bytes f32-bytes) r-dqdot)) (f64 ns-dqdot)))
+         (dqdot-eff-gbs (fmt-fixed2 (f64 (fx* (fxshl f32-bytes 1) r-dqdot)) (f64 ns-dqdot)))
+         (_ (print (cat "  [BENCH N=65536 (1024 blks / 4 sblks, f32=262144 B, nf4="
+                        (str nf4-bytes) " B, nf4-dq=" (str dq-bytes) " B), min-of-3]")))
+         (_ (print (cat "    nf4-encode:    " enc-mbs " MB/s (f32 in, sink=" (str s-enc) ")")))
+         (_ (print (cat "    nf4-decode:    " dec-mbs " MB/s (f32 out, sink=" (str s-dec) ")")))
+         (_ (print (cat "    nf4-dq-encode: " dqe-mbs " MB/s (f32 in, sink=" (str s-dqe) ")")))
+         (_ (print (cat "    nf4-dq-decode: " dqd-mbs " MB/s (f32 out, sink=" (str s-dqd) ")")))
+         (_ (print (cat "    nf4-dot:       " dot-raw-gbs " GB/s raw (" dot-eff-gbs
+                        " GB/s f32-equiv, sink=" (f64->str s-dot) ")")))
+         (_ (print (cat "    nf4-dq-dot:    " dqdot-raw-gbs " GB/s raw (" dqdot-eff-gbs
+                        " GB/s f32-equiv, sink=" (f64->str s-dqdot) ")"))))
+    (check "perf benchmark completed cleanly with finite dot sinks"
+      (and (fx> ns-enc 0) (fx> ns-dec 0) (fx> ns-dqe 0) (fx> ns-dqd 0)
+           (fx> ns-dot 0) (fx> ns-dqdot 0) (finite-f64? s-dot) (finite-f64? s-dqdot)))))
+
+(def xa-cli-main () -> i64 (!io !try)
+  (let* ((_ (print "=== quant.nf4 test ==="))
+         (p1 (test-codebook-bijection))
+         (p2 (test-edge-blocks-and-dq))
+         (p3 (test-storage-and-bpw))
+         (p4 (test-gaussian-ab))
+         (p5 (test-direct-dot-and-metrics-edges))
+         (p6 (test-hostile-fail-closed))
+         (p16 (fx+ (fx+ (fx+ p1 p2) (fx+ p3 p4)) (fx+ p5 p6)))
+         (p7 (if (fx= p16 6) (test-perf-bench) 0))
+         (total 7)
+         (passed (fx+ p16 p7)))
+    (print (cat "SUMMARY: " (str passed) "/" (str total) " checks passed"))
+    (if (fx= passed total) 0 1)))

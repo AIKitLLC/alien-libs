@@ -1,0 +1,182 @@
+;;; tests/witcap_test.aln -- Comprehensive mutation-killing test suite for witcap.aln
+
+(import witcap :as wc)
+
+(def check-eq ((name str) (got i64) (want i64)) -> i64 !io
+  (if (fx= got want)
+    0
+    (progn
+      (print (cat "FAIL " name ": got=" (format-sexp got) " want=" (format-sexp want)))
+      1)))
+
+(def check-bool ((name str) (got bool) (want bool)) -> i64 !io
+  (if (if got want (not want))
+    0
+    (progn
+      (print (cat "FAIL " name ": bool mismatch"))
+      1)))
+
+(def check-str ((name str) (got str) (want str)) -> i64 !io
+  (if (equal got want)
+    0
+    (progn
+      (print (cat "FAIL " name ": got=" got " want=" want))
+      1)))
+
+(def check-vec ((name str) (got (vec i64)) (want (vec i64))) -> i64 !io
+  (let ((gn (vec-len got))
+        (wn (vec-len want)))
+    (if (not (fx= gn wn))
+      (progn
+        (print (cat "FAIL " name ": len got=" (format-sexp gn) " want=" (format-sexp wn)))
+        1)
+      (check-vec-loop name got want 0 gn))))
+
+(def check-vec-loop ((name str) (got (vec i64)) (want (vec i64)) (i i64) (n i64)) -> i64 !io
+  (cond
+    ((fx>= i n) 0)
+    ((fx= (vec-ref got i) (vec-ref want i))
+     (check-vec-loop name got want (fx+ i 1) n))
+    (t
+     (progn
+       (print (cat "FAIL " name "[" (format-sexp i) "]"))
+       1))))
+
+(def repeat-char ((ch str) (n i64) (sb !strbuf)) -> str
+  (if (fx<= n 0) (strbuf-to-str sb) (repeat-char ch (fx- n 1) (strbuf-push-str! sb ch))))
+
+(def sum-checks ((xs (list i64)) (acc i64)) -> i64
+  (if (pairp xs) (sum-checks (cdr xs) (fx+ acc (car xs))) acc))
+
+(def xa-cli-main () -> i64 !io
+  (let* ((all-str "clock+random+stdio+fs-read+fs-write+net-client+net-listen+env+proc+ffi")
+         (str-257 (repeat-char "a" 257 (strbuf-new 257)))
+         (caps0 (vec 0 1 8 32))
+         (prop-chain (wc/wit-propagate-caps 4 caps0 (vec 0 1 2) (vec 1 2 3)))
+         (prop-nochange (wc/wit-propagate-caps 2 (vec 9 1) (vec 0) (vec 1)))
+         (big-f (let ((v (vec-make 4097 0))) v))
+         (big-t (let ((v (vec-make 4097 0))) v))
+         (au-ok (wc/wit-audit-upgrade 9 1 15))
+         (au-esc (wc/wit-audit-upgrade 1 9 15))
+         (au-ceil (wc/wit-audit-upgrade 1 41 9))
+         (au-bad1 (wc/wit-audit-upgrade -1 1 1))
+         (au-bad2 (wc/wit-audit-upgrade 1 1024 1))
+         (au-bad3 (wc/wit-audit-upgrade 1 1 -1))
+         (fails
+           (sum-checks
+             (list
+               ;; 1. Constants
+               (check-eq "c-none" (wc/CAP-NONE) 0)
+               (check-eq "c-clock" (wc/CAP-CLOCK) 1)
+               (check-eq "c-random" (wc/CAP-RANDOM) 2)
+               (check-eq "c-stdio" (wc/CAP-STDIO) 4)
+               (check-eq "c-fs-read" (wc/CAP-FS-READ) 8)
+               (check-eq "c-fs-write" (wc/CAP-FS-WRITE) 16)
+               (check-eq "c-net-client" (wc/CAP-NET-CLIENT) 32)
+               (check-eq "c-net-listen" (wc/CAP-NET-LISTEN) 64)
+               (check-eq "c-env" (wc/CAP-ENV) 128)
+               (check-eq "c-proc" (wc/CAP-PROC) 256)
+               (check-eq "c-ffi" (wc/CAP-FFI) 512)
+               (check-eq "c-all" (wc/CAP-ALL) 1023)
+               (check-eq "c-max-nodes" (wc/WIT-MAX-NODES) 256)
+               (check-eq "c-max-edges" (wc/WIT-MAX-EDGES) 4096)
+               (check-eq "c-max-str" (wc/WIT-MAX-STR-BYTES) 256)
+
+               ;; 2. Mask validity, pure, lattice ops
+               (check-bool "valid-0" (wc/wit-valid-mask? 0) t)
+               (check-bool "valid-1023" (wc/wit-valid-mask? 1023) t)
+               (check-bool "valid-neg" (wc/wit-valid-mask? -1) nil)
+               (check-bool "valid-1024" (wc/wit-valid-mask? 1024) nil)
+               (check-bool "pure-0" (wc/wit-pure? 0) t)
+               (check-bool "pure-1" (wc/wit-pure? 1) nil)
+               (check-eq "union-ok" (wc/wit-union 9 33) 41)
+               (check-eq "union-bad-a" (wc/wit-union -1 9) -1)
+               (check-eq "union-bad-b" (wc/wit-union 9 1024) -1)
+               (check-eq "inter-ok" (wc/wit-intersect 41 13) 9)
+               (check-eq "inter-bad-a" (wc/wit-intersect -1 9) -1)
+               (check-eq "inter-bad-b" (wc/wit-intersect 9 1024) -1)
+               (check-eq "esc-new" (wc/wit-escalation 9 41) 32)
+               (check-eq "esc-none" (wc/wit-escalation 41 9) 0)
+               (check-eq "esc-bad-a" (wc/wit-escalation -1 9) -1)
+               (check-eq "esc-bad-b" (wc/wit-escalation 9 1024) -1)
+               (check-bool "subset-t" (wc/wit-subset? 9 41) t)
+               (check-bool "subset-eq" (wc/wit-subset? 41 41) t)
+               (check-bool "subset-f" (wc/wit-subset? 41 9) nil)
+               (check-bool "subset-bad-a" (wc/wit-subset? -1 41) nil)
+               (check-bool "subset-bad-b" (wc/wit-subset? 9 1024) nil)
+
+               ;; 3. Popcount & exact risk score for every single bit
+               (check-eq "pop-0" (wc/wit-popcount 0) 0)
+               (check-eq "pop-41" (wc/wit-popcount 41) 3)
+               (check-eq "pop-all" (wc/wit-popcount 1023) 10)
+               (check-eq "pop-bad" (wc/wit-popcount -1) -1)
+               (check-eq "risk-0" (wc/wit-risk-score 0) 0)
+               (check-eq "risk-clock" (wc/wit-risk-score 1) 2)
+               (check-eq "risk-random" (wc/wit-risk-score 2) 3)
+               (check-eq "risk-stdio" (wc/wit-risk-score 4) 4)
+               (check-eq "risk-fs-read" (wc/wit-risk-score 8) 10)
+               (check-eq "risk-fs-write" (wc/wit-risk-score 16) 16)
+               (check-eq "risk-net-client" (wc/wit-risk-score 32) 12)
+               (check-eq "risk-net-listen" (wc/wit-risk-score 64) 14)
+               (check-eq "risk-env" (wc/wit-risk-score 128) 9)
+               (check-eq "risk-proc" (wc/wit-risk-score 256) 15)
+               (check-eq "risk-ffi" (wc/wit-risk-score 512) 15)
+               (check-eq "risk-all" (wc/wit-risk-score 1023) 100)
+               (check-eq "risk-bad" (wc/wit-risk-score 1024) -1)
+
+               ;; 4. Format & parse round-trips + adversarial inputs
+               (check-str "fmt-bad" (wc/wit-format -1) "invalid")
+               (check-str "fmt-none" (wc/wit-format 0) "none")
+               (check-str "fmt-single" (wc/wit-format 8) "fs-read")
+               (check-str "fmt-multi" (wc/wit-format 41) "clock+fs-read+net-client")
+               (check-str "fmt-all" (wc/wit-format 1023) all-str)
+               (check-eq "parse-none" (wc/wit-parse "none") 0)
+               (check-eq "parse-all" (wc/wit-parse all-str) 1023)
+               (check-eq "parse-reorder" (wc/wit-parse "ffi+clock") 513)
+               (check-eq "parse-empty" (wc/wit-parse "") -1)
+               (check-eq "parse-oversize" (wc/wit-parse str-257) -1)
+               (check-eq "parse-unknown" (wc/wit-parse "clock+gpu") -1)
+               (check-eq "parse-dup" (wc/wit-parse "clock+clock") -1)
+               (check-eq "parse-trailing-plus" (wc/wit-parse "clock+") -1)
+               (check-eq "parse-leading-plus" (wc/wit-parse "+clock") -1)
+               (check-eq "parse-double-plus" (wc/wit-parse "clock++env") -1)
+               (check-eq "parse-none-mixed" (wc/wit-parse "none+clock") -1)
+
+               ;; 5. Transitive capability propagation
+               (check-vec "prop-chain" prop-chain (vec 41 41 40 32))
+               (check-vec "prop-nochange" prop-nochange (vec 9 1))
+               (check-vec "prop-bad-n0" (wc/wit-propagate-caps 0 (vec) (vec) (vec)) (vec))
+               (check-vec "prop-bad-n257" (wc/wit-propagate-caps 257 (vec) (vec) (vec)) (vec))
+               (check-vec "prop-bad-caps-len" (wc/wit-propagate-caps 2 (vec 0) (vec) (vec)) (vec))
+               (check-vec "prop-bad-edge-len" (wc/wit-propagate-caps 2 (vec 0 0) (vec 0) (vec)) (vec))
+               (check-vec "prop-bad-edge-cap" (wc/wit-propagate-caps 2 (vec 0 0) big-f big-t) (vec))
+               (check-vec "prop-bad-mask" (wc/wit-propagate-caps 2 (vec 0 1024) (vec) (vec)) (vec))
+               (check-vec "prop-bad-u-neg" (wc/wit-propagate-caps 2 (vec 0 0) (vec -1) (vec 0)) (vec))
+               (check-vec "prop-bad-u-oob" (wc/wit-propagate-caps 2 (vec 0 0) (vec 2) (vec 0)) (vec))
+               (check-vec "prop-bad-v-neg" (wc/wit-propagate-caps 2 (vec 0 0) (vec 0) (vec -1)) (vec))
+               (check-vec "prop-bad-v-oob" (wc/wit-propagate-caps 2 (vec 0 0) (vec 0) (vec 2)) (vec))
+
+               ;; 6. Upgrade audit
+               (check-bool "au-ok-allowed" (wc/UpgradeAudit-allowed au-ok) t)
+               (check-eq "au-ok-esc" (wc/UpgradeAudit-escalation-mask au-ok) 0)
+               (check-eq "au-ok-viol" (wc/UpgradeAudit-ceiling-violation au-ok) 0)
+               (check-eq "au-ok-delta" (wc/UpgradeAudit-risk-delta au-ok) -10)
+               (check-str "au-ok-sum" (wc/UpgradeAudit-summary au-ok) "ok")
+               (check-bool "au-esc-allowed" (wc/UpgradeAudit-allowed au-esc) nil)
+               (check-eq "au-esc-mask" (wc/UpgradeAudit-escalation-mask au-esc) 8)
+               (check-eq "au-esc-viol" (wc/UpgradeAudit-ceiling-violation au-esc) 0)
+               (check-eq "au-esc-delta" (wc/UpgradeAudit-risk-delta au-esc) 10)
+               (check-str "au-esc-sum" (wc/UpgradeAudit-summary au-esc) "escalated:fs-read")
+               (check-bool "au-ceil-allowed" (wc/UpgradeAudit-allowed au-ceil) nil)
+               (check-eq "au-ceil-esc" (wc/UpgradeAudit-escalation-mask au-ceil) 40)
+               (check-eq "au-ceil-viol" (wc/UpgradeAudit-ceiling-violation au-ceil) 32)
+               (check-eq "au-ceil-delta" (wc/UpgradeAudit-risk-delta au-ceil) 22)
+               (check-str "au-ceil-sum" (wc/UpgradeAudit-summary au-ceil) "ceiling-exceeded:net-client")
+               (check-bool "au-bad1" (wc/UpgradeAudit-allowed au-bad1) nil)
+               (check-str "au-bad1-sum" (wc/UpgradeAudit-summary au-bad1) "invalid-mask")
+               (check-eq "au-bad2-esc" (wc/UpgradeAudit-escalation-mask au-bad2) -1)
+               (check-eq "au-bad3-viol" (wc/UpgradeAudit-ceiling-violation au-bad3) -1))
+             0)))
+    (if (fx= fails 0)
+      (progn (print "[PASS] witcap") 0)
+      (progn (print (cat "[FAIL] witcap count=" (format-sexp fails))) 1))))

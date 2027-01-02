@@ -1,0 +1,67 @@
+;;; lib/netplan/mem.aln -- Places buffers with known lifetimes in one block of memory (--caps none --strict-types).
+;;;
+;;; Largest first, each at the lowest offset where it meets no buffer that is alive at the same time. A buffer is
+;;; alive from the first launch that names it to the last, both included, so a launch never writes what it reads.
+
+(module netplan.mem
+  (export Life make-Life Life-id Life-bytes Life-first Life-last
+          Slot make-Slot Slot-id Slot-off Slot-bytes Slot-first Slot-last place peak busiest)
+
+  ;; A buffer of `bytes` used by launches first .. last.
+  (struct Life (id i64) (bytes i64) (first i64) (last i64))
+  (struct Slot (id i64) (off i64) (bytes i64) (first i64) (last i64))
+
+  ;; Offsets and sizes are multiples of this many bytes; no kernel reads in units of more than 16.
+  (def- grain () -> i64 256)
+  (def- rounded ((n i64)) -> i64 (fx* (fx/ (fx+ n (fx- (grain) 1)) (grain)) (grain)))
+
+  (def- larger ((a i64) (b i64)) -> i64 (if (fx< a b) b a))
+
+  (def- end-of ((a Slot)) -> i64 (fx+ (Slot-off a) (Slot-bytes a)))
+
+  ;; Lowest offset from `at` on where `bytes` fit beside the slots, which are sorted by offset.
+  (def- gap ((slots (list Slot)) (x Life) (bytes i64) (at i64)) -> i64
+    (if (null slots) at
+      (let ((a (car slots)))
+        (cond
+          ((or (fx< (Slot-last a) (Life-first x)) (fx< (Life-last x) (Slot-first a))) (gap (cdr slots) x bytes at))
+          ((fx<= (fx+ at bytes) (Slot-off a)) at)
+          (t (gap (cdr slots) x bytes (larger at (end-of a))))))))
+
+  (def- insert ((slots (list Slot)) (a Slot)) -> (list Slot)
+    (if (or (null slots) (fx< (Slot-off a) (Slot-off (car slots)))) (cons a slots)
+      (cons (car slots) (insert (cdr slots) a))))
+
+  (def- place-all ((xs (list Life)) (slots (list Slot))) -> (list Slot)
+    (if (null xs) slots
+      (let* ((x (car xs)) (n (rounded (Life-bytes x))) (a (make-Slot (Life-id x) (gap slots x n 0) n (Life-first x) (Life-last x))))
+        (place-all (cdr xs) (insert slots a)))))
+
+  ;; Largest first; the order given decides between equals.
+  (def- big-first ((xs (list Life)) (ys (list Life))) -> (list Life)
+    (cond
+      ((null xs) ys)
+      ((null ys) xs)
+      ((fx>= (Life-bytes (car xs)) (Life-bytes (car ys))) (cons (car xs) (big-first (cdr xs) ys)))
+      (t (cons (car ys) (big-first xs (cdr ys))))))
+
+  (def- after ((xs (list Life)) (n i64)) -> (list Life) (if (fx= n 0) xs (after (cdr xs) (fx- n 1))))
+
+  (def- sort-lives ((xs (list Life)) (n i64)) -> (list Life)
+    (if (fx<= n 1) (if (fx= n 0) nil (list (car xs)))
+      (let ((h (fx/ n 2))) (big-first (sort-lives xs h) (sort-lives (after xs h) (fx- n h))))))
+
+  ;; One slot per buffer, by rising offset.
+  (def place ((xs (list Life))) -> (list Slot) (place-all (sort-lives xs (len xs)) nil))
+
+  ;; Bytes of the block that holds all slots.
+  (def peak ((slots (list Slot))) -> i64 (if (null slots) 0 (larger (end-of (car slots)) (peak (cdr slots)))))
+
+  (def- alive ((slots (list Slot)) (i i64)) -> i64
+    (if (null slots) 0
+      (let ((a (car slots)))
+        (fx+ (if (and (fx<= (Slot-first a) i) (fx<= i (Slot-last a))) (Slot-bytes a) 0) (alive (cdr slots) i)))))
+
+  ;; Most bytes alive during one of the launches 0 .. n-1. No placement can have a lower peak.
+  (def busiest ((slots (list Slot)) (n i64)) -> i64
+    (if (fx<= n 0) 0 (larger (alive slots (fx- n 1)) (busiest slots (fx- n 1))))))

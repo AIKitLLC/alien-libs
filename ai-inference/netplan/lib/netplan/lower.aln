@@ -1,0 +1,167 @@
+;;; lib/netplan/lower.aln -- Turns one typed operation into kernel launches (--caps none --strict-types).
+;;;
+;;; Kernel names and argument order are those of the kernel table in README.md. All values are held as f32 in this
+;;; version, so `f32` and `bf16` launch nothing. reshape, and every copy that would not move data, reuse the buffer.
+
+(module netplan.lower
+  (import result)
+  (import netplan.shape :as g)
+  (import netplan.text :as x)
+  (import netplan.node :as n)
+  (import netplan.copy :as c)
+  (import netplan.work :as w)
+  (export lower copy-to)
+
+  (type Next (Result w/Work str))
+
+  (def- dims-at ((v n/Node) (i i64)) -> g/Dims (n/Node-dims (nth i (n/Node-xs v))))
+  (def- buf ((k w/Work) (v n/Node) (i i64)) -> i64 (w/value-buf k (nth i (n/Node-xs v))))
+  (def- size ((v n/Node)) -> i64 (g/elems (n/Node-dims v)))
+
+  ;; Copies buffer b into buffer `out`.
+  (def copy-to ((k w/Work) (b i64) (out i64) (p c/Copy)) -> Next
+    (x/let-ok ((ints (c/copy-ints p))) (Ok (w/emit-into k "copy-nd" (list b) out ints nil))))
+
+  ;; n numbers copied from buffer b of shape d, or b itself when the copy changes nothing.
+  (def- copy ((k w/Work) (b i64) (d g/Dims) (n i64) (p c/Copy)) -> Next
+    (if (c/same-data p (g/elems d)) (Ok (w/reuse k b))
+      (let ((v (w/add-buf k "tmp" "" n "F32"))) (copy-to v b (w/Work-top v) p))))
+
+  (def- cat-parts ((k w/Work) (out i64) (xs (list n/Node)) (d g/Dims) (axis i64) (start i64)) -> Next
+    (if (null xs) (Ok k)
+      (let ((e (n/Node-dims (car xs))))
+        (x/let-ok ((v (copy-to k (w/value-buf k (car xs)) out (c/part-copy e d axis start))))
+          (cat-parts v out (cdr xs) d axis (fx+ start (nth axis e)))))))
+
+  (def- join ((k w/Work) (v n/Node)) -> Next
+    (if (null (cdr (n/Node-xs v))) (Ok (w/reuse k (buf k v 0)))
+      (let ((m (w/add-buf k "tmp" "" (size v) "F32")))
+        (cat-parts m (w/Work-top m) (n/Node-xs v) (n/Node-dims v) (car (n/Node-ns v)) 0))))
+
+  ;; A bin-* kernel reads a[i mod na]. Operand i is repeated first when that is not enough for shape d; when it is
+  ;; enough, tail-target is the operand's own shape and the copy vanishes.
+  (def- operand ((k w/Work) (v n/Node) (i i64) (d g/Dims)) -> (Result (pair w/Work i64) str)
+    (let* ((a (dims-at v i)) (to (g/tail-target (g/pad-ones a (len d)) d)) (n (g/elems to)))
+      (x/let-ok ((m (copy k (buf k v i) a n (c/spread-copy a to)))) (Ok (cons m n)))))
+
+  (def- binary ((k w/Work) (v n/Node)) -> Next
+    (let ((d (n/Node-dims v)))
+      (x/let-ok ((a (operand k v 0 d)) (b (operand (car a) v 1 d)))
+        (Ok (w/emit (car b) (cat "bin-" (n/Node-op v)) (list (w/Work-top (car a)) (w/Work-top (car b))) (size v)
+                    (list (size v) (cdr a) (cdr b)) nil)))))
+
+  ;; One launch that reads value 0, then the weights.
+  (def- plain ((k w/Work) (v n/Node) (kernel str) (ints (list i64))) -> w/Work
+    (let ((p (w/weights k (n/Node-ws v))))
+      (w/emit (car p) kernel (cons (buf k v 0) (cdr p)) (size v) ints (n/Node-fs v))))
+
+  ;; x times a matrix held in the first `used` weights, plus the bias when one is left.
+  (def- lin ((k w/Work) (v n/Node) (kernel str) (used i64) (ints (list i64))) -> w/Work
+    (let* ((p (w/weights k (n/Node-ws v))) (ids (cdr p)) (q8 (fx= used 3))
+           (y (w/emit (car p) kernel (cons (buf k v 0) (if q8 (list (car ids) (nth 1 ids) (nth 2 ids)) (list (car ids))))
+                      (size v) ints nil)))
+      (if (fx= (len ids) used) y
+        (w/emit y "bin-add" (list (w/Work-top y) (nth used ids)) (size v)
+                (list (size v) (size v) (g/last-dim (n/Node-dims v))) nil))))
+
+  (def- groups-of ((v n/Node)) -> i64 (n/group-size (car (n/Node-ws v)) (nth 1 (n/Node-ws v))))
+
+  (def- matmul ((k w/Work) (v n/Node)) -> w/Work
+    (let* ((d (dims-at v 0)) (nkm (list (g/lead d) (g/last-dim d) (g/last-dim (n/Node-dims v)))))
+      (if (equal (n/Node-op v) "lin") (lin k v "gemm-f32" 1 nkm)
+        (lin k v "gemm-q8" 3 (append nkm (list (groups-of v)))))))
+
+  ;; Three launches: sums p[b, c, ceil(hw / 256), 4], statistics st[b, groups, 2], result.
+  (def- group-norm ((k w/Work) (v n/Node)) -> w/Work
+    (let* ((d (n/Node-dims v)) (b (car d)) (hw (fx* (nth 1 d) (nth 2 d))) (c (nth 3 d)) (groups (car (n/Node-ns v)))
+           (x (buf k v 0)) (sizes (list b hw c groups))
+           (a (w/emit k "group-norm-part" (list x) (fx* (fx* 4 (fx* b c)) (fx/ (fx+ hw 255) 256)) (list b hw c) nil))
+           (s (w/emit a "group-norm-stat" (list (w/Work-top a)) (fx* 2 (fx* b groups)) sizes nil)) (p (w/weights s (n/Node-ws v))))
+      (w/emit (car p) "group-norm-apply" (cons x (cons (w/Work-top s) (cdr p))) (size v) sizes (n/Node-fs v))))
+
+  ;; The kernel conv2d handles sides 1 to 3 and strides 1 and 2, and does not check.
+  (def- conv ((k w/Work) (v n/Node)) -> Next
+    (let* ((f (n/Tensor-dims (car (n/Node-ws v))))
+           (kh (nth 1 f))
+           (kw (nth 2 f))
+           (d (n/Node-dims v)))
+      (if (or (fx> kh 3) (fx> kw 3) (fx> (car (n/Node-ns v)) 2))
+        (Err (cat "conv2d has no sides " (str kh) "," (str kw) " with stride " (str (car (n/Node-ns v)))))
+        (Ok (plain k v "conv2d" (append (dims-at v 0) (append (list (car f) kh kw) (append (n/Node-ns v) (list (nth 1 d) (nth 2 d))))))))))
+
+  ;; The kernel up2 runs one row of blocks per picture row, and a grid side ends at 65535.
+  (def- up2 ((k w/Work) (v n/Node)) -> Next
+    (let* ((d (dims-at v 0)) (rows (fx* (car d) (nth 1 d))))
+      (if (fx> rows 65535) (Err (cat "up2 of " (str rows) " rows, more than 65535")) (Ok (plain k v "up2" d)))))
+
+  ;; Kernels that make one picture row for each row of blocks: the same limit.
+  (def- by-row ((k w/Work) (v n/Node) (ints (list i64))) -> Next
+    (let* ((d (n/Node-dims v)) (rows (fx* (car d) (nth 1 d))))
+      (cond
+        ((fx> rows 65535) (Err (cat (n/Node-op v) " of " (str rows) " rows, more than 65535")))
+        ((equal (n/Node-op v) "warp") (Ok (w/emit k "warp" (list (buf k v 0) (buf k v 1)) (size v) ints nil)))
+        (t (Ok (w/emit k "resize" (list (buf k v 0)) (size v) ints nil))))))
+
+  ;; A 3 x 3 convolution with four channels for each one wanted, laid out as 2 x 2 pixels.
+  (def- convt ((k w/Work) (v n/Node)) -> Next
+    (let* ((d (dims-at v 0)) (b (car d)) (h (nth 1 d)) (wide (nth 2 d)) (ci (nth 3 d)) (co (g/last-dim (n/Node-dims v))) (c4 (fx* 4 co))
+           (p (w/weights k (n/Node-ws v))) (a (w/emit (car p) "deconv-w" (list (car (cdr p))) (fx* 36 (fx* co ci)) (list co ci) nil)))
+      (x/let-ok ((e (copy a (nth 1 (cdr p)) (list co 1) c4 (c/spread-copy (list co 1) (list co 4)))))
+        (let ((y (w/emit e "conv2d" (list (buf k v 0) (w/Work-top a) (w/Work-top e)) (size v) (list b h wide ci c4 3 3 1 1 h wide) nil))
+              (six (list b h wide co 2 2)))
+          (copy y (w/Work-top y) six (size v) (c/perm-copy six (list 0 1 4 2 5 3)))))))
+
+  (def- attend ((k w/Work) (v n/Node)) -> Next
+    (let* ((q (n/Node-dims v)) (nq (nth 2 q)) (nk (nth 2 (dims-at v 1))) (qkv (list (buf k v 0) (buf k v 1) (buf k v 2)))
+           (ints (list (car q) (nth 1 q) nq nk (nth 3 q))))
+      (if (null (cdr (cdr (cdr (n/Node-xs v))))) (Ok (w/emit k "attend" qkv (size v) ints nil))
+        (let* ((a (dims-at v 3)))
+          (x/let-ok ((m (copy k (buf k v 3) a (fx* nq nk) (c/spread-copy a (g/pad-ones (list nq nk) (len a))))))
+            (Ok (w/emit m "attend-mask" (append qkv (list (w/Work-top m))) (size v) ints nil)))))))
+
+  (def- moved ((k w/Work) (v n/Node)) -> Next
+    (let* ((op (n/Node-op v)) (d (dims-at v 0)) (ns (n/Node-ns v)))
+      (copy k (buf k v 0) d (size v)
+        (cond ((equal op "perm") (c/perm-copy d ns)) ((equal op "spread") (c/spread-copy d ns))
+              (t (c/slice-copy d (n/Node-dims v) (car ns) (nth 1 ns)))))))
+
+  ;; c * x + d, or x itself when that changes nothing.
+  (def- affine ((k w/Work) (v n/Node) (c f64) (d f64)) -> w/Work
+    (if (and (f64= c 1.0) (f64= d 0.0)) (w/reuse k (buf k v 0))
+      (w/emit k "affine" (list (buf k v 0)) (size v) (list (size v)) (list c d))))
+
+  (def- one-of ((op str) (names (list str))) -> bool (and (not (null names)) (or (equal op (car names)) (one-of op (cdr names)))))
+
+  ;; The operations with weights or several inputs of their own shape.
+  (def- layer-op ((k w/Work) (v n/Node) (op str)) -> Next
+    (let* ((d (n/Node-dims v)) (rows (g/lead d)) (wide (g/last-dim d)))
+      (cond
+        ((equal op "embed") (Ok (plain k v "embed-f32" (list rows wide))))
+        ((equal op "embed-q8") (Ok (plain k v "embed-q8" (list rows wide (groups-of v)))))
+        ((equal op "rms") (Ok (plain k v "rms-norm" (list rows wide))))
+        ((equal op "ln") (Ok (plain k v "layer-norm" (list rows wide))))
+        ((equal op "gn") (Ok (group-norm k v)))
+        ((equal op "conv") (conv k v))
+        ((equal op "up2") (up2 k v))
+        ((equal op "convt") (convt k v))
+        ((equal op "resize") (by-row k v (append (dims-at v 0) (list (nth 1 d) (nth 2 d)))))
+        ((equal op "warp") (by-row k v d))
+        ((equal op "attend") (attend k v))
+        (t (Ok (matmul k v))))))
+
+  (def- by-op ((k w/Work) (v n/Node) (op str)) -> Next
+    (cond
+      ((equal op "in") (Ok (w/source k "in" (car (n/Node-ws v)) (if (equal (n/Node-ty v) "i32") "I32" "F32"))))
+      ((equal op "w") (Ok (w/weight k (car (n/Node-ws v)))))
+      ((one-of op (list "reshape" "f32" "bf16")) (Ok (w/reuse k (buf k v 0))))
+      ((equal op "cat") (join k v))
+      ((one-of op (list "slice" "perm" "spread")) (moved k v))
+      ((one-of op (list "silu" "sigmoid" "sqrt" "lrelu")) (Ok (plain k v (cat "un-" op) (list (size v)))))
+      ((equal op "scale") (Ok (affine k v (car (n/Node-fs v)) 0.0)))
+      ((equal op "shift") (Ok (affine k v 1.0 (car (n/Node-fs v)))))
+      ((one-of op (list "add" "sub" "mul" "div")) (binary k v))
+      (t (layer-op k v op))))
+
+  ;; Adds the launches of v; its values must have been lowered before.
+  (def lower ((k w/Work) (v n/Node)) -> Next
+    (x/let-ok ((m (by-op (w/at-line k (n/Node-line v)) v (n/Node-op v)))) (Ok (w/bind-value m (n/Node-id v))))))

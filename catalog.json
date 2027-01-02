@@ -22,6 +22,7 @@
       "packages": [
         "flowmatch",
         "membudget",
+        "netplan",
         "quant",
         "rope",
         "safetensors",
@@ -570,6 +571,37 @@
         "capacity-planning",
         "llm-ops",
         "roofline"
+      ]
+    },
+    {
+      "folder": "netplan",
+      "path": "ai-inference/netplan",
+      "package": "alien-netplan",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "ai-inference",
+      "status": "active",
+      "role": "Network text to typed GPU kernel launches and a memory plan, with no GPU calls",
+      "leaves_count": 13,
+      "zero_import_leaves_count": 2,
+      "zero_import_leaves": [
+        "lib/netplan/mem.aln",
+        "lib/netplan/shape.aln"
+      ],
+      "dependencies": "stdlib-only",
+      "stdlib_imports": [
+        "raster_math",
+        "result"
+      ],
+      "capabilities": [
+        "stdlib-only",
+        "caps-none"
+      ],
+      "maturity": "beta",
+      "secondary_tags": [
+        "compute-graph",
+        "gpu-planning",
+        "memory-planning"
       ]
     },
     {

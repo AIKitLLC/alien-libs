@@ -1,0 +1,69 @@
+;;; lib/netplan/copy.aln -- Whole-number arguments of the kernel `copy-nd` (--caps none --strict-types).
+;;;
+;;; copy-nd copies n0 x .. x n5 elements: x[x0 + sum i*s] -> y[y0 + sum i*t]. cat, slice, perm and spread are all
+;;; copies of this kind. Axes of length 1 are dropped and neighbours that are contiguous on both sides are merged,
+;;; so that the kernel sees as few and as long axes as possible.
+
+(module netplan.copy
+  (import result)
+  (import netplan.shape :as g)
+  (export Copy copy-of perm-copy spread-copy part-copy slice-copy same-data copy-ints)
+
+  ;; n elements, step s in x, step t in y
+  (struct Axis (n i64) (s i64) (t i64))
+  ;; Axes, outermost first, and the first element on each side.
+  (struct Copy (axes (list Axis)) (x0 i64) (y0 i64))
+
+  (def- joins ((a Axis) (b Axis)) -> bool
+    (and (fx= (Axis-s a) (fx* (Axis-n b) (Axis-s b))) (fx= (Axis-t a) (fx* (Axis-n b) (Axis-t b)))))
+
+  ;; Puts axis a in front of merged axes.
+  (def- front ((a Axis) (more (list Axis))) -> (list Axis)
+    (cond
+      ((fx= (Axis-n a) 1) more)
+      ((and (not (null more)) (joins a (car more)))
+       (let ((b (car more))) (cons (make-Axis (fx* (Axis-n a) (Axis-n b)) (Axis-s b) (Axis-t b)) (cdr more))))
+      (t (cons a more))))
+
+  (def- merge ((n g/Dims) (s g/Dims) (t1 g/Dims)) -> (list Axis)
+    (if (null n) nil (front (make-Axis (car n) (car s) (car t1)) (merge (cdr n) (cdr s) (cdr t1)))))
+
+  ;; Copies shape n with strides s from x0 to strides t1 from y0.
+  (def copy-of ((n g/Dims) (s g/Dims) (t1 g/Dims) (x0 i64) (y0 i64)) -> Copy (make-Copy (merge n s t1) x0 y0))
+
+  ;; x reordered so that axis i of the result is axis p[i] of x.
+  (def perm-copy ((x g/Dims) (p g/Dims)) -> Copy
+    (let ((d (g/pick x p))) (copy-of d (g/pick (g/strides x) p) (g/strides d) 0 0)))
+
+  ;; Strides of x with 0 on the axes of length 1, which then repeat.
+  (def- still ((x g/Dims) (s g/Dims)) -> g/Dims
+    (if (null x) nil (cons (if (fx= (car x) 1) 0 (car s)) (still (cdr x) (cdr s)))))
+
+  ;; x repeated to shape d.
+  (def spread-copy ((x g/Dims) (d g/Dims)) -> Copy
+    (let ((p (g/pad-ones x (len d)))) (copy-of d (still p (g/strides p)) (g/strides d) 0 0)))
+
+  ;; All of x to the part of a result of shape d that begins at `start` on `axis`.
+  (def part-copy ((x g/Dims) (d g/Dims) (axis i64) (start i64)) -> Copy
+    (let ((t1 (g/strides d))) (copy-of x (g/strides x) t1 0 (fx* start (nth axis t1)))))
+
+  ;; The part of x that begins at `start` on `axis` and has shape d.
+  (def slice-copy ((x g/Dims) (d g/Dims) (axis i64) (start i64)) -> Copy
+    (let ((s (g/strides x))) (copy-of d s (g/strides d) (fx* start (nth axis s)) 0)))
+
+  ;; True when the copy gives all n elements of x in their old order, so that x itself can be used.
+  (def same-data ((c Copy) (n i64)) -> bool
+    (let ((a (Copy-axes c)))
+      (if (null a)
+        (fx= n 1)
+        (and (null (cdr a)) (fx= (Axis-n (car a)) n) (fx= (Axis-s (car a)) 1)))))
+
+  (def- column ((a (list Axis)) (f (fn (Axis) i64))) -> g/Dims (if (null a) nil (cons (f (car a)) (column (cdr a) f))))
+
+  ;; n0..n5 s0..s5 x0 t0..t5 y0
+  (def copy-ints ((c Copy)) -> (Result (list i64) str)
+    (let* ((a (Copy-axes c)) (k (fx- 6 (len a))) (zeros (g/fill k 0)))
+      (if (fx< k 0) (Err "more than 6 axes to copy")
+        (Ok (append (g/fill k 1) (append (column a (lambda ((x Axis)) -> i64 (Axis-n x)))
+              (append zeros (append (column a (lambda ((x Axis)) -> i64 (Axis-s x))) (cons (Copy-x0 c)
+                (append zeros (append (column a (lambda ((x Axis)) -> i64 (Axis-t x))) (list (Copy-y0 c))))))))))))))

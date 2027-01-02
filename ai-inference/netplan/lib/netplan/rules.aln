@@ -1,0 +1,121 @@
+;;; lib/netplan/rules.aln -- Result shape of each operation, or why the arguments do not fit (--caps none --strict-types).
+
+(module netplan.rules
+  (import result)
+  (import netplan.shape :as g)
+  (export axis-of bin-dims lin-dims row-groups gn-dims conv-dims up2-dims convt-dims resize-dims warp-dims attend-dims cat-dims slice-dims perm-dims
+          reshape-dims spread-dims)
+
+  (type Shape (Result g/Dims str))
+
+  (def- clash ((what str) (a g/Dims) (b g/Dims)) -> str
+    (cat what " " (g/dims-text a) " and " (g/dims-text b) " do not fit"))
+
+  ;; Axis number from 0; a negative one counts from the end.
+  (def axis-of ((a i64) (x g/Dims)) -> (Result i64 str)
+    (let ((i (if (fx< a 0) (fx+ a (len x)) a)))
+      (if (and (fx>= i 0) (fx< i (len x))) (Ok i)
+        (Err (cat "no axis " (str a) " in " (g/dims-text x))))))
+
+  (def bin-dims ((a g/Dims) (b g/Dims)) -> Shape
+    (let ((d (g/broadcast a b))) (if (g/has-dim d 0) (Err (clash "shapes" a b)) (Ok d))))
+
+  ;; x [.., k] times w [m, k]
+  (def lin-dims ((x g/Dims) (w g/Dims)) -> Shape
+    (if (and (fx>= (len x) 2)
+          (fx= (len w) 2)
+          (fx= (g/last-dim x) (g/last-dim w)))
+      (Ok (g/set-dim x (fx- (len x) 1) (car w)))
+      (Err (clash "value and matrix" x w))))
+
+  ;; Weights per scale of an 8-bit matrix w [m, k] with scales and biases [m, g].
+  (def row-groups ((w g/Dims) (s g/Dims) (b g/Dims)) -> (Result i64 str)
+    (if (not
+          (and (fx= (len w) 2)
+            (fx= (len s) 2)
+            (equal s b)
+            (fx= (car w) (car s))))
+      (Err (clash "matrix and scales" w s))
+      (let* ((k (nth 1 w)) (n (nth 1 s)) (gs (fx/ k n)))
+        (if (and (fx= (fx* gs n) k) (fx= (fxmod gs 4) 0)) (Ok gs)
+          (Err (cat (str k) " weights in " (str n) " groups: the group size must be a multiple of 4"))))))
+
+  (def gn-dims ((x g/Dims) (groups i64)) -> Shape
+    (cond
+      ((not (fx= (len x) 4)) (Err (cat "not a picture: " (g/dims-text x))))
+      ((or (fx< groups 1) (not (fx= (fxmod (nth 3 x) groups) 0)))
+       (Err (cat (str (nth 3 x)) " channels in " (str groups) " groups")))
+      (t (Ok x))))
+
+  ;; Steps of a window of k over n padded positions; 0 when it does not fit once.
+  (def- steps ((n i64) (k i64) (stride i64)) -> i64 (if (fx< n k) 0 (fx+ (fx/ (fx- n k) stride) 1)))
+
+  ;; x [b, h, w, ci], w [co, kh, kw, ci]
+  (def conv-dims ((x g/Dims) (w g/Dims) (stride i64) (p0 i64) (p1 i64)) -> Shape
+    (cond
+      ((not (and (fx= (len x) 4) (fx= (len w) 4) (fx= (nth 3 x) (nth 3 w))))
+       (Err (clash "picture and weight" x w)))
+      ((or (fx< stride 1) (fx< p0 0) (fx< p1 0))
+       (Err "stride must be at least 1 and padding at least 0"))
+      (t (let* ((p (fx+ p0 p1)) (oh (steps (fx+ (nth 1 x) p) (nth 1 w) stride)) (ow (steps (fx+ (nth 2 x) p) (nth 2 w) stride)))
+           (if (or (fx= oh 0) (fx= ow 0)) (Err (clash "picture and weight" x w))
+             (Ok (list (car x) oh ow (car w))))))))
+
+  (def up2-dims ((x g/Dims)) -> Shape
+    (if (fx= (len x) 4) (Ok (list (car x) (fx* 2 (nth 1 x)) (fx* 2 (nth 2 x)) (nth 3 x)))
+      (Err (cat "not a picture: " (g/dims-text x)))))
+
+  ;; x [b, h, w, ci], w [co, 4, 4, ci]: transposed, stride 2, padding 1. The kernel's places in its weights are i32.
+  (def convt-dims ((x g/Dims) (w g/Dims)) -> Shape
+    (if (and (fx= (len x) 4)
+          (fx= (len w) 4)
+          (equal (cdr w) (list 4 4 (nth 3 x))))
+      (if (fx< (fx* 36 (fx* (car w) (nth 3 x))) 2147483648) (Ok (list (car x) (fx* 2 (nth 1 x)) (fx* 2 (nth 2 x)) (car w)))
+        (Err (cat "too many weights: " (g/dims-text w))))
+      (Err (clash "picture and weight of side 4" x w))))
+
+  ;; The kernel's places are fractions whose parts reach 2 * side * side and must fit in i32.
+  (def- side-ok ((n i64)) -> bool (and (fx>= n 1) (fx<= n 32767)))
+  (def resize-dims ((x g/Dims) (oh i64) (ow i64)) -> Shape
+    (cond
+      ((not (fx= (len x) 4)) (Err (cat "not a picture: " (g/dims-text x))))
+      ((and (side-ok (nth 1 x)) (side-ok (nth 2 x)) (side-ok oh) (side-ok ow))
+       (Ok (list (car x) oh ow (nth 3 x))))
+      (t (Err (cat "sides must be 1 to 32767: " (g/dims-text x) " to " (str oh) "," (str ow))))))
+
+  ;; x [b, h, w, c], f [b, h, w, 2]: pixels across, then down.
+  (def warp-dims ((x g/Dims) (f g/Dims)) -> Shape
+    (if (and (fx= (len x) 4) (equal f (g/set-dim x 3 2))) (Ok x) (Err (clash "picture and shifts" x f))))
+
+  ;; q [b, h, nq, d], k and v [b, h, nk, d], mask nil or a shape that spreads to [1, 1, nq, nk].
+  (def attend-dims ((q g/Dims) (k g/Dims) (v g/Dims) (mask g/Dims)) -> Shape
+    (cond
+      ((not
+         (and (fx= (len q) 4)
+           (fx= (len k) 4)
+           (equal k (g/set-dim q 2 (nth 2 k)))))
+       (Err (clash "queries and keys" q k)))
+      ((not (equal k v)) (Err (clash "keys and values" k v)))
+      ((or (null mask) (g/spreads-to mask (list 1 1 (nth 2 q) (nth 2 k)))) (Ok q))
+      (t (Err (clash "mask and scores" mask (list (nth 2 q) (nth 2 k)))))))
+
+  ;; Joins shapes that differ only on `axis`.
+  (def cat-dims ((axis i64) (x g/Dims) (more (list g/Dims))) -> Shape
+    (cond
+      ((null more) (Ok x))
+      ((not (and (fx= (len (car more)) (len x)) (equal x (g/set-dim (car more) axis (nth axis x))))) (Err (clash "shapes" x (car more))))
+      (t (cat-dims axis (g/set-dim x axis (fx+ (nth axis x) (nth axis (car more)))) (cdr more)))))
+
+  (def slice-dims ((x g/Dims) (axis i64) (start i64) (n i64)) -> Shape
+    (if (and (fx>= start 0) (fx>= n 1) (fx<= (fx+ start n) (nth axis x)))
+      (Ok (g/set-dim x axis n))
+      (Err (cat "cannot cut " (str n) " from " (str start) " of " (str (nth axis x))))))
+
+  (def perm-dims ((x g/Dims) (p g/Dims)) -> Shape
+    (if (g/perm-ok p (len x)) (Ok (g/pick x p)) (Err (clash "shape and order" x p))))
+
+  (def reshape-dims ((x g/Dims) (d g/Dims)) -> Shape
+    (if (fx= (g/elems x) (g/elems d)) (Ok d) (Err (clash "shapes" x d))))
+
+  (def spread-dims ((x g/Dims) (d g/Dims)) -> Shape
+    (if (g/spreads-to x d) (Ok d) (Err (clash "shapes" x d)))))

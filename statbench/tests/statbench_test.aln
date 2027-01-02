@@ -55,16 +55,47 @@
     out
     (make-70-tail (fx+ i 1) (f64-vec-set out i (if (fx>= i 64) 10.0 0.0)))))
 
+;; Midpoint-pivot quicksort killer permutation (verifies guaranteed O(n log n) heapsort worst case).
+(def- init-iota-i64 ((a !i64-vec) (i i64) (n i64)) -> !i64-vec
+  (if (fx= i n) a (init-iota-i64 (i64-vec-set a i i) (fx+ i 1) n)))
+
+(def- build-killer-perm ((a !i64-vec) (lo i64) (hi i64)) -> !i64-vec
+  (if (fx> lo hi)
+    a
+    (let* ((mid (fxshr (fx+ lo hi) 1))
+           (tmp (i64-vec-ref a mid))
+           ((a1 !i64-vec) (i64-vec-set a mid (i64-vec-ref a lo)))
+           ((a2 !i64-vec) (i64-vec-set a1 lo tmp)))
+      (build-killer-perm a2 (fx+ lo 1) hi))))
+
+(def- invert-perm-f64 ((perm &i64-vec) (i i64) (n i64) (out !f64-vec)) -> f64-vec
+  (if (fx= i n)
+    out
+    (invert-perm-f64 perm (fx+ i 1) n (f64-vec-set out (i64-vec-ref perm i) (f64 i)))))
+
+(def- make-adversarial-killer ((n i64)) -> f64-vec
+  (let* (((p0 !i64-vec) (init-iota-i64 (i64-vec-make n 0) 0 n))
+         (p1 (build-killer-perm p0 0 (fx- n 1))))
+    (invert-perm-f64 p1 0 n (f64-vec-make n 0.0))))
+
+(def- is-iota-f64? ((v &f64-vec) (i i64) (n i64)) -> bool
+  (cond
+    ((fx= i n) t)
+    ((not (approx? (f64-vec-ref v i) (f64 i) 1e-12)) nil)
+    (t (is-iota-f64? v (fx+ i 1) n))))
+
 (def- test-sort-and-summary () -> i64 !io
   (let* ((xs (list->f64-vec (list 9.0 1.0 5.0 3.0 7.0 2.0 8.0 4.0 6.0 10.0)))
          (s (sb/sb-sort-f64 xs))
          (st (sb/sb-summarize xs))
          (s1 (sb/sb-summarize (list->f64-vec (list 42.0))))
          (s2 (sb/sb-sort-f64 (list->f64-vec (list 9.0 2.0))))
+         (s3-right (sb/sb-sort-f64 (list->f64-vec (list 1.0 2.0 10.0))))
          (s-odd (sb/sb-summarize (list->f64-vec (list 50.0 10.0 40.0 20.0 30.0))))
          (s-dup (sb/sb-sort-f64 (list->f64-vec (list 3.0 1.0 3.0 2.0 1.0 2.0 -5.0 -5.0))))
          (s-eq (sb/sb-sort-f64 (list->f64-vec (list 7.0 7.0 7.0 7.0 7.0))))
          (s-rev (sb/sb-sort-f64 (list->f64-vec (list 8.0 7.0 6.0 5.0 4.0 3.0 2.0 1.0))))
+         (s-kill (sb/sb-sort-f64 (make-adversarial-killer 2048)))
          (q0 (sb/sb-quantile s 0.0))
          (q25 (sb/sb-quantile s 0.25))
          (q75 (sb/sb-quantile s 0.75))
@@ -77,6 +108,9 @@
                            (approx? (f64-vec-ref s 9) 10.0 1e-12)
                            (approx? (f64-vec-ref s2 0) 2.0 1e-12)
                            (approx? (f64-vec-ref s2 1) 9.0 1e-12)
+                           (approx? (f64-vec-ref s3-right 0) 1.0 1e-12)
+                           (approx? (f64-vec-ref s3-right 1) 2.0 1e-12)
+                           (approx? (f64-vec-ref s3-right 2) 10.0 1e-12)
                            (is-sorted? s-dup 0 8)
                            (approx? (f64-vec-ref s-dup 0) -5.0 1e-12)
                            (approx? (f64-vec-ref s-dup 7) 3.0 1e-12)
@@ -85,6 +119,7 @@
                            (is-sorted? s-rev 0 8)
                            (approx? (f64-vec-ref s-rev 0) 1.0 1e-12)
                            (approx? (f64-vec-ref s-rev 7) 8.0 1e-12)
+                           (is-iota-f64? s-kill 0 2048)
                            (fx= (sb/SummaryStats-n st) 10)
                            (approx? (sb/SummaryStats-mean st) 5.5 1e-12)
                            (approx? (sb/SummaryStats-median st) 5.5 1e-12)
@@ -100,7 +135,8 @@
                            (approx? (sb/SummaryStats-median s-odd) 30.0 1e-12)
                            (approx? (sb/SummaryStats-mean s-odd) 30.0 1e-12)
                            (approx? (sb/SummaryStats-median s1) 42.0 1e-12)
-                           (not (u64= (at r0 0) (u64 0)))
+                           (u64= (at r0 0) (u64 11400714819323198485))
+                           (u64= (at r0 1) (u64 16294208416658607535))
                            (not (u64= (at r0 1) (at r1 1)))))))
     (check "1. sort, quantiles (singleton/even/odd/dup/rev/q0..q1), PRNG & SummaryStats" ok)))
 
@@ -121,6 +157,10 @@
          (sm-a (list->f64-vec (list 0.0 0.0 1.5 0.0)))
          (sm-b (list->f64-vec (list 1.0 2.0 0.0 0.5)))
          (p-mod (sb/sb-sign-flip-pvalue sm-a sm-b 4000 (u64 123)))
+         ;; Sub-unit positive obs-sum (0.5 < 1.0) exercises abs-f64 0.0 threshold precisely
+         (tiny-a (list->f64-vec (list 0.0 0.0)))
+         (tiny-b (list->f64-vec (list 0.25 0.25)))
+         (p-tiny (sb/sb-sign-flip-pvalue tiny-a tiny-b 100 (u64 5)))
          ;; Multi-word (>64 elements) permutation check to exercise rem refill
          (z70 (f64-vec-make 70 0.0))
          (t70 (make-70-tail 0 (f64-vec-make 70 0.0)))
@@ -137,9 +177,9 @@
                            (approx? (sb/BootstrapCi-ci-lo ci1) (sb/BootstrapCi-ci-lo ci2) 1e-15)
                            (approx? (sb/BootstrapCi-ci-hi ci1) (sb/BootstrapCi-ci-hi ci2) 1e-15)
                            (fx= (sb/BootstrapCi-resamples ci1) 2000)
-                           ;; CI tightly brackets ~10.04 and excludes 0
-                           (f64> (sb/BootstrapCi-ci-lo ci1) 9.5)
-                           (f64< (sb/BootstrapCi-ci-hi ci1) 10.5)
+                           ;; CI tightly brackets ~10.04 and matches exact SplitMix64 seed=42 quantiles
+                           (approx? (sb/BootstrapCi-ci-lo ci1) 9.941666666666666 1e-12)
+                           (approx? (sb/BootstrapCi-ci-hi ci1) 10.141666666666666 1e-12)
                            (f64< (sb/BootstrapCi-ci-lo ci1) (sb/BootstrapCi-mean-diff ci1))
                            (f64> (sb/BootstrapCi-ci-hi ci1) (sb/BootstrapCi-mean-diff ci1))
                            ;; Zero-diff CI collapses to 0.0
@@ -154,11 +194,12 @@
                            (f64< (sb/PermTestResult-p-value p-sig) 0.01)
                            (f64< (sb/PermTestResult-p-value p-neg) 0.01)
                            (fx= (sb/PermTestResult-perms p-sig) 4000)
-                           ;; Moderate small-n effect matches analytical 10/16 = 0.625
+                           ;; Moderate small-n effect matches analytical 10/16 = 0.625 & exact seed=123 count
                            (approx? (sb/PermTestResult-obs-mean-diff p-mod) 0.5 1e-12)
-                           (f64> (sb/PermTestResult-p-value p-mod) 0.55)
-                           (f64< (sb/PermTestResult-p-value p-mod) 0.70)
-                           ;; 70-element refill test: 6 non-zero tail diffs -> p ~ 2/64 = 0.03125
+                           (fx= (sb/PermTestResult-extreme-count p-mod) 2520)
+                           (fx= (sb/PermTestResult-extreme-count p-tiny) 55)
+                           ;; 70-element refill test: 6 non-zero tail diffs -> exact seed=314 count
+                           (fx= (sb/PermTestResult-extreme-count p-70) 20)
                            (f64< (sb/PermTestResult-p-value p-70) 0.1)
                            ;; Null effect: p == 1.0
                            (approx? (sb/PermTestResult-obs-mean-diff p-null) 0.0 1e-15)

@@ -149,15 +149,27 @@
                (let ((mw (fill-mel-w bin-mels 0 n-mels lo delta mf ml mo (f32-vec-make nnz 0.0))))
                  (res/Ok (make-fbankplan cfg win mf ml mo mw (af/make-fft512-plan))))))))))
 
-  ;; Total completed frames for n-samples under snip_edges=false with shift=160.
-  (def fbank-num-frames ((n-samples i64)) -> i64
+  ;; Total completed frames for n-samples under snip_edges=false using plan's shift.
+  (def fbank-num-frames ((plan FbankPlan) (n-samples i64)) -> i64
     (ensures (>= result 0))
-    (if (fx< n-samples 80) 0 (fx/ (fx+ n-samples 80) 160)))
+    (let* ((shift (fbankcfg-shift (fbankplan-cfg plan)))
+           (half (fx/ shift 2)))
+      (if (or (fx< shift 1) (fx< n-samples (fx- shift half)))
+        0
+        (fx/ (fx+ n-samples half) shift))))
 
-  ;; Streaming frame count whose entire 400-sample window falls within [0, n-samples).
-  (def fbank-num-ready ((n-samples i64)) -> i64
-    (ensures (and (>= result 0) (<= result (fbank-num-frames n-samples))))
-    (if (fx< n-samples 280) 0 (fx+ (fx/ (fx- n-samples 280) 160) 1)))
+  ;; Streaming frame count whose entire window falls within [0, n-samples) for plan.
+  (def fbank-num-ready ((plan FbankPlan) (n-samples i64)) -> i64
+    (ensures (and (>= result 0) (<= result (fbank-num-frames plan n-samples))))
+    (let* ((cfg (fbankplan-cfg plan))
+           (shift (fbankcfg-shift cfg))
+           (win-len (fbankcfg-win-len cfg)))
+      (if (or (fx< shift 1) (fx< win-len 1))
+        0
+        (let ((first-end (fx+ (fx/ shift 2) (fx- win-len (fx/ win-len 2)))))
+          (if (fx< n-samples first-end)
+            0
+            (fx+ (fx/ (fx- n-samples first-end) shift) 1))))))
 
   ;; O(1) periodic Kaldi mirror reflection of arbitrary index s into [0, n-total).
   (def- mirror-index ((s i64) (n-total i64)) -> i64
@@ -269,7 +281,7 @@
 
   ;; Computes batch Kaldi log-fbank features [T, n-mels] over full PCM buffer pcm.
   (def fbank-compute ((plan FbankPlan) (pcm f32-vec)) -> f32-vec
-    (fbank-frames plan pcm 0 0 (fbank-num-frames (f32-vec-len pcm))))
+    (fbank-frames plan pcm 0 0 (fbank-num-frames plan (f32-vec-len pcm))))
 
   ;; Extracts one reflect-padded 400-sample Whisper frame centered at t*160 (n >= 160 guarantees 0 <= i2 < n).
   (def- whisper-fill-win ((pcm f32-vec) (n i64) (last i64) (start i64) (win !f32-vec) (k i64)) -> f32-vec

@@ -72,7 +72,7 @@
     (let ((s1 (u64+ state (u64 11400714819323198485))))
       (vec s1 (splitmix-mix s1))))
 
-  ;; ---- In-Place Hoare Quicksort over !f64-vec ----
+  ;; ---- O(n log n) Worst-Case In-Place Heapsort over !f64-vec ----
 
   (def- validate-copy-loop ((src &f64-vec) (i i64) (n i64) (dst !f64-vec)) -> !f64-vec
     (if (fx= i n)
@@ -82,35 +82,54 @@
           (error "statbench: non-finite sample value" i v)
           (validate-copy-loop src (fx+ i 1) n (f64-vec-set dst i v))))))
 
-  (def- hoare-scan-l ((a &f64-vec) (i i64) (piv f64)) -> i64
-    (let ((i1 (fx+ i 1)))
-      (if (f64< (f64-vec-ref a i1) piv)
-        (hoare-scan-l a i1 piv)
-        i1)))
+  (def- sift-down-max ((a !f64-vec) (idx i64) (end i64)) -> !f64-vec
+    (let ((left (fx+ (fxshl idx 1) 1)))
+      (if (fx>= left end)
+        a
+        (let* ((right (fx+ left 1))
+               (cur (f64-vec-ref a idx))
+               (lv (f64-vec-ref a left))
+               (best (if (f64> lv cur) left idx))
+               (bv (if (fx= best idx) cur lv))
+               (best2 (if (and (fx< right end) (f64> (f64-vec-ref a right) bv)) right best)))
+          (if (fx= best2 idx)
+            a
+            (let* ((sv (f64-vec-ref a best2))
+                   ((a1 !f64-vec) (f64-vec-set a idx sv))
+                   ((a2 !f64-vec) (f64-vec-set a1 best2 cur)))
+              (sift-down-max a2 best2 end)))))))
 
-  (def- hoare-scan-r ((a &f64-vec) (j i64) (piv f64)) -> i64
-    (let ((j1 (fx- j 1)))
-      (if (f64> (f64-vec-ref a j1) piv)
-        (hoare-scan-r a j1 piv)
-        j1)))
-
-  (def- qsort-part ((a !f64-vec) (lo i64) (hi i64) (i i64) (j i64) (piv f64)) -> !f64-vec
-    (let ((i1 (hoare-scan-l a i piv))
-          (j1 (hoare-scan-r a j piv)))
-      (if (fx< i1 j1)
-        (let* ((vi (f64-vec-ref a i1))
-               (vj (f64-vec-ref a j1))
-               ((a1 !f64-vec) (f64-vec-set a i1 vj))
-               ((a2 !f64-vec) (f64-vec-set a1 j1 vi)))
-          (qsort-part a2 lo hi i1 j1 piv))
-        (let* (((a1 !f64-vec) (qsort-range a lo j1)))
-          (qsort-range a1 (fx+ j1 1) hi)))))
-
-  (def- qsort-range ((a !f64-vec) (lo i64) (hi i64)) -> !f64-vec
-    (if (fx>= lo hi)
+  (def- sift-up-max ((a !f64-vec) (idx i64)) -> !f64-vec
+    (if (fx= idx 0)
       a
-      (let ((piv (f64-vec-ref a (fxshr (fx+ lo hi) 1))))
-        (qsort-part a lo hi (fx- lo 1) (fx+ hi 1) piv))))
+      (let* ((parent (fxshr (fx- idx 1) 1))
+             (cur (f64-vec-ref a idx))
+             (pv (f64-vec-ref a parent)))
+        (if (f64> cur pv)
+          (let* (((a1 !f64-vec) (f64-vec-set a idx pv))
+                 ((a2 !f64-vec) (f64-vec-set a1 parent cur)))
+            (sift-up-max a2 parent))
+          a))))
+
+  (def- heapify-loop ((a !f64-vec) (i i64) (n i64)) -> !f64-vec
+    (if (fx= i n)
+      a
+      (heapify-loop (sift-up-max a i) (fx+ i 1) n)))
+
+  (def- heapsort-pop-loop ((a !f64-vec) (end i64)) -> f64-vec
+    (if (fx= end 1)
+      a
+      (let* ((last (fx- end 1))
+             (top (f64-vec-ref a 0))
+             (lv (f64-vec-ref a last))
+             ((a1 !f64-vec) (f64-vec-set a 0 lv))
+             ((a2 !f64-vec) (f64-vec-set a1 last top))
+             ((a3 !f64-vec) (sift-down-max a2 0 last)))
+        (heapsort-pop-loop a3 last))))
+
+  (def- heapsort-f64 ((a !f64-vec) (n i64)) -> f64-vec
+    (let* (((a1 !f64-vec) (heapify-loop a 1 n)))
+      (heapsort-pop-loop a1 n)))
 
   ;; Returns a sorted copy of xs (ascending); fail-closed on empty or non-finite values.
   (def sb-sort-f64 ((xs &f64-vec)) -> f64-vec
@@ -118,7 +137,7 @@
       (if (fx< n 1)
         (error "statbench: sample vector must be non-empty" n)
         (let* (((a0 !f64-vec) (validate-copy-loop xs 0 n (f64-vec-make n 0.0))))
-          (qsort-range a0 0 (fx- n 1))))))
+          (heapsort-f64 a0 n)))))
 
   ;; ---- Quantiles & Summary Statistics ----
 
@@ -210,7 +229,7 @@
               (obs-mean (f64* (sum-loop diffs 0 n 0.0) inv-n))
               ((means !f64-vec) (boot-loop diffs 0 n inv-n 0 resamples seed 0.0
                                            (f64-vec-make resamples 0.0)))
-              (sorted (qsort-range means 0 (fx- resamples 1)))
+              (sorted (heapsort-f64 means resamples))
               (half-a (f64* 0.5 alpha))
               (lo (sb-quantile sorted half-a))
               (hi (sb-quantile sorted (f64- 1.0 half-a))))

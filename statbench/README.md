@@ -10,7 +10,7 @@ Deterministic statistical benchmark comparison engine in pure [Alien](https://gi
 ```lisp
 (import statbench :as sb)
 (sb/sb-summarize samples)
-(sb/sb-paired-bootstrap-ci baseline candidate 10000 42)
+(sb/sb-paired-bootstrap-ci baseline candidate 10000 0.05 (u64 42))
 ```
 
 ## Use it

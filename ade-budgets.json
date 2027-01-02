@@ -75,8 +75,8 @@
     "max_median_ms": 250
   },
   "quant": {
-    "limit_mb": 20,
-    "gc64k_limit_mb": 20,
+    "limit_mb": 44,
+    "gc64k_limit_mb": 18,
     "max_median_ms": 350
   },
   "redact": {

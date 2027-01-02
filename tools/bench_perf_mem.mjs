@@ -339,7 +339,7 @@ function discoverPackages(repoDir, filterPkgs) {
   const pkgs = [];
   for (const entry of fs.readdirSync(repoDir, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
-    if (entry.name.startsWith('.') || entry.name === 'tools' || entry.name === 'benchmarks' || entry.name === 'ade') {
+    if (entry.name.startsWith('.') || entry.name === 'tools' || entry.name === 'benchmarks' || entry.name === 'ade' || entry.name === 'registry') {
       continue;
     }
     const pkgDir = path.join(repoDir, entry.name);

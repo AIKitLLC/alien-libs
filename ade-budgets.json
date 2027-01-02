@@ -19,6 +19,11 @@
     "gc64k_limit_mb": 6,
     "max_median_ms": 250
   },
+  "hybridbridge": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
   "isodiorama": {
     "limit_mb": 6,
     "gc64k_limit_mb": 6,
@@ -44,12 +49,37 @@
     "gc64k_limit_mb": 6,
     "max_median_ms": 350
   },
+  "regcheck": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
   "rope": {
     "limit_mb": 6,
     "gc64k_limit_mb": 6,
     "max_median_ms": 250
   },
   "safetensors": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
+  "springpolicy": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
+  "statemachine": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
+  "temporalflicker": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
+  "tilelod": {
     "limit_mb": 6,
     "gc64k_limit_mb": 6,
     "max_median_ms": 250

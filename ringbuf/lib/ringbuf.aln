@@ -3,10 +3,9 @@
 ;;; Standalone zero-import pure-Alien leaf (--caps none --strict-types).
 ;;; Inspired by Abseil/Zig fixed-buffer containers, Go container/ring, and WASI streaming backpressure:
 ;;;   - Fixed capacity in 1..65536 (zero unbounded heap growth)
-;;;   - Lossless fail-closed strict push AND drop-oldest overwrite push (telemetry ring)
-;;;   - O(1) pop, indexed oldest-to-newest peek, linearization, and reset
-;;;   - High-water-mark tracking, fill-ratio in bps (0..10000), and 4-state backpressure classifier
-;;;   - Exact sliding-window sum, min, and max over live entries
+;;;   - Persistent copy-on-write O(cap) push: lossless strict push & drop-oldest overwrite push
+;;;   - O(1) pop, indexed peek, clear, high-water-mark, fill-bps (0..10000), and 4-state backpressure
+;;;   - O(count) oldest-to-newest linearization and exact sliding-window sum, min, and max
 
 (module ringbuf
   (export RB-MAX-CAP RB-BP-OK RB-BP-WARN RB-BP-FULL RB-BP-OVERFLOWED RB-BP-INVALID

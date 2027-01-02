@@ -113,7 +113,7 @@
 ### C++ Abseil (`cpp-abseil` — 18,273★ `[M]`)
 
 - **`ADD-16` [SHIPPED: `ringbuf/`] Bounded Fixed-Capacity Circular Ring Buffer & Backpressure Streaming Window** — `I4 × C5 ÷ E2 = 10.00` (**P0**, Rank #4/30)
-  - **WHY:** Fixed-capacity O(1) ring buffer with strict/overwrite modes, high-water-mark, 4-state backpressure, and sliding-window stats prevents unbounded stream RAM growth.
+  - **WHY:** Fixed-capacity persistent ring buffer (O(1) pop/peek/clear/backpressure, O(cap) copy-on-write strict/overwrite push, O(count) linearization & sliding-window stats) prevents unbounded stream RAM growth.
   - **Target:** `ringbuf/ (alien-ringbuf)` | **Non-Overlap:** Confirmed 0 standalone zero-import general ringbuf leaf in ~/.alien/lib, main, PRs #2-#6, Issue #7, or perfguard.
 - **`ADD-17` Canonical Structured Error-Code & Status Taxonomy (absl::Status pattern)** — `I4 × C4 ÷ E3 = 5.33` (**P2**, Rank #17/30)
   - **WHY:** Standardizes numeric error domains and machine-readable diagnostic codes across all leaves instead of ad-hoc -1/-2 sentinels.

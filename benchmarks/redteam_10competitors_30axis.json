@@ -1,6 +1,6 @@
 {
   "schema": "alien-libs-redteam-10competitors-30axis-v1",
-  "generatedAt": "2027-01-02T05:32:19.550Z",
+  "generatedAt": "2027-01-02T05:46:26.314Z",
   "methodology": {
     "principles": "AI Kit Core Principles v1.0 (Root WHY First, SKY Truthfulness, 2-Tier Reflective Symbiosis, 3-Layer Filters, Score = I*C/E, 7-Axis Pre-Merge Gate)",
     "scoringEngine": "weightedaxes/lib/weightedaxes.aln executed via benchmarks/redteam_score_verify.aln",
@@ -338,46 +338,46 @@
       "gapToCompetitorMeanBps": -2918
     },
     "alienAfter": {
-      "defaultBps": 5282,
-      "defaultScore": 52.82,
-      "equalBps": 4899,
-      "incumbentBps": 4517,
+      "defaultBps": 5252,
+      "defaultScore": 52.52,
+      "equalBps": 4859,
+      "incumbentBps": 4467,
       "rankDefault": 11,
       "rankEqual": 11,
       "rankIncumbent": 11,
-      "gapToCompetitorMeanBps": -2457
+      "gapToCompetitorMeanBps": -2487
     },
     "delta": {
-      "defaultBps": 461,
-      "defaultScore": 4.61,
-      "equalBps": 440,
-      "incumbentBps": 420
+      "defaultBps": 431,
+      "defaultScore": 4.31,
+      "equalBps": 400,
+      "incumbentBps": 370
     }
   },
   "shippedLeavesMeasured": [
     {
       "pkg": "depgraph",
       "addonRef": "`ADD-10` Go MVS/DAG (12.50 P0)",
-      "libLoc": 245,
-      "binKb": 114.7,
+      "libLoc": 246,
+      "binKb": 130.8,
       "iters": 100000,
       "benchAccCheck": "1350000",
-      "coldTestMedianMs": 9.169,
-      "coldTestGc64MedianMs": 21.79,
-      "testMaxRssMiB": 1.84,
-      "testPeakFootprintMiB": 1.44,
-      "testGc64MaxRssMiB": 1.84,
-      "hotDeltaMs": 37.14,
-      "hotGc64DeltaMs": 28.62,
-      "hotUsPerOp": 0.3714,
-      "hotGc64UsPerOp": 0.2862,
-      "opsPerSec": 2692361,
+      "coldTestMedianMs": 73.799,
+      "coldTestGc64MedianMs": 34.254,
+      "testMaxRssMiB": 1.83,
+      "testPeakFootprintMiB": 1.42,
+      "testGc64MaxRssMiB": 1.83,
+      "hotDeltaMs": 65.47,
+      "hotGc64DeltaMs": 40.35,
+      "hotUsPerOp": 0.6547,
+      "hotGc64UsPerOp": 0.4036,
+      "opsPerSec": 1527380,
       "gc64RetentionPct": 100,
-      "pitK1Bps": 9362,
-      "pitK2Bps": 9362,
-      "pitKilled": 367,
-      "pitTotal": 392,
-      "pitSurvived": 25,
+      "pitK1Bps": 9407,
+      "pitK2Bps": 9407,
+      "pitKilled": 365,
+      "pitTotal": 388,
+      "pitSurvived": 23,
       "pitUnviable": 0,
       "pitSuppressed": 0
     },
@@ -1969,24 +1969,24 @@
     },
     {
       "id": "alien-libs-after",
-      "rawDefault": 528150,
-      "defaultBps": 5282,
-      "equalBps": 4899,
-      "incumbentBps": 4517,
-      "deltaEqualBps": -383,
-      "deltaIncumbentBps": -765,
+      "rawDefault": 525150,
+      "defaultBps": 5252,
+      "equalBps": 4859,
+      "incumbentBps": 4467,
+      "deltaEqualBps": -393,
+      "deltaIncumbentBps": -785,
       "levelBps": [
         6778,
         7036,
         4515,
-        4200,
+        4000,
         1967
       ],
       "levelContribBps": [
         1695,
         1759,
         903,
-        630,
+        600,
         295
       ],
       "rankBeforeDefault": -1,
@@ -2018,7 +2018,7 @@
         44,
         40,
         76,
-        68,
+        56,
         14,
         16,
         30,
@@ -2027,21 +2027,21 @@
         22,
         20
       ],
-      "defaultScore": 52.82,
-      "equalScore": 48.99,
-      "incumbentScore": 45.17,
+      "defaultScore": 52.52,
+      "equalScore": 48.59,
+      "incumbentScore": 44.67,
       "levelScores": [
         67.78,
         70.36,
         45.15,
-        42,
+        40,
         19.67
       ],
       "levelContribs": [
         16.95,
         17.59,
         9.03,
-        6.3,
+        6,
         2.95
       ],
       "sevenAxis": {
@@ -2061,8 +2061,8 @@
           "weightBps": 1050
         },
         "GATES": {
-          "bps": 4875,
-          "score": 48.75,
+          "bps": 4688,
+          "score": 46.88,
           "weightBps": 1600
         },
         "ARCH": {
@@ -2458,15 +2458,15 @@
       "weightBps": 250,
       "leader": 94,
       "before": 42,
-      "after": 68,
+      "after": 56,
       "gapRawBefore": 13000,
-      "gapRawAfter": 6500,
+      "gapRawAfter": 9500,
       "axisId": "L4.5",
       "axisName": "Benchmarking, Profiling & Memory-Budget Regression Gates",
       "pillar": "GATES",
       "tag": "[M]/[R]",
-      "deltaScore": 26,
-      "gapClosedRaw": 6500
+      "deltaScore": 14,
+      "gapClosedRaw": 3500
     },
     {
       "axisIndex": 23,

@@ -12,7 +12,7 @@
   - `[E]` **Explicit qualitative estimate** synthesized transparently from verified facts — never presented as a lab measurement.
 - **Brutal Headline Verdict:**
   - **BEFORE (`main` @ `b121f05e`, 11 packages):** **`48.21 / 100`** (**Rank #11/11** vs 10-competitor mean **`77.39 / 100`**, gap **`-29.18 pts`**). Under Incumbent-Stress (`15/15/20/25/25`), `alien-libs` falls to **`40.97 / 100`** (**`-7.24 pts`**).
-  - **AFTER (+4 zero-import pure-Alien leaves: `depgraph`, `lockcheck`, `witcap`, `ringbuf` + verified perf/RSS/Red-Team suite, 15 packages):** **`52.82 / 100`** (**`+4.61 pts`**, **STILL Rank #11/11** — zero score inflation!). Every positive delta is strictly limited to axes backed by real shipped, K=2 PIT-verified, Dual-GC, OS-RSS-measured artifacts.
+  - **AFTER (strictly PR #19 standalone — +4 zero-import pure-Alien leaves: `depgraph`, `lockcheck`, `witcap`, `ringbuf` + reproducible `weightedaxes` Red-Team suite, 15 packages):** **`52.52 / 100`** (**`+4.31 pts`**, **STILL Rank #11/11** — zero score inflation!). Every positive delta is strictly attributable to PR #19's own shipped artifacts (`L4.5` rises conservatively `42 -> 56` standalone; merging companion PR #18's CI perf/RSS/3-size scaling budget gate `tools/bench_perf_mem.mjs` + `ade-budgets.json` + `perfguard/` raises `L4.5` further once landed).
 - **Reproduce all math in 1 command:**
 ```bash
 alien-run -O2 --strict-types --lib-dir weightedaxes/lib benchmarks/redteam_score_verify.aln
@@ -32,7 +32,7 @@ alien-run -O2 --strict-types --lib-dir weightedaxes/lib benchmarks/redteam_score
 | #8 | Deno Standard Library / JSR | **74.05** | 75.66 (+1.61) | 77.27 (+3.22) | 54.72 | 75.88 | 84.90 | 85.00 | 77.80 | 3,557 |
 | #9 | Python HuggingFace ecosystem (transformers / tokenizers / safetensors) | **70.13** | 73.37 (+3.24) | 76.62 (+6.49) | 58.16 | 57.80 | 70.00 | 85.00 | 95.90 | 170,628 |
 | #10 | Gleam stdlib / Hex | **70.05** | 71.09 (+1.04) | 72.13 (+2.08) | 55.96 | 67.88 | 86.95 | 75.67 | 69.00 | 717 |
-| #11 | **AIKitLLC/alien-libs (AFTER — +depgraph, +lockcheck, +witcap, +ringbuf + Red-Team bench, 15 packages)** | **52.82** | 48.99 (-3.83) | 45.17 (-7.65) | 67.78 | 70.36 | 45.15 | 42.00 | 19.67 | 0 |
+| #11 | **AIKitLLC/alien-libs (AFTER — +depgraph, +lockcheck, +witcap, +ringbuf + Red-Team bench, 15 packages)** | **52.52** | 48.59 (-3.93) | 44.67 (-7.85) | 67.78 | 70.36 | 45.15 | 40.00 | 19.67 | 0 |
 | #11 *(baseline)* | *AIKitLLC/alien-libs (BEFORE — main @ b121f05e, 11 packages)* | *48.21* | *44.59 (-3.62)* | *40.97 (-7.24)* | *65.48* | *63.12* | *38.15* | *37.67* | *18.53* | *0* |
 
 ## 2. 7-Axis Pre-Merge Pillar Rollup (`WHY · GOALS · RULES · GATES · ARCH · SEC · PERF`)
@@ -50,7 +50,7 @@ alien-run -O2 --strict-types --lib-dir weightedaxes/lib benchmarks/redteam_score
 | ocaml-base | 71.84 | 56.91 | 82.57 | 80.94 | 81.81 | 74.30 | 75.50 | **76.76** |
 | wasi-wasmtime | 78.72 | 69.45 | 84.95 | 81.81 | 85.24 | 91.21 | 81.89 | **83.36** |
 | alien-libs-before | 34.48 | 16.91 | 30.10 | 42.44 | 49.71 | 69.03 | 62.17 | **48.21** |
-| alien-libs-after | 35.84 | 16.91 | 30.81 | 48.75 | 57.86 | 77.82 | 63.22 | **52.82** |
+| alien-libs-after | 35.84 | 16.91 | 30.81 | 46.88 | 57.86 | 77.82 | 63.22 | **52.52** |
 
 ## 3. Brutal SKY Red-Team Audit — Where `AIKitLLC/alien-libs` Genuinely Loses
 
@@ -91,7 +91,7 @@ alien-run -O2 --strict-types --lib-dir weightedaxes/lib benchmarks/redteam_score
 | `L4.2` Build System Speed, Caching & Multi-Target CI Matrix | 250 | GATES | [M]/[R] | 86 | 80 | 92 | 96 | 74 | 90 | 86 | 88 | 88 | 84 | **44** | **44** | 0 | 96 | 13000 → 13000 |
 | `L4.3` IDE / LSP / Formatter / Static Analyzer Tooling | 250 | WHY | [R] | 94 | 74 | 80 | 96 | 86 | 84 | 92 | 84 | 84 | 78 | **40** | **40** | 0 | 96 | 14000 → 14000 |
 | `L4.4` AI-Agentic & MCP Native Integration DX | 250 | WHY | [M]/[R] | 62 | 68 | 44 | 72 | 84 | 40 | 74 | 48 | 42 | 66 | **76** | **76** | 0 | 84 | 2000 → 2000 |
-| `L4.5` Benchmarking, Profiling & Memory-Budget Regression Gates | 250 | GATES | [M]/[R] | 90 | 88 | 78 | 94 | 82 | 92 | 80 | 62 | 86 | 86 | **42** | **68** | +26 | 94 | 13000 → 6500 |
+| `L4.5` Benchmarking, Profiling & Memory-Budget Regression Gates | 250 | GATES | [M]/[R] | 90 | 88 | 78 | 94 | 82 | 92 | 80 | 62 | 86 | 86 | **42** | **56** | +14 | 94 | 13000 → 9500 |
 | `L4.6` Prebuilt Distribution, Binary Packaging & Release Automation | 250 | RULES | [R] | 92 | 90 | 86 | 94 | 92 | 78 | 88 | 82 | 76 | 88 | **14** | **14** | 0 | 94 | 20000 → 20000 |
 | `L5.1` Package Breadth & Production Domain Coverage | 300 | WHY | [M]/[R] | 92 | 64 | 82 | 96 | 98 | 86 | 84 | 68 | 80 | 74 | **12** | **16** | +4 | 98 | 25800 → 24600 |
 | `L5.2` AI / ML Inference & Model Format Completeness | 250 | GOALS | [R] | 92 | 96 | 42 | 56 | 99 | 38 | 46 | 28 | 34 | 52 | **30** | **30** | 0 | 99 | 17250 → 17250 |
@@ -106,7 +106,7 @@ All 4 new standalone zero-import pure-Alien leaf packages were verified on Apple
 
 | Package | Source Competitor Add-On (ICE) | Lib LOC | `-O2` Bin KB | Cold Test Med (ms) | Hot Latency (us/op) | Throughput (ops/s) | Max RSS (MiB) | Peak Foot (MiB) | `--gc-size 65536` | K=2 `alien-pit` (bps) | Unv / Flaky |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---|
-| `depgraph/` | `ADD-10` Go MVS/DAG (12.50 P0) | 245 | 114.7 | 9.169 | 0.3714 | 2,692,361 | 1.84 | 1.44 | PASS (1.84 MiB) | **9362 / 9362** (367/392) | 0 / 0 |
+| `depgraph/` | `ADD-10` Go MVS/DAG (12.50 P0) | 246 | 130.8 | 73.799 | 0.6547 | 1,527,380 | 1.83 | 1.42 | PASS (1.83 MiB) | **9407 / 9407** (365/388) | 0 / 0 |
 | `lockcheck/` | `ADD-07` Zig/Go Lock+SBOM (12.50 P0) | 368 | 163.3 | 37.791 | 3.2136 | 311,181 | 2.31 | 1.88 | PASS (2.31 MiB) | **9200 / 9200** (495/538) | 0 / 0 |
 | `witcap/` | `ADD-28` WASI WIT Lattice (12.50 P0) | 238 | 130.9 | 7.656 | 0.3683 | 2,715,274 | 1.83 | 1.42 | PASS (1.83 MiB) | **9144 / 9144** (406/444) | 0 / 0 |
 | `ringbuf/` | `ADD-16` Abseil/Go RingBuf (10.00 P0) | 223 | 130.9 | 17.25 | 0.2102 | 4,756,475 | 2.28 | 1.88 | PASS (2.28 MiB) | **9701 / 9701** (293/302) | 0 / 0 |

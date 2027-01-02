@@ -1,6 +1,6 @@
 {
   "schema": "alien-libs-competitor-30-addons-v1",
-  "generatedAt": "2027-01-02T05:32:19.550Z",
+  "generatedAt": "2027-01-02T05:46:26.314Z",
   "methodology": {
     "doctrine": "AI Kit Core Principles v1.0 Decision Doctrine: Score = Impact * Confidence / Effort (1..5 scale, x100 half-up via weightedaxes/ice-score-x100)",
     "tierCutoffs": {
@@ -117,7 +117,7 @@
       "status": "shipped",
       "pkg": "ringbuf/",
       "target": "ringbuf/ (alien-ringbuf)",
-      "why": "Fixed-capacity O(1) ring buffer with strict/overwrite modes, high-water-mark, 4-state backpressure, and sliding-window stats prevents unbounded stream RAM growth.",
+      "why": "Fixed-capacity persistent ring buffer (O(1) pop/peek/clear/backpressure, O(cap) copy-on-write strict/overwrite push, O(count) linearization & sliding-window stats) prevents unbounded stream RAM growth.",
       "nonOverlap": "Confirmed 0 standalone zero-import general ringbuf leaf in ~/.alien/lib, main, PRs #2-#6, Issue #7, or perfguard.",
       "index": 15,
       "iceScoreX100": 1000,
@@ -960,7 +960,7 @@
           "status": "shipped",
           "pkg": "ringbuf/",
           "target": "ringbuf/ (alien-ringbuf)",
-          "why": "Fixed-capacity O(1) ring buffer with strict/overwrite modes, high-water-mark, 4-state backpressure, and sliding-window stats prevents unbounded stream RAM growth.",
+          "why": "Fixed-capacity persistent ring buffer (O(1) pop/peek/clear/backpressure, O(cap) copy-on-write strict/overwrite push, O(count) linearization & sliding-window stats) prevents unbounded stream RAM growth.",
           "nonOverlap": "Confirmed 0 standalone zero-import general ringbuf leaf in ~/.alien/lib, main, PRs #2-#6, Issue #7, or perfguard.",
           "index": 15,
           "iceScoreX100": 1000,

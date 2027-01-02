@@ -207,6 +207,7 @@
   ;; Deterministic Go-style MVS resolver:
   ;; initial-vers[i] is 0 (not root-required) or packed version > 0.
   ;; Every active edge (u, v, req) requires selected[v] >= req whenever selected[u] > 0.
+  ;; Runs n passes so length-n cycles and 1-node self-loops always reach the exact fixed point.
   ;; Returns length-n selected packed versions, or empty (vec) if any input is invalid.
   (def dg-mvs-resolve ((n i64) (initial-vers (vec i64)) (from (vec i64)) (to (vec i64)) (reqs (vec i64))) -> (vec i64)
     (let ((m (vec-len from)))
@@ -216,7 +217,7 @@
               (not (all-valid-vers? initial-vers 0 n t))
               (not (all-valid-vers? reqs 0 m nil)))
         (vec)
-        (mvs-fixpoint from to reqs m (copy-vec-loop initial-vers (vec-make n 0) 0 n) (fx- n 1)))))
+        (mvs-fixpoint from to reqs m (copy-vec-loop initial-vers (vec-make n 0) 0 n) n))))
 
   ;; Counts active edges whose resolved major version differs from the requested major version.
   ;; Returns -1 if any input is invalid.

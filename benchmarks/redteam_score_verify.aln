@@ -115,13 +115,13 @@
        86 30 22 18 14 64
        10 44 40 76 42 14
        12 30 26  6 22 20))
-    ;; 11: AIKitLLC/alien-libs AFTER (+depgraph, +lockcheck, +witcap, +ringbuf + perf/RSS bench)
+    ;; 11: AIKitLLC/alien-libs AFTER (strictly PR #19 standalone: +depgraph, +lockcheck, +witcap, +ringbuf + Red-Team bench)
     (t
      (vec
        74 10 86 84 76 83
        90 82 86 54 22 84
        89 30 22 46 22 67
-       10 44 40 76 68 14
+       10 44 40 76 56 14
        16 30 28  6 22 20))))
 
 ;; 30 competitor add-on (I, C, E) vectors: 3 add-ons per competitor (indices 0..29).

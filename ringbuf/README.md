@@ -17,9 +17,9 @@ No I/O, no imports, no capabilities (`--caps none --strict-types`). Inspired by 
 ```
 
 - **Fixed memory ceiling (`1..65536`)**: zero dynamic growth; invalid capacities fail closed (`rb-valid? == nil`).
-- **Two backpressure push policies**: `rb-push-strict` (lossless, rejects new writes on full and counts drops) and `rb-push-overwrite` (telemetry ring, evicts oldest entry on full and counts drops).
-- **O(1) queue operations & observability**: `rb-pop`, `rb-peek-at`, `rb-to-vec`, `rb-clear`, `rb-fill-bps`, `rb-backpressure` (`OK`, `WARN`, `FULL`, `OVERFLOWED`), and peak `high-water` tracking.
-- **Exact sliding-window aggregations**: `rb-window-sum`, `rb-window-min`, `rb-window-max`.
+- **Two persistent copy-on-write backpressure push policies (`O(cap)`)**: `rb-push-strict` (lossless, rejects new writes on full and counts drops) and `rb-push-overwrite` (telemetry ring, evicts oldest entry on full and counts drops).
+- **`O(1)` queue operations & observability**: `rb-pop`, `rb-peek-at`, `rb-clear`, `rb-fill-bps`, `rb-backpressure` (`OK`, `WARN`, `FULL`, `OVERFLOWED`), and peak `high-water` tracking.
+- **`O(count)` linearization & exact sliding-window aggregations**: `rb-to-vec`, `rb-window-sum`, `rb-window-min`, `rb-window-max`.
 
 ## Use it
 

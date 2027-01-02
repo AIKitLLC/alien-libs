@@ -46,6 +46,8 @@
          (v123 (dg/dg-pack-ver 1 2 3))
          (v150 (dg/dg-pack-ver 1 5 0))
          (v200 (dg/dg-pack-ver 2 0 0))
+         (v300 (dg/dg-pack-ver 3 0 0))
+         (v500 (dg/dg-pack-ver 5 0 0))
          (vmax (dg/dg-pack-ver 65535 65535 65535))
          (vover (fx+ vmax 1))
          ;; Diamond DAG: 0 -> {1, 2}, 1 -> 3, 2 -> 3 (deps build first: 3, 1, 2, 0)
@@ -77,6 +79,10 @@
          (mvs-res-brk (dg/dg-mvs-resolve 4 mvs-init df dt mvs-reqs-brk))
          ;; MVS with inactive node 4 (sel[4]=0) depending on 3@1.0.0 (must NOT raise sel[3] or conflict)
          (mvs-inact (dg/dg-mvs-resolve 5 (vec v100 0 0 0 0) (vec 0 4) (vec 1 1) (vec v120 v200)))
+         ;; MVS 3-node cycle with reverse-order edges: requires all n=3 passes to raise sel[0] -> v500
+         (mvs-cyc3 (dg/dg-mvs-resolve 3 (vec v100 0 0) (vec 2 1 0) (vec 0 2 1) (vec v500 v300 v200)))
+         ;; MVS 1-node self-loop: requires n=1 pass (not n-1=0) to raise sel[0] -> v500
+         (mvs-self1 (dg/dg-mvs-resolve 1 (vec v100) (vec 0) (vec 0) (vec v500)))
          (fails
            (sum-checks
              (list
@@ -162,6 +168,8 @@
                (check-vec "mvs-chain" mvs-chain (vec v100 v120 v150 v200))
                (check-vec "mvs-breaking" mvs-res-brk (vec v100 v120 v100 v200))
                (check-vec "mvs-inactive-ignored" mvs-inact (vec v100 v120 0 0 0))
+               (check-vec "mvs-cycle-3node" mvs-cyc3 (vec v500 v200 v300))
+               (check-vec "mvs-self-loop-1node" mvs-self1 (vec v500))
                ;; Root version already higher than edge req stays unchanged
                (check-vec "mvs-keep-higher" (dg/dg-mvs-resolve 2 (vec v100 v150) (vec 0) (vec 1) (vec v120)) (vec v100 v150))
                ;; MVS validation failures one param at a time

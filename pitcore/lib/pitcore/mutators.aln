@@ -1,0 +1,1326 @@
+;;; lib/pitcore/mutators.aln -- 15-family Alien AST mutation walker, suppression resolver, equivalent-mutant pruner, filters, and sharding.
+;;; Strictly --caps none --strict-types (zero stdlib or external package imports).
+
+(module pitcore.mutators
+  (import pitcore.types :as ty)
+  (import pitcore.sexpr :as sx)
+  (export
+    pit-discover-mutants-raw pit-discover-mutants pit-equivalent-reason pit-prune-equivalents
+    pit-count-equivalents pit-filter-lines pit-filter-kinds pit-filter-fns
+    pit-suggest-assert pit-shard-sites)
+
+  ;; ------------------------------------------------------------------
+  ;; Phase 3: Mutator Operator Tables (Boundary, CondNeg, Arith, Bitwise)
+  ;; ------------------------------------------------------------------
+  (def- push-site ((sites (pvec ty/MutantSite)) (kind i64) (tk sx/LexTok)
+                   (repl str) (fn-name str) (sc-safe bool)) -> (pvec ty/MutantSite)
+    (let ((next-id (fx+ (pvec-len sites) 1)))
+      (pvec-push sites
+                 (ty/make-mutantsite next-id kind
+                                  (sx/lextok-line tk) (sx/lextok-col tk)
+                                  (sx/lextok-start tk) (sx/lextok-end tk)
+                                  (sx/lextok-text tk) repl fn-name sc-safe
+                                  (sx/lextok-start tk) (sx/lextok-end tk) repl))))
+
+  (def- push-op-site ((src str) (sites (pvec ty/MutantSite)) (kind i64) (tk sx/LexTok)
+                      (repl str) (fn-name str) (call-st i64) (call-en i64)
+                      (allow-sc bool)) -> (pvec ty/MutantSite)
+    (let* ((next-id (fx+ (pvec-len sites) 1))
+           (h-st (sx/lextok-start tk))
+           (h-en (sx/lextok-end tk))
+           (e-repl (if allow-sc
+                     (let* (((sb0 !strbuf) (strbuf-new 64))
+                            ((sb1 !strbuf) (strbuf-push-slice! sb0 src call-st h-st))
+                            ((sb2 !strbuf) (strbuf-push-str! sb1 repl))
+                            ((sb3 !strbuf) (strbuf-push-slice! sb2 src h-en call-en)))
+                       (strbuf-to-str sb3))
+                     repl)))
+      (pvec-push sites
+                 (ty/make-mutantsite next-id kind
+                                  (sx/lextok-line tk) (sx/lextok-col tk)
+                                  h-st h-en (sx/lextok-text tk) repl fn-name allow-sc
+                                  (if allow-sc call-st h-st) (if allow-sc call-en h-en) e-repl))))
+
+  (def- push-span-site ((sites (pvec ty/MutantSite)) (kind i64)
+                        (ln i64) (cl i64) (st i64) (en i64)
+                        (orig str) (repl str) (fn-name str) (sc-safe bool)) -> (pvec ty/MutantSite)
+    (let ((next-id (fx+ (pvec-len sites) 1)))
+      (pvec-push sites
+                 (ty/make-mutantsite next-id kind ln cl st en orig repl fn-name sc-safe
+                                  st en repl))))
+
+  ;; Emits operator mutations for a call head token `head-tk` at `(head-tk args...)`.
+  ;; - Never emits non-existent `f64<=`/`f64>=` (uses valid `<=`/`>=` for `f64<`/`f64>`).
+  ;; - Guards unary `fx-`/`-`/`f64-` -> `+` via `binary-ok`.
+  ;; - Guards `and`/`or` mutation against destroying type narrowing via `allow-bool-comb`.
+  ;; - Marks direct threading-macro steps with `allow-sc = nil` so Schemata skips them cleanly.
+  (def- mutate-op-head ((src str) (head-tk sx/LexTok) (call-st i64) (call-en i64)
+                        (fn-name str) (allow-sc bool) (binary-ok bool)
+                        (allow-bool-comb bool) (sites (pvec ty/MutantSite)))
+    -> (pvec ty/MutantSite)
+    (let* ((op (sx/lextok-text head-tk))
+           (c0 (byte op 0)))
+      (cond
+            ((fx= c0 102)
+             (cond
+               ((equal op "fx<")
+                (push-op-site src (push-op-site src sites (ty/PIT-KIND-BOUNDARY) head-tk "fx<=" fn-name call-st call-en allow-sc)
+                              (ty/PIT-KIND-COND-NEG) head-tk "fx>=" fn-name call-st call-en allow-sc))
+               ((equal op "fx<=")
+                (push-op-site src (push-op-site src sites (ty/PIT-KIND-BOUNDARY) head-tk "fx<" fn-name call-st call-en allow-sc)
+                              (ty/PIT-KIND-COND-NEG) head-tk "fx>" fn-name call-st call-en allow-sc))
+               ((equal op "fx>")
+                (push-op-site src (push-op-site src sites (ty/PIT-KIND-BOUNDARY) head-tk "fx>=" fn-name call-st call-en allow-sc)
+                              (ty/PIT-KIND-COND-NEG) head-tk "fx<=" fn-name call-st call-en allow-sc))
+               ((equal op "fx>=")
+                (push-op-site src (push-op-site src sites (ty/PIT-KIND-BOUNDARY) head-tk "fx>" fn-name call-st call-en allow-sc)
+                              (ty/PIT-KIND-COND-NEG) head-tk "fx<" fn-name call-st call-en allow-sc))
+               ((equal op "fx+") (push-op-site src sites (ty/PIT-KIND-ARITH) head-tk "fx-" fn-name call-st call-en allow-sc))
+               ((equal op "fx-")
+                (if binary-ok
+                  (push-op-site src sites (ty/PIT-KIND-ARITH) head-tk "fx+" fn-name call-st call-en allow-sc)
+                  sites))
+               ((equal op "fx*") (push-op-site src sites (ty/PIT-KIND-ARITH) head-tk "fx/" fn-name call-st call-en allow-sc))
+               ((equal op "fx/") (push-op-site src sites (ty/PIT-KIND-ARITH) head-tk "fx*" fn-name call-st call-en allow-sc))
+               ((equal op "fxand") (push-op-site src sites (ty/PIT-KIND-BITWISE) head-tk "fxor" fn-name call-st call-en allow-sc))
+               ((equal op "fxor") (push-op-site src sites (ty/PIT-KIND-BITWISE) head-tk "fxand" fn-name call-st call-en allow-sc))
+               ((equal op "fxxor") (push-op-site src sites (ty/PIT-KIND-BITWISE) head-tk "fxand" fn-name call-st call-en allow-sc))
+               ((equal op "fxshl") (push-op-site src sites (ty/PIT-KIND-BITWISE) head-tk "fxshr" fn-name call-st call-en allow-sc))
+               ((equal op "fxshr") (push-op-site src sites (ty/PIT-KIND-BITWISE) head-tk "fxshl" fn-name call-st call-en allow-sc))
+               ((equal op "f64<")
+                (push-op-site src (push-op-site src sites (ty/PIT-KIND-BOUNDARY) head-tk "<=" fn-name call-st call-en allow-sc)
+                              (ty/PIT-KIND-COND-NEG) head-tk ">=" fn-name call-st call-en allow-sc))
+               ((equal op "f64<=")
+                (push-op-site src (push-op-site src sites (ty/PIT-KIND-BOUNDARY) head-tk "f64<" fn-name call-st call-en allow-sc)
+                              (ty/PIT-KIND-COND-NEG) head-tk "f64>" fn-name call-st call-en allow-sc))
+               ((equal op "f64>")
+                (push-op-site src (push-op-site src sites (ty/PIT-KIND-BOUNDARY) head-tk ">=" fn-name call-st call-en allow-sc)
+                              (ty/PIT-KIND-COND-NEG) head-tk "<=" fn-name call-st call-en allow-sc))
+               ((equal op "f64>=")
+                (push-op-site src (push-op-site src sites (ty/PIT-KIND-BOUNDARY) head-tk "f64>" fn-name call-st call-en allow-sc)
+                              (ty/PIT-KIND-COND-NEG) head-tk "f64<" fn-name call-st call-en allow-sc))
+               ((equal op "f64+") (push-op-site src sites (ty/PIT-KIND-ARITH) head-tk "f64-" fn-name call-st call-en allow-sc))
+               ((equal op "f64-")
+                (if binary-ok
+                  (push-op-site src sites (ty/PIT-KIND-ARITH) head-tk "f64+" fn-name call-st call-en allow-sc)
+                  sites))
+               ((equal op "f64*") (push-op-site src sites (ty/PIT-KIND-ARITH) head-tk "f64/" fn-name call-st call-en allow-sc))
+               ((equal op "f64/") (push-op-site src sites (ty/PIT-KIND-ARITH) head-tk "f64*" fn-name call-st call-en allow-sc))
+               (t sites)))
+            ((equal op "and")
+             (if allow-bool-comb
+               (push-op-site src sites (ty/PIT-KIND-COND-NEG) head-tk "or" fn-name call-st call-en allow-sc)
+               sites))
+            ((equal op "or")
+             (if allow-bool-comb
+               (push-op-site src sites (ty/PIT-KIND-COND-NEG) head-tk "and" fn-name call-st call-en allow-sc)
+               sites))
+            ((fx= c0 60)
+             (cond
+               ((equal op "<")
+                (push-op-site src (push-op-site src sites (ty/PIT-KIND-BOUNDARY) head-tk "<=" fn-name call-st call-en allow-sc)
+                              (ty/PIT-KIND-COND-NEG) head-tk ">=" fn-name call-st call-en allow-sc))
+               ((equal op "<=")
+                (push-op-site src (push-op-site src sites (ty/PIT-KIND-BOUNDARY) head-tk "<" fn-name call-st call-en allow-sc)
+                              (ty/PIT-KIND-COND-NEG) head-tk ">" fn-name call-st call-en allow-sc))
+               (t sites)))
+            ((fx= c0 62)
+             (cond
+               ((equal op ">")
+                (push-op-site src (push-op-site src sites (ty/PIT-KIND-BOUNDARY) head-tk ">=" fn-name call-st call-en allow-sc)
+                              (ty/PIT-KIND-COND-NEG) head-tk "<=" fn-name call-st call-en allow-sc))
+               ((equal op ">=")
+                (push-op-site src (push-op-site src sites (ty/PIT-KIND-BOUNDARY) head-tk ">" fn-name call-st call-en allow-sc)
+                              (ty/PIT-KIND-COND-NEG) head-tk "<" fn-name call-st call-en allow-sc))
+               (t sites)))
+            ((equal op "+")
+             (push-op-site src sites (ty/PIT-KIND-ARITH) head-tk "-" fn-name call-st call-en allow-sc))
+            ((equal op "-")
+             (if binary-ok
+               (push-op-site src sites (ty/PIT-KIND-ARITH) head-tk "+" fn-name call-st call-en allow-sc)
+               sites))
+            (t sites))))
+
+  ;; True iff call head uses its 2nd argument (index 1) as a tuple/vector/arg fixed index.
+  ;; Skipping `const_num` on that index guarantees `(at tup 0)` NEVER breaks tuple typing!
+  (def- index-2nd-arg-head? ((head str)) -> bool
+    (let ((c0 (byte head 0)))
+      (cond
+        ((fx= c0 97) (equal head "at"))
+        ((fx= c0 116) (equal head "tuple-ref"))
+        ((fx= c0 118) (equal head "vec-ref"))
+        ((fx= c0 112) (equal head "pvec-ref"))
+        ((fx= c0 105) (or (equal head "i64-vec-ref") (equal head "i32-vec-ref")))
+        ((fx= c0 102) (or (equal head "f64-vec-ref") (equal head "f32-vec-ref")))
+        ((fx= c0 117) (equal head "u8-vec-ref"))
+        ((fx= c0 110) (or (equal head "nth-arg") (equal head "nth")))
+        (t nil))))
+
+  (def- parse-small-int-loop ((s str) (i i64) (n i64) (acc i64)) -> (pair bool i64)
+    (if (fx>= i n)
+      (cons t acc)
+      (let ((c (byte s i)))
+        (if (ty/digit-byte? c)
+          (parse-small-int-loop s (fx+ i 1) n (fx+ (fx* acc 10) (fx- c 48)))
+          (cons nil 0)))))
+
+  ;; Parses strict decimal integer literal in [-255, 255] (rejects leading '+', '00', '-0', hex, floats).
+  (def- parse-small-int ((s str)) -> (pair bool i64)
+    (let ((n (len s)))
+      (cond
+        ((fx> n 4) (cons nil 0))
+        ((fx= (byte s 0) 45)
+         (if (or (fx< n 2) (fx= (byte s 1) 48))
+           (cons nil 0)
+           (let ((pr (parse-small-int-loop s 1 n 0)))
+             (if (and (car pr) (fx<= (cdr pr) 255))
+               (cons t (fx- 0 (cdr pr)))
+               (cons nil 0)))))
+        ((fx= (byte s 0) 48) (cons nil 0))
+        (t
+         (let ((pr (parse-small-int-loop s 0 n 0)))
+           (if (and (car pr) (fx<= (cdr pr) 255))
+             pr
+             (cons nil 0)))))))
+
+  ;; Non-duplicating `incr_decr` replacement for integers in 2..255 or -255..-2
+  ;; (0, 1, -1 are already dispatched in `walk-expr`).
+  (def- incr-decr-repl ((s str)) -> str
+    (let ((pr (parse-small-int s)))
+      (if (not (car pr))
+        ""
+        (let ((v (cdr pr)))
+          (if (fx>= v 2) (number-to-string (fx+ v 1)) (number-to-string (fx- v 1)))))))
+
+  (def- scan-digits ((s str) (i i64) (n i64)) -> i64
+    (if (and (fx< i n) (ty/digit-byte? (byte s i)))
+      (scan-digits s (fx+ i 1) n)
+      i))
+
+  (def- float-is-zero-loop ((s str) (i i64) (n i64)) -> bool
+    (cond
+      ((fx= i n) t)
+      ((or (fx= (byte s i) 48) (fx= (byte s i) 46))
+       (float-is-zero-loop s (fx+ i 1) n))
+      (t nil)))
+
+  ;; Strict finite float literal `[-]?[0-9]+\.[0-9]+([eE][+-]?[0-9]+)?`.
+  ;; Returns "1.0" for zero floats (0.0/-0.0), "0.0" for finite non-zero floats, or "".
+  (def- float-const-repl ((s str)) -> str
+    (let ((n (len s)))
+      (if (or (fx< n 3) (fx> n 32))
+        ""
+        (let* ((st (if (fx= (byte s 0) 45) 1 0))
+               (after-int (scan-digits s st n)))
+          (if (or (fx= after-int st) (fx>= after-int n) (not (fx= (byte s after-int) 46)))
+            ""
+            (let ((after-frac (scan-digits s (fx+ after-int 1) n)))
+              (if (fx= after-frac (fx+ after-int 1))
+                ""
+                (let ((valid-end
+                        (cond
+                          ((fx= after-frac n) t)
+                          ((or (fx= (byte s after-frac) 101) (fx= (byte s after-frac) 69))
+                           (let* ((ep0 (fx+ after-frac 1))
+                                  (ep1 (if (and (fx< ep0 n)
+                                                (or (fx= (byte s ep0) 43) (fx= (byte s ep0) 45)))
+                                         (fx+ ep0 1)
+                                         ep0))
+                                  (eend (scan-digits s ep1 n)))
+                             (and (fx< ep1 n) (fx= eend n))))
+                          (t nil))))
+                  (cond
+                    ((not valid-end) "")
+                    ((float-is-zero-loop s st after-frac) "1.0")
+                    (t "0.0"))))))))))
+
+  ;; True iff call head receives diagnostic, FFI, path, or command string args skipped by `str_const`.
+  (def- skip-str-call-head? ((head str)) -> bool
+    (let ((c0 (byte head 0)))
+      (cond
+        ((fx= c0 101)
+         (or (equal head "error") (equal head "eprint") (equal head "eprint-str")
+             (equal head "export-c") (equal head "extern-c") (equal head "exec")
+             (equal head "env-get") (equal head "env-set")))
+        ((fx= c0 112)
+         (or (equal head "print") (equal head "println") (equal head "print-str")
+             (equal head "panic") (equal head "printf")))
+        ((fx= c0 102)
+         (or (equal head "fprintf") (equal head "file-exists?") (equal head "fs-read")
+             (equal head "fs-write") (equal head "ffi-call")))
+        ((fx= c0 115)
+         (or (equal head "sys-getenv") (equal head "sys-exec") (equal head "sys-spawn")
+             (equal head "sys-setenv") (equal head "system") (equal head "safe-write-file")))
+        ((fx= c0 114)
+         (or (equal head "read-file") (equal head "remove-file") (equal head "require")))
+        ((fx= c0 108)
+         (or (equal head "log") (equal head "list-dir") (equal head "load-lib")))
+        ((fx= c0 109) (or (equal head "module") (equal head "mkdir")))
+        ((fx= c0 100) (or (equal head "dlsym") (equal head "dlopen")))
+        ((fx= c0 119) (or (equal head "warn") (equal head "write-file")))
+        ((fx= c0 97) (equal head "assert"))
+        ((fx= c0 105) (equal head "import"))
+        ((fx= c0 103) (equal head "getenv"))
+        ((fx= c0 111) (equal head "open-file"))
+        (t nil))))
+
+  ;; True iff binary operator is strictly non-commutative and safe for `arg_swap`.
+  (def- non-comm-binop? ((op str)) -> bool
+    (let ((c0 (byte op 0)))
+      (cond
+        ((fx= c0 102)
+         (or (equal op "fx-") (equal op "fx/") (equal op "fxmod")
+             (equal op "fxshl") (equal op "fxshr")
+             (equal op "fx<") (equal op "fx<=") (equal op "fx>") (equal op "fx>=")
+             (equal op "f64-") (equal op "f64/")
+             (equal op "f64<") (equal op "f64<=") (equal op "f64>") (equal op "f64>=")))
+        ((fx= c0 60) (or (equal op "<") (equal op "<=")))
+        ((fx= c0 62) (or (equal op ">") (equal op ">=")))
+        ((equal op "-") t)
+        ((equal op "/") t)
+        (t nil))))
+
+  (def- has-exact-1-arg? ((toks (pvec sx/LexTok)) (rp-tbl i64-vec)
+                          (first-arg i64) (rp i64)) -> bool
+    (and (fx< first-arg rp)
+         (fx= (sx/skip-form toks rp-tbl first-arg rp 0) rp)))
+
+  ;; Returns `(vec exact-2 second-start second-end)` for call arguments starting at `first-arg`.
+  (def- check-exact-2-args ((toks (pvec sx/LexTok)) (rp-tbl i64-vec)
+                            (first-arg i64) (rp i64)) -> (tuple bool i64 i64)
+    (let ((second-arg (sx/skip-form toks rp-tbl first-arg rp 0)))
+      (if (fx>= second-arg rp)
+        (vec nil rp rp)
+        (let ((end2 (sx/skip-form toks rp-tbl second-arg rp 0)))
+          (vec (fx= end2 rp) second-arg end2)))))
+
+  ;; Counts non-default clauses in a `(cond ...)` form (excludes literal `t` default clauses).
+  (def- count-cond-nondefault ((toks (pvec sx/LexTok)) (rp-tbl i64-vec)
+                                (i i64) (rp i64) (acc i64)) -> i64
+    (if (fx= i rp)
+      acc
+      (let* ((nxt (sx/skip-form toks rp-tbl i rp 0))
+             (inc (if (and (fx= (sx/lextok-ttype (pvec-ref toks i)) 1)
+                           (not (sx/tok-is-atom? toks (fx+ i 1) rp "t")))
+                    1
+                    0)))
+        (count-cond-nondefault toks rp-tbl nxt rp (fx+ acc inc)))))
+
+  ;; Maps eligible primitive return type names to their trivial `return_val` replacement.
+  (def- return-val-repl ((ret-ty str)) -> str
+    (cond
+      ((equal ret-ty "i64") "0")
+      ((equal ret-ty "f64") "0.0")
+      ((equal ret-ty "str") "\"\"")
+      ((equal ret-ty "bool") "nil")
+      (t "")))
+
+  ;; Finds the last top-level expression `(start-idx . end-idx)` inside `[i, end-idx)`.
+  (def- find-last-form ((toks (pvec sx/LexTok)) (rp-tbl i64-vec)
+                        (i i64) (end-idx i64) (prev-st i64) (prev-en i64)) -> (pair i64 i64)
+    (if (fx>= i end-idx)
+      (cons prev-st prev-en)
+      (let ((nxt (sx/skip-form toks rp-tbl i end-idx 0)))
+        (find-last-form toks rp-tbl nxt end-idx i nxt))))
+
+  ;; True iff form starting at `idx` is a non-executable declaration/contract head.
+  (def- form-is-skip-decl? ((toks (pvec sx/LexTok)) (rp-tbl i64-vec) (idx i64) (limit i64)) -> bool
+    (let ((rp (i64-vec-ref rp-tbl idx)))
+      (if (fx= rp -1)
+        nil
+        (sx/skip-decl-head? (sx/lextok-text (pvec-ref toks (fx+ idx 1)))))))
+
+  ;; Emits a `return_val` mutant on the final body expression of `(def/def- fn (...) -> RetType body...)`
+  ;; when neither params nor enclosing/preceding linear `!` bindings are active and the return
+  ;; expression is not already trivial.
+  (def- maybe-push-return-val ((src str) (toks (pvec sx/LexTok)) (rp-tbl i64-vec)
+                               (name-idx i64) (b-start i64) (rp i64) (fn-name str)
+                               (in-linear bool) (sites (pvec ty/MutantSite))) -> (pvec ty/MutantSite)
+    (if (or in-linear (fx= b-start rp))
+      sites
+      (let ((params-idx (sx/skip-form toks rp-tbl name-idx rp 0)))
+        (if (not (fx= (sx/lextok-ttype (pvec-ref toks params-idx)) 1))
+          sites
+          (let* ((params-rp (i64-vec-ref rp-tbl params-idx))
+                 (arrow-idx (fx+ params-rp 1)))
+            (if (not (sx/tok-is-atom? toks arrow-idx rp "->"))
+              sites
+              (let ((repl (return-val-repl (sx/lextok-text (pvec-ref toks (fx+ arrow-idx 1))))))
+                (if (fx= (len repl) 0)
+                  sites
+                  (let* ((lf (find-last-form toks rp-tbl b-start rp -1 -1))
+                         (l-idx (car lf))
+                         (l-end (cdr lf)))
+                    (if (or (sx/toks-has-linear? toks b-start l-idx)
+                            (form-is-skip-decl? toks rp-tbl l-idx rp))
+                      sites
+                      (let* ((t0 (pvec-ref toks l-idx))
+                             (t1 (pvec-ref toks (fx- l-end 1)))
+                             (st (sx/lextok-start t0))
+                             (en (sx/lextok-end t1))
+                             (orig (sub src st en)))
+                        (if (equal orig repl)
+                          sites
+                          (push-span-site sites (ty/PIT-KIND-RETURN-VAL)
+                                          (sx/lextok-line t0) (sx/lextok-col t0)
+                                          st en orig repl fn-name t)))))))))))))
+
+  ;; Emits `negate_arith` for unary `(fx- x)` / `(- x)` / `(f64- x)` -> `x`
+  ;; and `(fx- 0 x)` / `(- 0 x)` / `(f64- 0.0 x)` / `(- 0.0 x)` -> `x`.
+  ;; Skipped inside `->`/`->>` direct steps (`in-thread`).
+  (def- maybe-push-negate-arith ((src str) (toks (pvec sx/LexTok)) (rp-tbl i64-vec)
+                                 (open-tk sx/LexTok) (head str) (arg-start i64) (rp i64)
+                                 (call-st i64) (call-en i64) (fn-name str)
+                                 (in-thread bool) (sites (pvec ty/MutantSite))) -> (pvec ty/MutantSite)
+    (cond
+      ((or in-thread (not (or (equal head "fx-") (equal head "-") (equal head "f64-"))))
+       sites)
+      ((has-exact-1-arg? toks rp-tbl arg-start rp)
+       (let* ((a0 (pvec-ref toks arg-start))
+              (a1 (pvec-ref toks (fx- rp 1)))
+              (orig (sub src call-st call-en))
+              (repl (sub src (sx/lextok-start a0) (sx/lextok-end a1))))
+         (push-span-site sites (ty/PIT-KIND-NEGATE-ARITH)
+                         (sx/lextok-line open-tk) (sx/lextok-col open-tk)
+                         call-st call-en orig repl fn-name t)))
+      (t
+       (let ((a2 (check-exact-2-args toks rp-tbl arg-start rp)))
+         (if (not (at a2 0))
+           sites
+           (let* ((b-start (at a2 1))
+                  (b-end (at a2 2))
+                  (is-z (cond
+                          ((equal head "fx-") (sx/tok-is-atom? toks arg-start b-start "0"))
+                          ((equal head "f64-") (sx/tok-is-atom? toks arg-start b-start "0.0"))
+                          (t (or (sx/tok-is-atom? toks arg-start b-start "0")
+                                 (sx/tok-is-atom? toks arg-start b-start "0.0"))))))
+             (if (not is-z)
+               sites
+               (let* ((b0 (pvec-ref toks b-start))
+                      (b1 (pvec-ref toks (fx- b-end 1)))
+                      (orig (sub src call-st call-en))
+                      (repl (sub src (sx/lextok-start b0) (sx/lextok-end b1))))
+                 (if (or (equal repl "0") (equal repl "0.0"))
+                   sites
+                   (push-span-site sites (ty/PIT-KIND-NEGATE-ARITH)
+                                   (sx/lextok-line open-tk) (sx/lextok-col open-tk)
+                                   call-st call-en orig repl fn-name t))))))))))
+
+  ;; Emits `arg_swap` for strictly non-commutative pure binary ops `(op a b)` -> `(op b a)`
+  ;; when `a != b`, neither operand is narrowing, and neither contains linear/mutating `!` tokens.
+  (def- maybe-push-arg-swap ((src str) (toks (pvec sx/LexTok)) (rp-tbl i64-vec)
+                             (open-tk sx/LexTok) (head str) (arg-start i64) (rp i64)
+                             (call-st i64) (call-en i64) (fn-name str)
+                             (in-thread bool) (sites (pvec ty/MutantSite))) -> (pvec ty/MutantSite)
+    (if (or in-thread (not (non-comm-binop? head)))
+      sites
+      (let ((a2 (check-exact-2-args toks rp-tbl arg-start rp)))
+        (if (not (at a2 0))
+          sites
+          (let* ((b-start (at a2 1))
+                 (b-end (at a2 2)))
+            (if (or (sx/toks-has-bang? toks arg-start b-end)
+                    (sx/expr-has-narrowing? toks rp-tbl arg-start b-start 0)
+                    (sx/expr-has-narrowing? toks rp-tbl b-start b-end 0))
+              sites
+              (let* ((a0 (pvec-ref toks arg-start))
+                     (a1 (pvec-ref toks (fx- b-start 1)))
+                     (b0 (pvec-ref toks b-start))
+                     (b1 (pvec-ref toks (fx- b-end 1)))
+                     (a-st (sx/lextok-start a0))
+                     (a-en (sx/lextok-end a1))
+                     (b-st (sx/lextok-start b0))
+                     (b-en (sx/lextok-end b1)))
+                (if (ty/slice-equal? src a-st a-en b-st b-en)
+                  sites
+                  (let* ((orig (sub src call-st call-en))
+                         ((sb0 !strbuf) (strbuf-new 64))
+                         ((sb1 !strbuf) (strbuf-push-byte! sb0 40))
+                         ((sb2 !strbuf) (strbuf-push-str! sb1 head))
+                         ((sb3 !strbuf) (strbuf-push-byte! sb2 32))
+                         ((sb4 !strbuf) (strbuf-push-slice! sb3 src b-st b-en))
+                         ((sb5 !strbuf) (strbuf-push-byte! sb4 32))
+                         ((sb6 !strbuf) (strbuf-push-slice! sb5 src a-st a-en))
+                         (repl (strbuf-to-str (strbuf-push-byte! sb6 41))))
+                    (push-span-site sites (ty/PIT-KIND-ARG-SWAP)
+                                    (sx/lextok-line open-tk) (sx/lextok-col open-tk)
+                                    call-st call-en orig repl fn-name t))))))))))
+
+  ;; Emits `eq_neg` mutations for `(fx=/=/equal a b) -> (not (...))` and `(not x) -> x`.
+  ;; Skipped inside `->`/`->>` direct steps (`in-thread`), and for `(not x)` skips type-narrowing
+  ;; predicates, bare optional variables, and boolean literals so `--strict-types` never breaks!
+  (def- maybe-push-eq-neg ((src str) (toks (pvec sx/LexTok)) (rp-tbl i64-vec)
+                           (open-tk sx/LexTok) (head str) (arg-start i64) (rp i64)
+                           (call-st i64) (call-en i64) (fn-name str)
+                           (in-thread bool) (binary-ok bool)
+                           (sites (pvec ty/MutantSite))) -> (pvec ty/MutantSite)
+    (cond
+      (in-thread sites)
+      ((and binary-ok (or (equal head "fx=") (equal head "=") (equal head "equal")))
+       (let ((orig (sub src call-st call-en)))
+         (push-span-site sites (ty/PIT-KIND-EQ-NEG)
+                         (sx/lextok-line open-tk) (sx/lextok-col open-tk)
+                         call-st call-en orig (cat "(not " orig ")") fn-name t)))
+      ((equal head "not")
+       (if (or (not (has-exact-1-arg? toks rp-tbl arg-start rp))
+               (sx/if-cond-is-narrowing? toks rp-tbl arg-start rp))
+         sites
+         (let* ((a0 (pvec-ref toks arg-start))
+                (a1 (pvec-ref toks (fx- rp 1)))
+                (orig (sub src call-st call-en))
+                (repl (sub src (sx/lextok-start a0) (sx/lextok-end a1))))
+           (push-span-site sites (ty/PIT-KIND-EQ-NEG)
+                           (sx/lextok-line open-tk) (sx/lextok-col open-tk)
+                           call-st call-en orig repl fn-name t))))
+      (t sites)))
+
+  ;; Walks a sequence of expressions in `[i, end-idx)`.
+  ;; `flags`: bit 1 (2)=in-thread, bit 3 (8)=skip-str, bit 4 (16)=in-linear, bit 5 (32)=t-shadowed.
+  ;; When `tail-bool` is t, only the LAST expression receives `bool-ctx = t`.
+  ;; When `all-bool` is t (e.g. args of `and`/`or`/`not`), EVERY expression receives `bool-ctx = t`.
+  (def- walk-seq ((src str) (toks (pvec sx/LexTok)) (rp-tbl i64-vec)
+                  (i i64) (end-idx i64) (fn-name str)
+                  (tail-bool bool) (all-bool bool) (flags i64) (depth i64)
+                  (sites (pvec ty/MutantSite))) -> (pvec ty/MutantSite)
+    (if (fx>= i end-idx)
+      sites
+      (let* ((bctx (or all-bool (and tail-bool (fx>= (sx/skip-form toks rp-tbl i end-idx 0) end-idx))))
+             (eflags (if bctx (fxor (fxand flags 58) 1) (fxand flags 58)))
+             (pr (walk-expr src toks rp-tbl i end-idx fn-name eflags depth sites)))
+        (walk-seq src toks rp-tbl (car pr) end-idx fn-name tail-bool all-bool flags depth (cdr pr)))))
+
+  ;; Walks call arguments in `[i, end-idx)` tracking 0-based `arg-pos`.
+  ;; When `skip-idx-arg` is t, argument #1 (the 2nd arg) gets `skip-num = t` to protect `(at tup 0)`.
+  (def- walk-call-args ((src str) (toks (pvec sx/LexTok)) (rp-tbl i64-vec)
+                        (i i64) (end-idx i64) (fn-name str)
+                        (all-bool bool) (skip-idx-arg bool) (flags i64) (arg-pos i64) (depth i64)
+                        (sites (pvec ty/MutantSite))) -> (pvec ty/MutantSite)
+    (if (fx>= i end-idx)
+      sites
+      (let* ((skip-n (and skip-idx-arg (fx= arg-pos 1)))
+             (base (fxand flags 56)) ;; preserve skip-str (8), in-linear (16), t-shadowed (32)
+             (eflags (fxor base (fxor (if all-bool 1 0) (if skip-n 4 0))))
+             (pr (walk-expr src toks rp-tbl i end-idx fn-name eflags depth sites)))
+        (walk-call-args src toks rp-tbl (car pr) end-idx fn-name
+                        all-bool skip-idx-arg flags (fx+ arg-pos 1) depth (cdr pr)))))
+
+  ;; Walks let / let* / letrec binding pairs: `((var val-expr) ...)` — only mutates `val-expr`!
+  ;; For `let*` (`is-seq`), sets `in-linear` (16) / `t-shadowed` (32) for subsequent bindings.
+  (def- walk-let-bindings ((src str) (toks (pvec sx/LexTok)) (rp-tbl i64-vec)
+                           (i i64) (rp i64) (fn-name str) (is-seq bool) (flags i64) (depth i64)
+                           (sites (pvec ty/MutantSite))) -> (pvec ty/MutantSite)
+    (if (fx= i rp)
+      sites
+      (let ((nxt (sx/skip-form toks rp-tbl i rp 0)))
+        (if (fx= (sx/lextok-ttype (pvec-ref toks i)) 1)
+          (let* ((b-rp (i64-vec-ref rp-tbl i))
+                 (lhs (fx+ i 1))
+                 (rhs-start (sx/skip-form toks rp-tbl lhs b-rp 0))
+                 (lhs-lin (sx/toks-has-linear? toks lhs rhs-start))
+                 (lhs-t (sx/binding-head-is-t? toks rp-tbl lhs rhs-start))
+                 (nf1 (if (and is-seq lhs-lin) (fxor flags 16) flags))
+                 (next-flags (if (and is-seq lhs-t) (fxor nf1 32) nf1))
+                 (s1 (walk-seq src toks rp-tbl rhs-start b-rp fn-name nil nil flags depth sites)))
+            (walk-let-bindings src toks rp-tbl nxt rp fn-name is-seq next-flags depth s1))
+          (walk-let-bindings src toks rp-tbl nxt rp fn-name is-seq flags depth sites)))))
+
+  ;; Walks `(cond (test1 body1...) (t default...))` — skips mutating literal `t` in default clause!
+  ;; Emits `cond_drop` (`test -> nil`) when `nondef-cnt >= 2` and test is non-narrowing, non-`nil`, linear-safe.
+  (def- walk-cond-clauses ((src str) (toks (pvec sx/LexTok)) (rp-tbl i64-vec)
+                           (i i64) (rp i64) (fn-name str) (tail-bool bool)
+                           (nondef-cnt i64) (flags i64) (depth i64)
+                           (sites (pvec ty/MutantSite))) -> (pvec ty/MutantSite)
+    (if (fx= i rp)
+      sites
+      (let ((nxt (sx/skip-form toks rp-tbl i rp 0)))
+        (if (fx= (sx/lextok-ttype (pvec-ref toks i)) 1)
+          (let* ((c-rp (i64-vec-ref rp-tbl i))
+                 (test-idx (fx+ i 1))
+                 (is-default (sx/tok-is-atom? toks test-idx c-rp "t"))
+                 (body-start (sx/skip-form toks rp-tbl test-idx c-rp 0))
+                 (in-thread (not (fx= (fxand flags 2) 0)))
+                 (in-linear (not (fx= (fxand flags 16) 0)))
+                 (allow-drop (and (not in-thread)
+                                  (not in-linear)
+                                  (fx>= nondef-cnt 2)
+                                  (fx< test-idx c-rp)
+                                  (not (sx/if-cond-is-narrowing? toks rp-tbl test-idx body-start))
+                                  (not (sx/toks-has-linear? toks test-idx body-start))))
+                 (s0 (if allow-drop
+                       (let* ((t0 (pvec-ref toks test-idx))
+                              (t1 (pvec-ref toks (fx- body-start 1)))
+                              (t-st (sx/lextok-start t0))
+                              (t-en (sx/lextok-end t1))
+                              (t-orig (sub src t-st t-en)))
+                         (push-span-site sites (ty/PIT-KIND-COND-DROP)
+                                         (sx/lextok-line t0) (sx/lextok-col t0)
+                                         t-st t-en t-orig "nil" fn-name t))
+                       sites))
+                 (body-flags (fxand flags 56))
+                 (test-flags (fxor body-flags 1)))
+            (->>
+              (if is-default
+                s0
+                (cdr (walk-expr src toks rp-tbl test-idx body-start fn-name test-flags depth s0)))
+              (walk-seq src
+                toks
+                rp-tbl
+                body-start
+                c-rp
+                fn-name
+                tail-bool
+                nil
+                body-flags
+                depth)
+              (walk-cond-clauses src
+                toks
+                rp-tbl
+                nxt
+                rp
+                fn-name
+                tail-bool
+                nondef-cnt
+                flags
+                depth)))
+          (walk-cond-clauses src toks rp-tbl nxt rp fn-name tail-bool nondef-cnt flags depth sites)))))
+
+  ;; Walks `(match scrutinee (pattern body...)...)` — walks each branch body, NOT pattern!
+  (def- walk-match-arms ((src str) (toks (pvec sx/LexTok)) (rp-tbl i64-vec)
+                         (i i64) (rp i64) (fn-name str) (tail-bool bool) (flags i64) (depth i64)
+                         (sites (pvec ty/MutantSite))) -> (pvec ty/MutantSite)
+    (if (fx= i rp)
+      sites
+      (let* ((nxt (sx/skip-form toks rp-tbl i rp 0))
+             (a-rp (i64-vec-ref rp-tbl i))
+             (body-start (sx/skip-form toks rp-tbl (fx+ i 1) a-rp 0))
+             (s1 (walk-seq src toks rp-tbl body-start a-rp fn-name tail-bool nil flags depth sites)))
+        (walk-match-arms src toks rp-tbl nxt rp fn-name tail-bool flags depth s1))))
+
+  ;; Walks a standard function/operator call `(head args...)`.
+  (def- walk-std-call ((src str) (toks (pvec sx/LexTok)) (rp-tbl i64-vec)
+                       (tk sx/LexTok) (h-tk sx/LexTok) (head str) (h-idx i64) (rp i64)
+                       (fn-name str) (flags i64) (d1 i64)
+                       (sites (pvec ty/MutantSite))) -> (pvec ty/MutantSite)
+    (let* ((in-thread (not (fx= (fxand flags 2) 0)))
+           (skip-str (not (fx= (fxand flags 8) 0)))
+           (call-st (sx/lextok-start tk))
+           (call-en (sx/lextok-end (pvec-ref toks rp)))
+           (arg-start (fx+ h-idx 1))
+           (allow-sc (not in-thread))
+           (binary-ok (if in-thread
+                        (fx< arg-start rp)
+                        (sx/has-at-least-2-args? toks rp-tbl arg-start rp)))
+           (is-and-or (or (equal head "and") (equal head "or")))
+           (is-bool-op (or is-and-or (equal head "not")))
+           (allow-bool-comb (if is-and-or
+                              (not (sx/bool-comb-has-narrowing? toks rp-tbl arg-start rp))
+                              nil))
+           (skip-idx-arg (index-2nd-arg-head? head))
+           (arg-skip-str (or skip-str (skip-str-call-head? head)))
+           (base-flags (fxand flags 48))
+           (arg-flags (if arg-skip-str (fxor base-flags 8) base-flags)))
+      (->> sites
+        (mutate-op-head src
+          h-tk
+          call-st
+          call-en
+          fn-name
+          allow-sc
+          binary-ok
+          allow-bool-comb)
+        (maybe-push-eq-neg src
+          toks
+          rp-tbl
+          tk
+          head
+          arg-start
+          rp
+          call-st
+          call-en
+          fn-name
+          in-thread
+          binary-ok)
+        (maybe-push-negate-arith src
+          toks
+          rp-tbl
+          tk
+          head
+          arg-start
+          rp
+          call-st
+          call-en
+          fn-name
+          in-thread)
+        (maybe-push-arg-swap src
+          toks
+          rp-tbl
+          tk
+          head
+          arg-start
+          rp
+          call-st
+          call-en
+          fn-name
+          in-thread)
+        (walk-call-args src
+          toks
+          rp-tbl
+          arg-start
+          rp
+          fn-name
+          is-bool-op
+          skip-idx-arg
+          arg-flags
+          0
+          d1))))
+
+  ;; Walks a single expression starting at `idx`, returning `(next-idx . updated-sites)`.
+  ;; `flags`: 1=bool-ctx, 2=in-thread, 4=skip-num, 8=skip-str, 16=in-linear, 32=t-shadowed.
+  (def- walk-expr ((src str) (toks (pvec sx/LexTok)) (rp-tbl i64-vec)
+                   (idx i64) (limit i64) (fn-name str)
+                   (flags i64) (depth i64)
+                   (sites (pvec ty/MutantSite))) -> (pair i64 (pvec ty/MutantSite))
+    (if (fx>= depth 64)
+      (cons limit sites)
+      (let* ((tk (pvec-ref toks idx))
+             (tt (sx/lextok-ttype tk)))
+        (cond
+          ;; Atom in expression position (most frequent token — fast byte-0 dispatch):
+          ((fx= tt 3)
+           (if (not (fx= (fxand flags 2) 0))
+             (cons (fx+ idx 1) sites)
+             (let* ((txt (sx/lextok-text tk))
+                    (c0 (byte txt 0)))
+               (cond
+                 ((fx= c0 116)
+                  (if (and (fx= (fxand flags 32) 0) (equal txt "t"))
+                    (cons (fx+ idx 1) (push-site sites (ty/PIT-KIND-BOOL-CONST) tk "nil" fn-name t))
+                    (cons (fx+ idx 1) sites)))
+                 ((fx= c0 110)
+                  (if (and (not (fx= (fxand flags 1) 0)) (equal txt "nil"))
+                    (cons (fx+ idx 1) (push-site sites (ty/PIT-KIND-BOOL-CONST) tk "t" fn-name t))
+                    (cons (fx+ idx 1) sites)))
+                 ((and (fx= (fxand flags 4) 0) (or (ty/digit-byte? c0) (fx= c0 45)))
+                  (cond
+                    ((equal txt "0")
+                     (cons (fx+ idx 1) (push-site sites (ty/PIT-KIND-CONST-NUM) tk "1" fn-name t)))
+                    ((equal txt "1")
+                     (cons (fx+ idx 1)
+                           (push-site (push-site sites (ty/PIT-KIND-CONST-NUM) tk "0" fn-name t)
+                                      (ty/PIT-KIND-INCR-DECR) tk "2" fn-name t)))
+                    ((equal txt "-1")
+                     (cons (fx+ idx 1)
+                           (push-site (push-site sites (ty/PIT-KIND-CONST-NUM) tk "0" fn-name t)
+                                      (ty/PIT-KIND-INCR-DECR) tk "-2" fn-name t)))
+                    (t
+                     (let ((id-repl (incr-decr-repl txt)))
+                       (if (fx> (len id-repl) 0)
+                         (cons (fx+ idx 1) (push-site sites (ty/PIT-KIND-INCR-DECR) tk id-repl fn-name t))
+                         (let ((fl-repl (float-const-repl txt)))
+                           (if (fx> (len fl-repl) 0)
+                             (cons (fx+ idx 1) (push-site sites (ty/PIT-KIND-FLOAT-CONST) tk fl-repl fn-name t))
+                             (cons (fx+ idx 1) sites))))))))
+                 (t (cons (fx+ idx 1) sites))))))
+          ;; Balanced list form `(...)`
+          ((fx= tt 1)
+           (let ((rp (i64-vec-ref rp-tbl idx)))
+             (if (fx= rp -1)
+               (cons limit sites)
+               (let* ((next-idx (fx+ rp 1))
+                      (d1 (fx+ depth 1))
+                      (keep-flags (fxand flags 56))
+                      (h-idx (fx+ idx 1))
+                      (s-out
+                        (if (not (fx= (sx/lextok-ttype (pvec-ref toks h-idx)) 3))
+                          ;; Non-symbol head: walk children
+                          (walk-seq src toks rp-tbl h-idx rp fn-name nil nil keep-flags d1 sites)
+                          (let* ((h-tk (pvec-ref toks h-idx))
+                                 (head (sx/lextok-text h-tk))
+                                 (hc0 (byte head 0))
+                                 (bool-ctx (not (fx= (fxand flags 1) 0)))
+                                 (in-thread (not (fx= (fxand flags 2) 0))))
+                            (cond
+                              ;; 'i': if, import, invariant
+                              ((fx= hc0 105)
+                               (cond
+                                 ((equal head "if")
+                                  (let* ((cond-idx (fx+ h-idx 1))
+                                         (cond-end (sx/skip-form toks rp-tbl cond-idx rp 0))
+                                         (then-idx cond-end)
+                                         (then-end (sx/skip-form toks rp-tbl then-idx rp 0))
+                                         (else-idx then-end)
+                                         (else-end (sx/skip-form toks rp-tbl else-idx rp 0))
+                                         (cond-narrow (sx/if-cond-is-narrowing? toks rp-tbl cond-idx rp))
+                                         (then-is-t (sx/tok-is-atom? toks then-idx rp "t"))
+                                         (else-is-t (sx/tok-is-atom? toks else-idx rp "t"))
+                                         (c-flags (fxor keep-flags 1))
+                                         (t-flags (if (or bool-ctx else-is-t) (fxor keep-flags 1) keep-flags))
+                                         (e-flags (if (or bool-ctx then-is-t) (fxor keep-flags 1) keep-flags))
+                                         (s0 (if (and (not in-thread) (not cond-narrow) (fx< cond-idx rp))
+                                               (let* ((c0 (pvec-ref toks cond-idx))
+                                                      (c-last (pvec-ref toks (fx- cond-end 1)))
+                                                      (c-st (sx/lextok-start c0))
+                                                      (c-en (sx/lextok-end c-last))
+                                                      (c-orig (sub src c-st c-en))
+                                                      (s-t (push-span-site sites (ty/PIT-KIND-BRANCH)
+                                                                           (sx/lextok-line c0) (sx/lextok-col c0)
+                                                                           c-st c-en c-orig "t" fn-name t)))
+                                                 (push-span-site s-t (ty/PIT-KIND-BRANCH)
+                                                                 (sx/lextok-line c0) (sx/lextok-col c0)
+                                                                 c-st c-en c-orig "nil" fn-name t))
+                                               sites))
+                                         (s1 (cdr (walk-expr src toks rp-tbl cond-idx cond-end fn-name c-flags d1 s0)))
+                                         (s2 (cdr (walk-expr src toks rp-tbl then-idx then-end fn-name t-flags d1 s1))))
+                                    (cdr (walk-expr src toks rp-tbl else-idx else-end fn-name e-flags d1 s2))))
+                                 ((sx/skip-decl-head? head) sites)
+                                 (t (walk-std-call src toks rp-tbl tk h-tk head h-idx rp fn-name flags d1 sites))))
+                              ;; 'l': let, let*, letrec, lambda
+                              ((fx= hc0 108)
+                               (cond
+                                 ((or (equal head "let") (equal head "let*") (equal head "letrec"))
+                                  (let ((bind-idx (fx+ h-idx 1)))
+                                    (if (fx= (sx/lextok-ttype (pvec-ref toks bind-idx)) 1)
+                                      (let* ((bind-rp (i64-vec-ref rp-tbl bind-idx))
+                                             (b1 (fx+ bind-idx 1))
+                                             (is-seq (equal head "let*"))
+                                             (let-lin (sx/let-bindings-have-linear? toks rp-tbl b1 bind-rp))
+                                             (let-t (sx/let-bindings-bind-t? toks rp-tbl b1 bind-rp))
+                                             (bf1 (if let-lin (fxor keep-flags 16) keep-flags))
+                                             (body-flags (if let-t (fxor bf1 32) bf1)))
+                                        (->> sites
+                                          (walk-let-bindings src toks rp-tbl b1 bind-rp fn-name is-seq keep-flags d1)
+                                          (walk-seq src toks rp-tbl (fx+ bind-rp 1) rp fn-name bool-ctx nil body-flags d1)))
+                                      sites)))
+                                 ((equal head "lambda")
+                                  (let* ((p-idx (fx+ h-idx 1))
+                                         (binfo (sx/lambda-body-info toks rp-tbl p-idx rp))
+                                         (b-start (car binfo))
+                                         (is-bool-ret (cdr binfo))
+                                         (has-p (fx= (sx/lextok-ttype (pvec-ref toks p-idx)) 1))
+                                         (p-rp (if has-p (i64-vec-ref rp-tbl p-idx) 0))
+                                         (p-lin (and has-p (sx/toks-has-linear? toks p-idx p-rp)))
+                                         (p-t (and has-p (sx/params-bind-t? toks rp-tbl (fx+ p-idx 1) p-rp)))
+                                         (base-fl (fxand keep-flags 48))
+                                         (bf1 (if p-lin (fxor base-fl 16) base-fl))
+                                         (b-flags (if p-t (fxor bf1 32) bf1)))
+                                    (walk-seq src toks rp-tbl b-start rp fn-name is-bool-ret nil b-flags d1 sites)))
+                                 (t (walk-std-call src toks rp-tbl tk h-tk head h-idx rp fn-name flags d1 sites))))
+                              ;; 'c': cond
+                              ((fx= hc0 99)
+                               (if (equal head "cond")
+                                 (let ((nd-cnt (count-cond-nondefault toks rp-tbl (fx+ h-idx 1) rp 0)))
+                                   (walk-cond-clauses src toks rp-tbl (fx+ h-idx 1) rp fn-name
+                                                      bool-ctx nd-cnt (fxand flags 58) d1 sites))
+                                 (walk-std-call src toks rp-tbl tk h-tk head h-idx rp fn-name flags d1 sites)))
+                              ;; 'd': def, def-, def-inline, data, defmacro, def-const, decreases
+                              ((fx= hc0 100)
+                               (cond
+                                 ((or (equal head "def") (equal head "def-") (equal head "def-inline"))
+                                  (let* ((nm (sx/extract-def-name toks (fx+ h-idx 1) rp))
+                                         (binfo (sx/def-body-info toks rp-tbl (fx+ h-idx 1) rp))
+                                         (b-start (car binfo))
+                                         (is-bool-ret (cdr binfo))
+                                         (params-idx (sx/skip-form toks rp-tbl (fx+ h-idx 1) rp 0))
+                                         (has-p (fx= (sx/lextok-ttype (pvec-ref toks params-idx)) 1))
+                                         (p-rp (if has-p (i64-vec-ref rp-tbl params-idx) 0))
+                                         (p-lin (and has-p (sx/toks-has-linear? toks params-idx p-rp)))
+                                         (p-t (and has-p (sx/params-bind-t? toks rp-tbl (fx+ params-idx 1) p-rp)))
+                                         (walk-b-start (if (fx= (sx/lextok-ttype (pvec-ref toks b-start)) 4)
+                                                         (let ((nb (sx/skip-form toks rp-tbl b-start rp 0)))
+                                                           (if (fx< nb rp) nb b-start))
+                                                         b-start))
+                                         (b-flags (fxor (if p-lin 16 0) (if p-t 32 0)))
+                                         (s1 (walk-seq src toks rp-tbl walk-b-start rp nm is-bool-ret nil b-flags d1 sites)))
+                                    (if (or (equal head "def") (equal head "def-"))
+                                      (maybe-push-return-val src toks rp-tbl (fx+ h-idx 1) b-start rp nm p-lin s1)
+                                      s1)))
+                                 ((sx/skip-decl-head? head) sites)
+                                 (t (walk-std-call src toks rp-tbl tk h-tk head h-idx rp fn-name flags d1 sites))))
+                              ;; 'm': module, match
+                              ((fx= hc0 109)
+                               (cond
+                                 ((equal head "module")
+                                  (let ((after-name (sx/skip-form toks rp-tbl (fx+ h-idx 1) rp 0)))
+                                    (walk-seq src toks rp-tbl after-name rp fn-name nil nil 0 d1 sites)))
+                                 ((equal head "match")
+                                  (let* ((scrut-idx (fx+ h-idx 1))
+                                         (scrut-end (sx/skip-form toks rp-tbl scrut-idx rp 0)))
+                                    (->> (cdr (walk-expr src toks rp-tbl scrut-idx rp fn-name keep-flags d1 sites))
+                                      (walk-match-arms src toks rp-tbl scrut-end rp fn-name bool-ctx keep-flags d1))))
+                                 (t (walk-std-call src toks rp-tbl tk h-tk head h-idx rp fn-name flags d1 sites))))
+                              ;; 'b': bind, begin
+                              ((fx= hc0 98)
+                               (cond
+                                 ((equal head "bind")
+                                  (let* ((vars-idx (fx+ h-idx 1))
+                                         (after-vars (sx/skip-form toks rp-tbl vars-idx rp 0))
+                                         (expr-end (sx/skip-form toks rp-tbl after-vars rp 0))
+                                         (bind-lin (sx/toks-has-linear? toks vars-idx after-vars))
+                                         (bind-t (sx/params-bind-t? toks rp-tbl vars-idx after-vars))
+                                         (bf1 (if bind-lin (fxor keep-flags 16) keep-flags))
+                                         (b-flags (if bind-t (fxor bf1 32) bf1)))
+                                    (->> (cdr (walk-expr src toks rp-tbl after-vars expr-end fn-name keep-flags d1 sites))
+                                      (walk-seq src toks rp-tbl expr-end rp fn-name bool-ctx nil b-flags d1))))
+                                 ((equal head "begin")
+                                  (walk-seq src toks rp-tbl (fx+ h-idx 1) rp fn-name bool-ctx nil keep-flags d1 sites))
+                                 (t (walk-std-call src toks rp-tbl tk h-tk head h-idx rp fn-name flags d1 sites))))
+                              ;; 'p': progn
+                              ((fx= hc0 112)
+                               (if (equal head "progn")
+                                 (walk-seq src toks rp-tbl (fx+ h-idx 1) rp fn-name bool-ctx nil keep-flags d1 sites)
+                                 (walk-std-call src toks rp-tbl tk h-tk head h-idx rp fn-name flags d1 sites)))
+                              ;; '-': ->, ->>
+                              ((fx= hc0 45)
+                               (if (or (equal head "->") (equal head "->>"))
+                                 (let* ((init-idx (fx+ h-idx 1))
+                                        (init-end (sx/skip-form toks rp-tbl init-idx rp 0)))
+                                   (->> (cdr (walk-expr src toks rp-tbl init-idx rp fn-name keep-flags d1 sites))
+                                     (walk-seq src toks rp-tbl init-end rp fn-name nil nil (fxor keep-flags 2) d1)))
+                                 (walk-std-call src toks rp-tbl tk h-tk head h-idx rp fn-name flags d1 sites)))
+                              ;; 'e','q','s','t','r': decl heads (export/extern-c/ensures/quote/struct/type/requires)
+                              ((sx/skip-decl-head? head) sites)
+                              ;; Standard call (fast path for fx*, pvec-*, strbuf-*, and/or/not, etc.)
+                              (t (walk-std-call src toks rp-tbl tk h-tk head h-idx rp fn-name flags d1 sites)))))))
+                 (cons next-idx s-out)))))
+          ;; String literal (`str_const`): skip I/O/error/FFI/decl/docstrings and literals > 64 body bytes
+          ((fx= tt 4)
+           (let ((txt (sx/lextok-text tk)))
+             (if (or (not (fx= (fxand flags 2) 0))
+                     (not (fx= (fxand flags 8) 0))
+                     (fx> (len txt) 66))
+               (cons (fx+ idx 1) sites)
+               (let ((repl (if (equal txt "\"\"") "\"__pit__\"" "\"\"")))
+                 (cons (fx+ idx 1) (push-site sites (ty/PIT-KIND-STR-CONST) tk repl fn-name t))))))
+          ;; Quoted / quasiquoted / unquoted reader prefix: skip ENTIRE target form!
+          ((or (fx= tt 5) (fx= tt 6))
+           (cons (sx/skip-form toks rp-tbl idx limit 0) sites))
+          (t (cons (fx+ idx 1) sites))))))
+
+  ;; Binary search in `toks` for the first token with `lextok-line > after-ln`.
+  ;; Returns that token's line number, or `-1` if none exists.
+  (def- next-code-line-bsearch ((toks (pvec sx/LexTok)) (after-ln i64)
+                                 (lo i64) (hi i64) (ans i64)) -> i64
+    (if (fx>= lo hi)
+      ans
+      (let* ((mid (fx+ lo (fxshr (fx- hi lo) 1)))
+             (mln (sx/lextok-line (pvec-ref toks mid))))
+        (if (fx> mln after-ln)
+          (next-code-line-bsearch toks after-ln lo mid mln)
+          (next-code-line-bsearch toks after-ln (fx+ mid 1) hi ans)))))
+
+  ;; Closes all open `mode=3` range rules started on `target-ln` by setting `end-line = end-ln`.
+  (def- close-block-rules ((acc (pvec sx/SuppressRule)) (target-ln i64) (end-ln i64)
+                           (i i64) (n i64)) -> (pvec sx/SuppressRule)
+    (if (fx= i n)
+      acc
+      (let* ((r (pvec-ref acc i))
+             (acc2 (if (and (fx= (sx/suppressrule-mode r) 3)
+                            (fx= (sx/suppressrule-line r) target-ln)
+                            (fx= (sx/suppressrule-end-line r) -1))
+                     (pvec-set acc i (sx/make-suppressrule 3 target-ln end-ln (sx/suppressrule-kind r) ""))
+                     acc)))
+        (close-block-rules acc2 target-ln end-ln (fx+ i 1) n))))
+
+  (def- resolve-suppress-rules ((toks (pvec sx/LexTok)) (rules (pvec sx/SuppressRule))
+                                (i i64) (n i64) (tn i64)
+                                (open-lns (list i64))
+                                (acc (pvec sx/SuppressRule))) -> (pvec sx/SuppressRule)
+    (if (fx= i n)
+      acc
+      (let* ((r (pvec-ref rules i))
+             (m (sx/suppressrule-mode r))
+             (ln (sx/suppressrule-line r))
+             (st (cond
+                   ((fx= m 1)
+                    (let ((tln (next-code-line-bsearch toks ln 0 tn -1)))
+                      (cons open-lns (pvec-push acc (sx/make-suppressrule 0 tln -1 (sx/suppressrule-kind r) "")))))
+                   ((fx= m 3)
+                    (let ((ol2 (if (and (not (null open-lns)) (fx= (car open-lns) ln))
+                                 open-lns
+                                 (cons ln open-lns))))
+                      (cons ol2 (pvec-push acc r))))
+                   ((fx= m 5)
+                    (if (null open-lns)
+                      (cons open-lns acc)
+                      (cons (cdr open-lns) (close-block-rules acc (car open-lns) ln 0 (pvec-len acc)))))
+                   (t (cons open-lns (pvec-push acc r))))))
+        (resolve-suppress-rules toks rules (fx+ i 1) n tn (car st) (cdr st)))))
+
+  (def- suppressed? ((rules (pvec sx/SuppressRule)) (ln i64) (kind i64) (fn-name str)
+                     (i i64) (n i64)) -> bool
+    (if (fx= i n)
+      nil
+      (let* ((r (pvec-ref rules i))
+             (rk (sx/suppressrule-kind r))
+             (m (sx/suppressrule-mode r))
+             (match (and (or (fx= rk 0) (fx= rk kind))
+                         (cond
+                           ((fx= m 0) (fx= (sx/suppressrule-line r) ln))
+                           ((fx= m 2) t)
+                           ((fx= m 3)
+                            (and (fx>= ln (sx/suppressrule-line r))
+                                 (or (fx= (sx/suppressrule-end-line r) -1)
+                                     (fx<= ln (sx/suppressrule-end-line r)))))
+                           (t (equal (sx/suppressrule-fn-name r) fn-name))))))
+        (if match t (suppressed? rules ln kind fn-name (fx+ i 1) n)))))
+
+  (def- apply-suppress-loop ((sites (pvec ty/MutantSite)) (rules (pvec sx/SuppressRule))
+                             (i i64) (n i64) (rn i64) (acc (pvec ty/MutantSite))) -> (pvec ty/MutantSite)
+    (if (fx= i n)
+      acc
+      (let ((ms (pvec-ref sites i)))
+        (if (suppressed? rules (ty/mutantsite-line ms) (ty/mutantsite-kind ms) (ty/mutantsite-fn-name ms) 0 rn)
+          (apply-suppress-loop sites rules (fx+ i 1) n rn acc)
+          (let ((nid (fx+ (pvec-len acc) 1)))
+            (apply-suppress-loop sites rules (fx+ i 1) n rn
+              (pvec-push acc
+                (ty/make-mutantsite nid (ty/mutantsite-kind ms) (ty/mutantsite-line ms) (ty/mutantsite-col ms)
+                                 (ty/mutantsite-start ms) (ty/mutantsite-end ms)
+                                 (ty/mutantsite-orig ms) (ty/mutantsite-repl ms)
+                                 (ty/mutantsite-fn-name ms) (ty/mutantsite-schemata-safe ms)
+                                 (ty/mutantsite-expr-start ms) (ty/mutantsite-expr-end ms)
+                                 (ty/mutantsite-expr-repl ms)))))))))
+
+  ;; Discovers ALL mutation sites ignoring `pit:ignore*` suppression comments.
+  (def pit-discover-mutants-raw ((src str)) -> (pvec ty/MutantSite)
+    (let* ((lr (sx/lex-alien-with-suppress src))
+           (toks (car lr))
+           (rp-tbl (sx/build-rparen-table toks)))
+      (walk-seq src toks rp-tbl 0 (pvec-len toks) "<top>" nil nil 0 0 (pvec-empty))))
+
+  ;; Discovers all valid mutation sites in an Alien source file, honoring `pit:ignore*` directives.
+  (def pit-discover-mutants ((src str)) -> (pvec ty/MutantSite)
+    (let* ((lr (sx/lex-alien-with-suppress src))
+           (toks (car lr))
+           (raw-rules (cdr lr))
+           (rp-tbl (sx/build-rparen-table toks))
+           (raw (walk-seq src toks rp-tbl 0 (pvec-len toks) "<top>" nil nil 0 0 (pvec-empty)))
+           (rules (resolve-suppress-rules toks raw-rules 0 (pvec-len raw-rules) (pvec-len toks) nil (pvec-empty))))
+      (apply-suppress-loop raw rules 0 (pvec-len raw) (pvec-len rules) (pvec-empty))))
+
+  ;; ------------------------------------------------------------------
+  ;; Phase 4b: Provably-Sound Structural Equivalent-Mutant Pruning (A03)
+  ;; ------------------------------------------------------------------
+  ;; Skips whitespace and `;` line comments inside `s[i..en)` (where `s[en] == ')'` or `i == en + 1`).
+  (def- eq-skip-ws ((s str) (i i64) (en i64)) -> i64
+    (if (fx= i (fx+ en 1))
+      en
+      (let ((c (byte s i)))
+        (cond
+          ((ty/ws-byte? c) (eq-skip-ws s (fx+ i 1) en))
+          ((fx= c 59) (eq-skip-ws s (ty/skip-line-comment s i en) en))
+          (t i)))))
+
+  ;; Scans string body after opening `"` inside `s[i..en)`.
+  (def- eq-scan-str ((s str) (i i64) (en i64)) -> i64
+    (cond
+      ((fx= i en) en)
+      ((fx= (byte s i) 34) (fx+ i 1))
+      ((fx= (byte s i) 92)
+       (let ((ni (fx+ i 1)))
+         (if (fx= ni en) en (eq-scan-str s (fx+ ni 1) en))))
+      (t (eq-scan-str s (fx+ i 1) en))))
+
+  ;; Scans balanced `(...)` after opening `(` with `depth = 1`; returns `en + 1` on unclosed list.
+  (def- eq-scan-list ((s str) (i i64) (en i64) (depth i64)) -> i64
+    (if (fx= i en)
+      (fx+ en 1)
+      (let ((c (byte s i)))
+        (cond
+          ((fx= c 59) (eq-scan-list s (ty/skip-line-comment s i en) en depth))
+          ((fx= c 34) (eq-scan-list s (eq-scan-str s (fx+ i 1) en) en depth))
+          ((fx= c 40) (eq-scan-list s (fx+ i 1) en (fx+ depth 1)))
+          ((fx= c 41)
+           (if (fx= depth 1) (fx+ i 1) (eq-scan-list s (fx+ i 1) en (fx- depth 1))))
+          (t (eq-scan-list s (fx+ i 1) en depth))))))
+
+  ;; Scans one balanced S-expression starting at `i` inside `s[i..en)`; returns `en + 1` on failure.
+  (def- eq-scan-form ((s str) (i i64) (en i64) (depth i64)) -> i64
+    (if (or (fx= i en) (fx>= depth 16))
+      (fx+ en 1)
+      (let ((c (byte s i)))
+        (cond
+          ((fx= c 40) (eq-scan-list s (fx+ i 1) en 1))
+          ((fx= c 34) (eq-scan-str s (fx+ i 1) en))
+          ((or (fx= c 39) (fx= c 96))
+           (eq-scan-form s (eq-skip-ws s (fx+ i 1) en) en (fx+ depth 1)))
+          ((fx= c 44)
+           (let ((p (if (fx= (byte s (fx+ i 1)) 64) (fx+ i 2) (fx+ i 1))))
+             (eq-scan-form s (eq-skip-ws s p en) en (fx+ depth 1))))
+          ((fx= c 41) (fx+ en 1))
+          (t (sx/scan-atom-end s i en))))))
+
+  ;; True iff `s[st..en)` is a single pure atom (no calls, quotes, strings, or `!`).
+  (def- eq-pure-atom? ((s str) (st i64) (en i64)) -> bool
+    (let ((c0 (byte s st))
+          (cl (byte s (fx- en 1))))
+      (and (not (or (fx= c0 40) (fx= c0 41) (fx= c0 34) (fx= c0 59)
+                    (fx= c0 39) (fx= c0 96) (fx= c0 44)
+                    (fx= c0 33) (fx= cl 33)))
+           (fx= (sx/scan-atom-end s st en) en))))
+
+  ;; Parses exact 2-arg operands after the head token inside `src[after-head..body-end)`.
+  (def- eq-parse-2-args ((src str) (after-head i64) (body-end i64))
+    -> (tuple bool i64 i64 i64 i64)
+    (let* ((a-st (eq-skip-ws src after-head body-end))
+           (a-en (eq-scan-form src a-st body-end 0))
+           (b-st (eq-skip-ws src a-en body-end))
+           (b-en (eq-scan-form src b-st body-end 0)))
+      (if (and (fx<= b-en body-end)
+               (fx= (eq-skip-ws src b-en body-end) body-end))
+        (vec t a-st a-en b-st b-en)
+        (vec nil 0 0 0 0))))
+
+  ;; Exact operator-head equivalent-mutant reason for `(op a b)` in `src[est..een)`.
+  (def- eq-op-reason ((src str) (kind i64) (orig str) (repl str)
+                      (h-st i64) (h-en i64) (est i64) (een i64)) -> str
+    (let ((slen (len src)))
+      (if (or (fx< est 0) (fx< (fx- een est) 7) (fx> een slen)
+              (not (fx= (byte src est) 40))
+              (not (fx= (byte src (fx- een 1)) 41)))
+        ""
+        (let ((body-end (fx- een 1)))
+          (if (not (fx= (eq-skip-ws src (fx+ est 1) body-end) h-st))
+            ""
+            (let ((args (eq-parse-2-args src h-en body-end)))
+              (if (not (at args 0))
+                ""
+                (let ((a-st (at args 1))
+                      (a-en (at args 2))
+                      (b-st (at args 3))
+                      (b-en (at args 4)))
+                  (cond
+                    ((fx= kind (ty/PIT-KIND-ARITH))
+                     (cond
+                       ((and (or (and (equal orig "fx+") (equal repl "fx-"))
+                                 (and (equal orig "fx-") (equal repl "fx+"))
+                                 (and (equal orig "+") (equal repl "-"))
+                                 (and (equal orig "-") (equal repl "+")))
+                             (ty/eq-slice-lit? src b-st b-en "0"))
+                        "identity-add-sub-zero")
+                       ((and (or (and (equal orig "fx*") (equal repl "fx/"))
+                                 (and (equal orig "fx/") (equal repl "fx*")))
+                             (ty/eq-slice-lit? src b-st b-en "1"))
+                        "identity-mul-div-one")
+                       (t "")))
+                    ((fx= kind (ty/PIT-KIND-BITWISE))
+                     (cond
+                       ((and (or (and (equal orig "fxshl") (equal repl "fxshr"))
+                                 (and (equal orig "fxshr") (equal repl "fxshl")))
+                             (ty/eq-slice-lit? src b-st b-en "0"))
+                        "noop-shift-zero")
+                       ((and (or (and (equal orig "fxand") (equal repl "fxor"))
+                                 (and (equal orig "fxor") (equal repl "fxand")))
+                             (eq-pure-atom? src a-st a-en)
+                             (ty/slice-equal? src a-st a-en b-st b-en))
+                        "idempotent-bitwise")
+                       (t "")))
+                    ((fx= kind (ty/PIT-KIND-COND-NEG))
+                     (if (and (or (and (equal orig "and") (equal repl "or"))
+                                  (and (equal orig "or") (equal repl "and")))
+                              (eq-pure-atom? src a-st a-en)
+                              (ty/slice-equal? src a-st a-en b-st b-en))
+                       "idempotent-bool"
+                       ""))
+                    (t ""))))))))))
+
+  ;; Returns "" if non-equivalent, or a concise reason tag if provably equivalent under exact Alien semantics.
+  (def pit-equivalent-reason ((src str) (ms ty/MutantSite)) -> str
+    (let* ((kind (ty/mutantsite-kind ms))
+           (orig (ty/mutantsite-orig ms))
+           (repl (ty/mutantsite-repl ms))
+           (st (ty/mutantsite-start ms))
+           (en (ty/mutantsite-end ms))
+           (slen (len src)))
+      (cond
+        ((or (fx< st 0) (fx< en st) (fx> en slen) (not (ty/eq-slice-lit? src st en orig)))
+         "")
+        ((or (fx= kind (ty/PIT-KIND-ARITH))
+             (fx= kind (ty/PIT-KIND-BITWISE))
+             (fx= kind (ty/PIT-KIND-COND-NEG)))
+         (eq-op-reason src kind orig repl st en (ty/mutantsite-expr-start ms) (ty/mutantsite-expr-end ms)))
+        ((fx= kind (ty/PIT-KIND-ARG-SWAP))
+         (if (or (fx= st en) (not (fx= (byte src st) 40)) (not (fx= (byte src (fx- en 1)) 41)))
+           ""
+           (let* ((body-end (fx- en 1))
+                  (h-st (eq-skip-ws src (fx+ st 1) body-end))
+                  (h-en (eq-scan-form src h-st body-end 0))
+                  (args (eq-parse-2-args src h-en body-end)))
+             (if (and (at args 0)
+                      (eq-pure-atom? src (at args 1) (at args 2))
+                      (ty/slice-equal? src (at args 1) (at args 2) (at args 3) (at args 4)))
+               "self-arg-swap"
+               ""))))
+        ((fx= kind (ty/PIT-KIND-NEGATE-ARITH))
+         (if (or (not (equal repl "0")) (fx= st en)
+                 (not (fx= (byte src st) 40)) (not (fx= (byte src (fx- en 1)) 41)))
+           ""
+           (let* ((body-end (fx- en 1))
+                  (h-st (eq-skip-ws src (fx+ st 1) body-end))
+                  (h-en (eq-scan-form src h-st body-end 0)))
+             (if (not (or (ty/eq-slice-lit? src h-st h-en "fx-")
+                          (ty/eq-slice-lit? src h-st h-en "-")))
+               ""
+               (let* ((a-st (eq-skip-ws src h-en body-end))
+                      (a-en (eq-scan-form src a-st body-end 0)))
+                 (if (and (ty/eq-slice-lit? src a-st a-en "0")
+                          (fx= (eq-skip-ws src a-en body-end) body-end))
+                   "identity-negate-zero"
+                   ""))))))
+        ((fx= kind (ty/PIT-KIND-BRANCH))
+         (if (or (and (equal orig "t") (equal repl "t"))
+                 (and (equal orig "nil") (equal repl "nil")))
+           "dead-branch-const"
+           ""))
+        ((fx= kind (ty/PIT-KIND-RETURN-VAL))
+         (if (equal orig repl) "noop-return-val" ""))
+        (t ""))))
+
+  (def- prune-equiv-loop ((src str) (sites (pvec ty/MutantSite)) (i i64) (n i64)
+                          (keep (pvec ty/MutantSite)) (eqs (pvec ty/MutantSite)))
+    -> (pair (pvec ty/MutantSite) (pvec ty/MutantSite))
+    (if (fx= i n)
+      (cons keep eqs)
+      (let ((ms (pvec-ref sites i)))
+        (if (not (fx= (len (pit-equivalent-reason src ms)) 0))
+          (prune-equiv-loop src sites (fx+ i 1) n keep (pvec-push eqs ms))
+          (prune-equiv-loop src sites (fx+ i 1) n (pvec-push keep ms) eqs)))))
+
+  ;; Partitions `sites` into `(non-equiv-sites . equivalent-sites)` preserving original IDs.
+  (def pit-prune-equivalents ((src str) (sites (pvec ty/MutantSite)))
+    -> (pair (pvec ty/MutantSite) (pvec ty/MutantSite))
+    (prune-equiv-loop src sites 0 (pvec-len sites) (pvec-empty) (pvec-empty)))
+
+  (def- count-equiv-loop ((src str) (sites (pvec ty/MutantSite)) (i i64) (n i64) (acc i64)) -> i64
+    (if (fx= i n)
+      acc
+      (let ((hit (if (not (fx= (len (pit-equivalent-reason src (pvec-ref sites i))) 0)) 1 0)))
+        (count-equiv-loop src sites (fx+ i 1) n (fx+ acc hit)))))
+
+  ;; Counts provably equivalent mutants in `sites` without allocating filtered vectors.
+  (def pit-count-equivalents ((src str) (sites (pvec ty/MutantSite))) -> i64
+    (count-equiv-loop src sites 0 (pvec-len sites) 0))
+
+  (def- filter-lines-loop ((sites (pvec ty/MutantSite)) (sorted-lines (pvec i64))
+                           (i i64) (n i64) (ln-n i64) (acc (pvec ty/MutantSite))) -> (pvec ty/MutantSite)
+    (if (fx= i n)
+      acc
+      (let ((ms (pvec-ref sites i)))
+        (if (ty/bsearch-i64? sorted-lines (ty/mutantsite-line ms) 0 ln-n)
+          (let ((nid (fx+ (pvec-len acc) 1)))
+            (filter-lines-loop sites sorted-lines (fx+ i 1) n ln-n
+              (pvec-push acc
+                (ty/make-mutantsite nid (ty/mutantsite-kind ms) (ty/mutantsite-line ms) (ty/mutantsite-col ms)
+                                 (ty/mutantsite-start ms) (ty/mutantsite-end ms)
+                                 (ty/mutantsite-orig ms) (ty/mutantsite-repl ms)
+                                 (ty/mutantsite-fn-name ms) (ty/mutantsite-schemata-safe ms)
+                                 (ty/mutantsite-expr-start ms) (ty/mutantsite-expr-end ms)
+                                 (ty/mutantsite-expr-repl ms)))))
+          (filter-lines-loop sites sorted-lines (fx+ i 1) n ln-n acc)))))
+
+  ;; Retains only mutants whose 1-based line number appears in `lines` (renumbered 1..K).
+  ;; Fail-closed: empty `lines` returns empty pvec! O((L + M) log L).
+  (def pit-filter-lines ((sites (pvec ty/MutantSite)) (lines (pvec i64))) -> (pvec ty/MutantSite)
+    (let ((sorted (ty/sort-dedup-i64 lines)))
+      (filter-lines-loop sites sorted 0 (pvec-len sites) (pvec-len sorted) (pvec-empty))))
+
+  (def- filter-kinds-loop ((sites (pvec ty/MutantSite)) (kinds (pvec i64))
+                           (i i64) (n i64) (kn i64) (acc (pvec ty/MutantSite))) -> (pvec ty/MutantSite)
+    (if (fx= i n)
+      acc
+      (let ((ms (pvec-ref sites i)))
+        (if (ty/i64-in-pvec? kinds (ty/mutantsite-kind ms) 0 kn)
+          (let ((nid (fx+ (pvec-len acc) 1)))
+            (filter-kinds-loop sites kinds (fx+ i 1) n kn
+              (pvec-push acc
+                (ty/make-mutantsite nid (ty/mutantsite-kind ms) (ty/mutantsite-line ms) (ty/mutantsite-col ms)
+                                 (ty/mutantsite-start ms) (ty/mutantsite-end ms)
+                                 (ty/mutantsite-orig ms) (ty/mutantsite-repl ms)
+                                 (ty/mutantsite-fn-name ms) (ty/mutantsite-schemata-safe ms)
+                                 (ty/mutantsite-expr-start ms) (ty/mutantsite-expr-end ms)
+                                 (ty/mutantsite-expr-repl ms)))))
+          (filter-kinds-loop sites kinds (fx+ i 1) n kn acc)))))
+
+  ;; Retains only mutants whose family kind appears in `kinds` (renumbered 1..K).
+  ;; Fail-closed: empty `kinds` returns empty pvec!
+  (def pit-filter-kinds ((sites (pvec ty/MutantSite)) (kinds (pvec i64))) -> (pvec ty/MutantSite)
+    (filter-kinds-loop sites kinds 0 (pvec-len sites) (pvec-len kinds) (pvec-empty)))
+
+  (def- filter-fns-loop ((sites (pvec ty/MutantSite)) (fns (pvec str))
+                         (i i64) (n i64) (fn-n i64) (acc (pvec ty/MutantSite))) -> (pvec ty/MutantSite)
+    (if (fx= i n)
+      acc
+      (let ((ms (pvec-ref sites i)))
+        (if (ty/str-in-pvec? fns (ty/mutantsite-fn-name ms) 0 fn-n)
+          (let ((nid (fx+ (pvec-len acc) 1)))
+            (filter-fns-loop sites fns (fx+ i 1) n fn-n
+              (pvec-push acc
+                (ty/make-mutantsite nid (ty/mutantsite-kind ms) (ty/mutantsite-line ms) (ty/mutantsite-col ms)
+                                 (ty/mutantsite-start ms) (ty/mutantsite-end ms)
+                                 (ty/mutantsite-orig ms) (ty/mutantsite-repl ms)
+                                 (ty/mutantsite-fn-name ms) (ty/mutantsite-schemata-safe ms)
+                                 (ty/mutantsite-expr-start ms) (ty/mutantsite-expr-end ms)
+                                 (ty/mutantsite-expr-repl ms)))))
+          (filter-fns-loop sites fns (fx+ i 1) n fn-n acc)))))
+
+  ;; Retains only mutants inside one of the named functions `fns` (renumbered 1..K).
+  ;; Fail-closed: empty `fns` returns empty pvec!
+  (def pit-filter-fns ((sites (pvec ty/MutantSite)) (fns (pvec str))) -> (pvec ty/MutantSite)
+    (filter-fns-loop sites fns 0 (pvec-len sites) (pvec-len fns) (pvec-empty)))
+
+  ;; Returns a concrete Alien test assertion hint tailored to each of the 15 mutator families.
+  (def pit-suggest-assert ((ms ty/MutantSite)) -> str
+    (let ((k (ty/mutantsite-kind ms))
+          (orig (ty/mutantsite-orig ms))
+          (repl (ty/mutantsite-repl ms))
+          (fnm (ty/mutantsite-fn-name ms)))
+      (cond
+        ((fx= k (ty/PIT-KIND-BOUNDARY))
+         (cat "assert equal boundary input in " fnm " where lhs == rhs distinguishes " orig " from " repl))
+        ((fx= k (ty/PIT-KIND-COND-NEG))
+         (cat "assert both true and false branches of " orig " vs " repl " in " fnm))
+        ((fx= k (ty/PIT-KIND-ARITH))
+         (cat "assert non-identity operands (e.g. a != 0, b != 1) in " fnm " distinguish " orig " from " repl))
+        ((fx= k (ty/PIT-KIND-BITWISE))
+         (cat "assert bit pattern with differing set/clear bits in " fnm " distinguishes " orig " from " repl))
+        ((fx= k (ty/PIT-KIND-BOOL-CONST))
+         (cat "assert observable behavior changes when boolean literal flips " orig " -> " repl " in " fnm))
+        ((fx= k (ty/PIT-KIND-BRANCH))
+         (cat "assert both taken and untaken paths of condition in " fnm " (mutant forces " repl ")"))
+        ((fx= k (ty/PIT-KIND-EQ-NEG))
+         (cat "assert matching and mismatching inputs in " fnm " distinguish " orig " from " repl))
+        ((fx= k (ty/PIT-KIND-CONST-NUM))
+         (cat "assert output sensitivity to constant " orig " vs " repl " in " fnm))
+        ((fx= k (ty/PIT-KIND-RETURN-VAL))
+         (cat "assert non-trivial return value != " repl " for " fnm))
+        ((fx= k (ty/PIT-KIND-INCR-DECR))
+         (cat "assert exact off-by-one boundary distinguishing " orig " from " repl " in " fnm))
+        ((fx= k (ty/PIT-KIND-NEGATE-ARITH))
+         (cat "assert non-zero input where sign flip (" orig " vs " repl ") changes output in " fnm))
+        ((fx= k (ty/PIT-KIND-ARG-SWAP))
+         (cat "assert asymmetric operands (a != b) distinguish " orig " from " repl " in " fnm))
+        ((fx= k (ty/PIT-KIND-STR-CONST))
+         (cat "assert exact string content distinguishes " orig " from " repl " in " fnm))
+        ((fx= k (ty/PIT-KIND-FLOAT-CONST))
+         (cat "assert numeric output within tolerance distinguishes " orig " from " repl " in " fnm))
+        ((fx= k (ty/PIT-KIND-COND-DROP))
+         (cat "assert dedicated test triggers dropped cond clause in " fnm " (distinct from default arm)"))
+        (t (cat "assert expected output for " fnm " fails under " orig " -> " repl)))))
+
+  ;; ---- A08: Deterministic Round-Robin Sharding ----
+  (def- shard-sites-loop ((sites (pvec ty/MutantSite)) (shard-idx i64) (shard-total i64)
+                          (i i64) (n i64) (acc (pvec ty/MutantSite))) -> (pvec ty/MutantSite)
+    (if (fx= i n)
+      acc
+      (let ((acc2 (if (fx= (fxmod i shard-total) shard-idx)
+                    (pvec-push acc (pvec-ref sites i))
+                    acc)))
+        (shard-sites-loop sites shard-idx shard-total (fx+ i 1) n acc2))))
+
+  ;; Partitions `sites` round-robin (`i % shard-total == shard-idx`, 0-based `0 <= shard-idx < shard-total`).
+  ;; Preserves original mutant IDs; fails closed returning empty pvec when shard coordinates are invalid.
+  (def pit-shard-sites ((sites (pvec ty/MutantSite)) (shard-idx i64) (shard-total i64))
+    -> (pvec ty/MutantSite)
+    (if (fx<= shard-total 0)
+      (pvec-empty)
+      (shard-sites-loop sites shard-idx shard-total 0 (pvec-len sites) (pvec-empty)))))

@@ -1,0 +1,569 @@
+;;; lib/pitcore/report_fmt.aln -- Self-contained HTML, JUnit XML, zero-CDN SVG badge, LCOV, triage ranking, and GitHub PR Markdown comment.
+;;; Strictly --caps none --strict-types (zero stdlib or external package imports).
+
+(module pitcore.report_fmt
+  (import pitcore.types :as ty)
+  (import pitcore.diff :as df)
+  (import pitcore.mutators :as mut)
+  (import pitcore.report :as rp)
+  (export
+    pit-summary-to-html pit-summary-to-junit pit-summary-to-badge-svg pit-summary-to-lcov
+    pit-triage-json pit-summary-to-pr-comment)
+
+  ;; ------------------------------------------------------------------
+  ;; Phase 11: Self-Contained Annotated HTML Report (Zero CDN, XSS-Safe)
+  ;; ------------------------------------------------------------------
+  (def- push-html-esc-loop ((sb !strbuf) (s str) (i i64) (n i64)) -> !strbuf
+    (if (fx= i n)
+      sb
+      (let ((c (byte s i)))
+        (cond
+          ((fx= c 38) (push-html-esc-loop (strbuf-push-str! sb "&amp;") s (fx+ i 1) n))
+          ((fx= c 60) (push-html-esc-loop (strbuf-push-str! sb "&lt;") s (fx+ i 1) n))
+          ((fx= c 62) (push-html-esc-loop (strbuf-push-str! sb "&gt;") s (fx+ i 1) n))
+          ((fx= c 34) (push-html-esc-loop (strbuf-push-str! sb "&quot;") s (fx+ i 1) n))
+          ((fx= c 39) (push-html-esc-loop (strbuf-push-str! sb "&#39;") s (fx+ i 1) n))
+          (t (push-html-esc-loop (strbuf-push-byte! sb c) s (fx+ i 1) n))))))
+
+  (def- html-esc ((s str)) -> str
+    (let* ((n (len s))
+           ((sb0 !strbuf) (strbuf-new 64))
+           ((sb1 !strbuf) (push-html-esc-loop sb0 s 0 n)))
+      (strbuf-to-str sb1)))
+
+  (def- html-kind-row ((kc i64-vec) (kind i64)) -> str
+    (let* ((base (fx* kind 7))
+           (tot (i64-vec-ref kc base))
+           (k (i64-vec-ref kc (fx+ base 1)))
+           (tm (i64-vec-ref kc (fx+ base 2)))
+           (s (fx+ (i64-vec-ref kc (fx+ base 3)) (i64-vec-ref kc (fx+ base 5))))
+           (uv (i64-vec-ref kc (fx+ base 4)))
+           (caught (fx+ k tm))
+           (denom (fx+ caught s))
+           (score-s (if (fx= tot 0)
+                      "&mdash;"
+                      (cat (df/fmt-bps (ty/calc-bps caught denom)) "%"))))
+      (cat "<tr><td><code>" (ty/pit-kind-name kind) "</code></td>"
+           "<td>" (number-to-string tot) "</td>"
+           "<td class=\"ok\">" (number-to-string k) "</td>"
+           "<td class=\"warn\">" (number-to-string tm) "</td>"
+           "<td class=\"bad\">" (number-to-string s) "</td>"
+           "<td class=\"mut\">" (number-to-string uv) "</td>"
+           "<td><b>" score-s "</b></td></tr>")))
+
+  (def- html-css () -> str
+    (cat "<style>"
+         ":root{--bg:#0d1117;--fg:#e6edf3;--card:#161b22;--bd:#30363d;--mut:#8b949e;"
+         "--ok:#3fb950;--okbg:rgba(63,185,80,.12);--bad:#f85149;--badbg:rgba(248,81,73,.16);--warn:#d29922}"
+         "*{box-sizing:border-box}body{margin:0;padding:24px;background:var(--bg);color:var(--fg);"
+         "font:14px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}"
+         "h1{margin:0 0 4px;font-size:20px}h2{margin:24px 0 10px;font-size:15px;color:#c9d1d9}"
+         ".sub{color:var(--mut);margin:0 0 18px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}"
+         ".kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}"
+         ".kpi{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:12px}"
+         ".kpi .l{font-size:11px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}"
+         ".kpi .v{font-size:20px;font-weight:700;margin-top:4px}"
+         ".ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}.mut{color:var(--mut)}"
+         ".pill{display:inline-block;padding:1px 7px;border-radius:99px;font-size:11px;font-weight:600;margin-left:6px}"
+         ".pill.ok{background:var(--okbg);color:var(--ok)}.pill.bad{background:var(--badbg);color:var(--bad)}"
+         "table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--bd);border-radius:8px;overflow:hidden}"
+         "th,td{padding:7px 10px;border-bottom:1px solid var(--bd);text-align:left;font-size:13px}"
+         "th{background:#1c2128;color:var(--mut);font-weight:600}"
+         ".src{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}"
+         ".src td{padding:2px 8px;border-bottom:none;vertical-align:top}"
+         ".lno{width:52px;text-align:right;color:var(--mut);user-select:none;border-right:1px solid var(--bd)}"
+         ".code pre{margin:0;white-space:pre-wrap;word-break:break-word}"
+         ".ln-kill{background:var(--okbg)}.ln-surv{background:var(--badbg)}.ln-none .code{color:var(--mut)}"
+         ".badge{margin:3px 0 4px;padding:3px 8px;border-radius:6px;background:rgba(248,81,73,.2);border:1px solid rgba(248,81,73,.45);font-size:11px;color:#ffdcd7}"
+         ".badge code{background:rgba(0,0,0,.35);padding:1px 5px;border-radius:4px;margin-left:6px}"
+         "</style>"))
+
+  ;; Advances past any sorted outcomes whose line < `ln`.
+  (def- skip-outcomes-before ((outs (pvec ty/MutantOutcome)) (oi i64) (on i64) (ln i64)) -> i64
+    (if (or (fx>= oi on) (fx>= (ty/mutantsite-line (ty/mutantoutcome-site (pvec-ref outs oi))) ln))
+      oi
+      (skip-outcomes-before outs (fx+ oi 1) on ln)))
+
+  ;; Counts sorted outcomes on line `ln` without heap allocation, returning `(vec next-oi caught surv)`.
+  (def- count-line-outcomes ((outs (pvec ty/MutantOutcome)) (oi i64) (on i64) (ln i64)
+                             (caught i64) (surv i64)) -> (tuple i64 i64 i64)
+    (if (or (fx>= oi on) (not (fx= (ty/mutantsite-line (ty/mutantoutcome-site (pvec-ref outs oi))) ln)))
+      (vec oi caught surv)
+      (let ((st (ty/mutantoutcome-status (pvec-ref outs oi))))
+        (cond
+          ((fx= st (ty/PIT-STATUS-SURVIVED))
+           (count-line-outcomes outs (fx+ oi 1) on ln caught (fx+ surv 1)))
+          ((or (fx= st (ty/PIT-STATUS-KILLED)) (fx= st (ty/PIT-STATUS-TIMEOUT)))
+           (count-line-outcomes outs (fx+ oi 1) on ln (fx+ caught 1) surv))
+          (t
+           (count-line-outcomes outs (fx+ oi 1) on ln caught surv))))))
+
+  ;; Streams survived-mutant HTML badges for `[oi, oi-end)` directly into `sb`.
+  (def- push-line-badges! ((outs (pvec ty/MutantOutcome)) (oi i64) (oi-end i64) (sb !strbuf)) -> !strbuf
+    (if (fx= oi oi-end)
+      sb
+      (let ((mo (pvec-ref outs oi)))
+        (if (fx= (ty/mutantoutcome-status mo) (ty/PIT-STATUS-SURVIVED))
+          (let* ((ms (ty/mutantoutcome-site mo))
+                 (fnm (ty/mutantsite-fn-name ms))
+                 (orig (ty/mutantsite-orig ms))
+                 (repl (ty/mutantsite-repl ms))
+                 (rh (rp/repro-hint-for ms))
+                 ((sb1 !strbuf) (strbuf-push-str! sb "<div class=\"badge\"><b>SURVIVED #"))
+                 ((sb2 !strbuf) (df/push-str-i64 sb1 (ty/mutantsite-id ms)))
+                 ((sb3 !strbuf) (strbuf-push-str! sb2 "</b> ["))
+                 ((sb4 !strbuf) (strbuf-push-str! sb3 (ty/pit-kind-name (ty/mutantsite-kind ms))))
+                 ((sb5 !strbuf) (strbuf-push-str! sb4 "] "))
+                 ((sb6 !strbuf) (push-html-esc-loop sb5 fnm 0 (len fnm)))
+                 ((sb7 !strbuf) (strbuf-push-str! sb6 ": <code>"))
+                 ((sb8 !strbuf) (push-html-esc-loop sb7 orig 0 (len orig)))
+                 ((sb9 !strbuf) (strbuf-push-str! sb8 "</code> &rarr; <code>"))
+                 ((sb10 !strbuf) (push-html-esc-loop sb9 repl 0 (len repl)))
+                 ((sb11 !strbuf) (strbuf-push-str! sb10 "</code><code>"))
+                 ((sb12 !strbuf) (push-html-esc-loop sb11 rh 0 (len rh)))
+                 ((sb13 !strbuf) (strbuf-push-str! sb12 "</code></div>")))
+            (push-line-badges! outs (fx+ oi 1) oi-end sb13))
+          (push-line-badges! outs (fx+ oi 1) oi-end sb)))))
+
+  ;; Single O(L + M) streaming pass over source lines emitting annotated `<tr>` rows directly into `sb`.
+  (def- html-source-lines-loop ((src str) (i i64) (n i64) (ln i64)
+                                (outs (pvec ty/MutantOutcome)) (oi i64) (on i64)
+                                (sb !strbuf)) -> str
+    (if (fx= i n)
+      (strbuf-to-str (strbuf-push-str! sb "</tbody></table></body></html>"))
+      (let* ((nl (ty/find-byte-in src 10 i n))
+             (en (if (fx= nl -1) n nl))
+             (clean-en (if (and (not (fx= en i)) (fx= (byte src (fx- en 1)) 13)) (fx- en 1) en))
+             (next-i (if (fx= nl -1) n (fx+ nl 1)))
+             (oi0 (skip-outcomes-before outs oi on ln))
+             (lr (count-line-outcomes outs oi0 on ln 0 0))
+             (oi1 (at lr 0))
+             (caught (at lr 1))
+             (surv (at lr 2))
+             (cls (cond
+                    ((fx> surv 0) "ln-surv")
+                    ((fx> caught 0) "ln-kill")
+                    (t "ln-none")))
+             ((sb1 !strbuf) (strbuf-push-str! sb "<tr class=\""))
+             ((sb2 !strbuf) (strbuf-push-str! sb1 cls))
+             ((sb3 !strbuf) (strbuf-push-str! sb2 "\"><td class=\"lno\">"))
+             ((sb4 !strbuf) (df/push-str-i64 sb3 ln))
+             ((sb5 !strbuf) (strbuf-push-str! sb4 "</td><td class=\"code\"><pre>"))
+             ((sb6 !strbuf) (push-html-esc-loop sb5 src i clean-en))
+             ((sb7 !strbuf) (if (and (fx= surv 0) (fx> caught 0))
+                              (let* (((p1 !strbuf) (strbuf-push-str! sb6 "<span class=\"pill ok\">"))
+                                     ((p2 !strbuf) (df/push-str-i64 p1 caught)))
+                                (strbuf-push-str! p2 " killed</span>"))
+                              sb6))
+             ((sb8 !strbuf) (strbuf-push-str! sb7 "</pre>"))
+             ((sb9 !strbuf) (push-line-badges! outs oi0 oi1 sb8))
+             ((sb10 !strbuf) (strbuf-push-str! sb9 "</td></tr>\n")))
+        (html-source-lines-loop src next-i n (fx+ ln 1) outs oi1 on sb10))))
+
+  ;; Generates a self-contained, zero-CDN, XSS-safe dark-mode HTML mutation report with
+  ;; KPI cards, 15-family breakdown table, and full line-by-line annotated source code.
+  (def pit-summary-to-html ((target str) (src str) (sum ty/PitSummary)
+                            (outs (pvec ty/MutantOutcome)) (meta ty/PitRunMeta) (cache-hits i64)) -> str
+    (let* ((on (pvec-len outs))
+           (sorted-outs (rp/msort-outcomes outs 0 on))
+           (kc (rp/collect-kind-counts outs))
+           (esc-target (html-esc target))
+           (passed (and (ty/pitsummary-meets-threshold sum) (not (rp/pit-all-unviable? sum))))
+           (status-pill (if passed
+                          "<span class=\"pill ok\">PASS</span>"
+                          "<span class=\"pill bad\">FAIL</span>"))
+           (base-card
+             (if (ty/pitrunmeta-has-baseline meta)
+               (let* ((dbps (fx- (ty/pitsummary-score-bps sum) (ty/pitrunmeta-prev-score-bps meta)))
+                      (sign (if (fx>= dbps 0) "+" ""))
+                      (bcls (if (ty/pitrunmeta-baseline-passed meta) "ok" "bad"))
+                      (btxt (if (ty/pitrunmeta-baseline-passed meta) "PASS" "REGRESSION")))
+                 (cat "<div class=\"kpi\"><div class=\"l\">Baseline Delta</div><div class=\"v "
+                      bcls "\">" sign (number-to-string dbps) " bps</div><div class=\"mut\">"
+                      (html-esc (ty/pitrunmeta-baseline-path meta)) " (" btxt ")</div></div>"))
+               "<div class=\"kpi\"><div class=\"l\">Baseline Delta</div><div class=\"v mut\">&mdash;</div></div>"))
+           (hdr (cat "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+                     "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+                     "<title>alien-pit: " esc-target "</title>" (html-css) "</head><body>"
+                     "<h1>alien-pit Mutation Report " status-pill "</h1>"
+                     "<p class=\"sub\">" esc-target " &middot; threshold "
+                     (number-to-string (ty/pitrunmeta-threshold-bps meta)) " bps &middot; suppressed "
+                     (number-to-string (ty/pitrunmeta-suppressed meta)) "</p>"
+                     "<div class=\"kpis\">"
+                     "<div class=\"kpi\"><div class=\"l\">Mutation Score</div><div class=\"v "
+                     (if passed "ok" "bad") "\">" (df/fmt-bps (ty/pitsummary-score-bps sum)) "%</div></div>"
+                     "<div class=\"kpi\"><div class=\"l\">Killed</div><div class=\"v ok\">"
+                     (number-to-string (ty/pitsummary-killed sum)) "</div></div>"
+                     "<div class=\"kpi\"><div class=\"l\">Timeout</div><div class=\"v warn\">"
+                     (number-to-string (ty/pitsummary-timeout sum)) "</div></div>"
+                     "<div class=\"kpi\"><div class=\"l\">Survived</div><div class=\"v bad\">"
+                     (number-to-string (ty/pitsummary-survived sum)) "</div></div>"
+                     "<div class=\"kpi\"><div class=\"l\">Unviable</div><div class=\"v mut\">"
+                     (number-to-string (ty/pitsummary-unviable sum)) "</div></div>"
+                     "<div class=\"kpi\"><div class=\"l\">Cache Hits</div><div class=\"v\">"
+                     (number-to-string cache-hits) "</div></div>"
+                     "<div class=\"kpi\"><div class=\"l\">Elapsed</div><div class=\"v\">"
+                     (number-to-string (ty/pitrunmeta-elapsed-ms meta)) " ms</div></div>"
+                     base-card "</div>"
+                     "<h2>Mutator Family Breakdown (15 Families)</h2>"
+                     "<table><thead><tr><th>Family</th><th>Total</th><th>Killed</th><th>Timeout</th><th>Survived</th><th>Unviable</th><th>Score</th></tr></thead><tbody>"
+                     (html-kind-row kc (ty/PIT-KIND-BOUNDARY))
+                     (html-kind-row kc (ty/PIT-KIND-COND-NEG))
+                     (html-kind-row kc (ty/PIT-KIND-ARITH))
+                     (html-kind-row kc (ty/PIT-KIND-BITWISE))
+                     (html-kind-row kc (ty/PIT-KIND-BOOL-CONST))
+                     (html-kind-row kc (ty/PIT-KIND-BRANCH))
+                     (html-kind-row kc (ty/PIT-KIND-EQ-NEG))
+                     (html-kind-row kc (ty/PIT-KIND-CONST-NUM))
+                     (html-kind-row kc (ty/PIT-KIND-RETURN-VAL))
+                     (html-kind-row kc (ty/PIT-KIND-INCR-DECR))
+                     (html-kind-row kc (ty/PIT-KIND-NEGATE-ARITH))
+                     (html-kind-row kc (ty/PIT-KIND-ARG-SWAP))
+                     (html-kind-row kc (ty/PIT-KIND-STR-CONST))
+                     (html-kind-row kc (ty/PIT-KIND-FLOAT-CONST))
+                     (html-kind-row kc (ty/PIT-KIND-COND-DROP))
+                     "</tbody></table>"
+                     "<h2>Annotated Source</h2><table class=\"src\"><tbody>\n"))
+           ((sb0 !strbuf) (strbuf-new (len src)))
+           ((sb1 !strbuf) (strbuf-push-str! sb0 hdr)))
+      (html-source-lines-loop src 0 (len src) 1 sorted-outs 0 on sb1)))
+
+  ;; ---- Strict XML Escaping, JUnit XML & Zero-CDN SVG Badge ----
+  (def- push-xml-esc-loop ((sb !strbuf) (s str) (i i64) (n i64)) -> !strbuf
+    (if (fx= i n)
+      sb
+      (let ((c (byte s i)))
+        (cond
+          ((fx= c 38) (push-xml-esc-loop (strbuf-push-str! sb "&amp;") s (fx+ i 1) n))
+          ((fx= c 60) (push-xml-esc-loop (strbuf-push-str! sb "&lt;") s (fx+ i 1) n))
+          ((fx= c 62) (push-xml-esc-loop (strbuf-push-str! sb "&gt;") s (fx+ i 1) n))
+          ((fx= c 34) (push-xml-esc-loop (strbuf-push-str! sb "&quot;") s (fx+ i 1) n))
+          ((fx= c 39) (push-xml-esc-loop (strbuf-push-str! sb "&apos;") s (fx+ i 1) n))
+          ((and (fx< c 32) (not (or (fx= c 9) (fx= c 10) (fx= c 13))))
+           (push-xml-esc-loop sb s (fx+ i 1) n))
+          (t (push-xml-esc-loop (strbuf-push-byte! sb c) s (fx+ i 1) n))))))
+
+  (def- xml-esc ((s str)) -> str
+    (let* ((n (len s))
+           ((sb0 !strbuf) (strbuf-new 64))
+           ((sb1 !strbuf) (push-xml-esc-loop sb0 s 0 n)))
+      (strbuf-to-str sb1)))
+
+  (def- fmt-ms-sec ((ms i64)) -> str
+    (let* ((safe (ty/clamp-nonneg ms))
+           (whole (fx/ safe 1000))
+           (frac (fxmod safe 1000))
+           (fstr (cond
+                   ((fx< frac 10) (cat "00" (number-to-string frac)))
+                   ((fx< frac 100) (cat "0" (number-to-string frac)))
+                   (t (number-to-string frac)))))
+      (cat (number-to-string whole) "." fstr)))
+
+  (def- junit-cases-loop ((outs (pvec ty/MutantOutcome)) (i i64) (n i64) (sb !strbuf)) -> str
+    (if (fx= i n)
+      (strbuf-to-str sb)
+      (let* ((mo (pvec-ref outs i))
+             (ms (ty/mutantoutcome-site mo))
+             (st (ty/mutantoutcome-status mo))
+             (cls (xml-esc (rp/safe-fn-name (ty/mutantsite-fn-name ms))))
+             (kname (ty/pit-kind-name (ty/mutantsite-kind ms)))
+             (tname (xml-esc (cat "#" (number-to-string (ty/mutantsite-id ms)) " " kname
+                                  " L" (number-to-string (ty/mutantsite-line ms)) ":"
+                                  (number-to-string (ty/mutantsite-col ms)) " "
+                                  (ty/mutantsite-orig ms) " -> " (ty/mutantsite-repl ms))))
+             (tm-s (fmt-ms-sec (ty/mutantoutcome-elapsed-ms mo)))
+             (tc (cond
+                   ((or (fx= st (ty/PIT-STATUS-SURVIVED)) (fx= st (ty/PIT-STATUS-NO-COVERAGE)))
+                    (let* ((ft (if (fx= st (ty/PIT-STATUS-NO-COVERAGE)) "NO_COVERAGE" "MUTANT_SURVIVED"))
+                           (msg (xml-esc (cat ft ": " (mut/pit-suggest-assert ms)))))
+                      (cat "<testcase classname=\"" cls "\" name=\"" tname "\" time=\"" tm-s
+                           "\"><failure type=\"" ft "\" message=\"" msg "\">" msg "</failure></testcase>\n")))
+                   ((or (fx= st (ty/PIT-STATUS-UNVIABLE)) (fx= st (ty/PIT-STATUS-EQUIVALENT)))
+                    (cat "<testcase classname=\"" cls "\" name=\"" tname "\" time=\"" tm-s
+                         "\"><skipped message=\"" (ty/pit-status-name st) "\"/></testcase>\n"))
+                   (t
+                    (cat "<testcase classname=\"" cls "\" name=\"" tname "\" time=\"" tm-s "\"/>\n"))))
+             ((sb1 !strbuf) (strbuf-push-str! sb tc)))
+        (junit-cases-loop outs (fx+ i 1) n sb1))))
+
+  ;; Emits valid JUnit XML report with strict XML escaping for CI test-result ingestion.
+  (def pit-summary-to-junit ((target str) (sum ty/PitSummary) (outs (pvec ty/MutantOutcome))) -> str
+    (let* ((tests (ty/pitsummary-total sum))
+           (failures (ty/pitsummary-survived sum))
+           (skipped (fx+ (ty/pitsummary-unviable sum) (ty/pitsummary-equivalent sum)))
+           (esc-t (xml-esc target))
+           (hdr (cat "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                     "<testsuites name=\"alien-pit\" tests=\"" (number-to-string tests)
+                     "\" failures=\"" (number-to-string failures)
+                     "\" errors=\"0\" time=\"0.000\">\n"
+                     "<testsuite name=\"" esc-t "\" tests=\"" (number-to-string tests)
+                     "\" failures=\"" (number-to-string failures)
+                     "\" errors=\"0\" skipped=\"" (number-to-string skipped) "\">\n"))
+           ((sb0 !strbuf) (strbuf-new 512))
+           ((sb1 !strbuf) (strbuf-push-str! sb0 hdr))
+           (cases (junit-cases-loop outs 0 (pvec-len outs) sb1)))
+      (cat cases "</testsuite>\n</testsuites>\n")))
+
+  ;; Emits a crisp zero-CDN shields.io-style SVG badge colored green (>=80%), yellow (60-79%), red (<60%).
+  (def pit-summary-to-badge-svg ((score-bps i64) (label str)) -> str
+    (let* ((b0 (ty/clamp-nonneg score-bps))
+           (bps (if (fx> b0 9999) 10000 b0))
+           (lbl (if (fx> (len label) 0) label "mutation"))
+           (val (cat (df/fmt-bps bps) "%"))
+           (esc-lbl (xml-esc lbl))
+           (esc-val (xml-esc val))
+           (color (cond
+                    ((fx>= bps 8000) "#4c1")
+                    ((fx>= bps 6000) "#dfb317")
+                    (t "#e05d44")))
+           (lw (if (fx< (len lbl) 4) 40 (fx+ (fx* (len lbl) 7) 16)))
+           (vw (fx+ (fx* (len val) 7) 16))
+           (tw (fx+ lw vw))
+           (lx (fx* lw 5))
+           (vx (fx* (fx+ lw (fxshr vw 1)) 10))
+           (lw-s (number-to-string lw))
+           (vw-s (number-to-string vw))
+           (tw-s (number-to-string tw))
+           (lx-s (number-to-string lx))
+           (vx-s (number-to-string vx))
+           (ltext-len (number-to-string (fx* (fx- lw 14) 10)))
+           (vtext-len (number-to-string (fx* (fx- vw 14) 10))))
+      (cat "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"" tw-s "\" height=\"20\" role=\"img\" aria-label=\""
+           esc-lbl ": " esc-val "\"><title>" esc-lbl ": " esc-val "</title>"
+           "<clipPath id=\"r\"><rect width=\"" tw-s "\" height=\"20\" rx=\"3\" fill=\"#fff\"/></clipPath>"
+           "<g clip-path=\"url(#r)\"><rect width=\"" lw-s "\" height=\"20\" fill=\"#555\"/>"
+           "<rect x=\"" lw-s "\" width=\"" vw-s "\" height=\"20\" fill=\"" color "\"/></g>"
+           "<g fill=\"#fff\" text-anchor=\"middle\" font-family=\"Verdana,Geneva,DejaVu Sans,sans-serif\" text-rendering=\"geometricPrecision\" font-size=\"110\">"
+           "<text aria-hidden=\"true\" x=\"" lx-s "\" y=\"150\" fill=\"#010101\" fill-opacity=\".3\" transform=\"scale(.1)\" textLength=\"" ltext-len "\">" esc-lbl "</text>"
+           "<text x=\"" lx-s "\" y=\"140\" transform=\"scale(.1)\" fill=\"#fff\" textLength=\"" ltext-len "\">" esc-lbl "</text>"
+           "<text aria-hidden=\"true\" x=\"" vx-s "\" y=\"150\" fill=\"#010101\" fill-opacity=\".3\" transform=\"scale(.1)\" textLength=\"" vtext-len "\">" esc-val "</text>"
+           "<text x=\"" vx-s "\" y=\"140\" transform=\"scale(.1)\" fill=\"#fff\" textLength=\"" vtext-len "\">" esc-val "</text>"
+           "</g></svg>")))
+
+  ;; ---- A17 / A22: LCOV, Triage Ranking, PR Comment & Report Diff ----
+  (def- strip-ctl ((s str)) -> str
+    (let* ((n (len s))
+           ((sb !strbuf) (strbuf-new n)))
+      (strip-ctl-loop s 0 n sb)))
+
+  (def- strip-ctl-loop ((s str) (i i64) (n i64) (sb !strbuf)) -> str
+    (if (fx= i n)
+      (strbuf-to-str sb)
+      (let ((c (byte s i)))
+        (if (or (fx< c 32) (fx= c 127))
+          (strip-ctl-loop s (fx+ i 1) n sb)
+          (strip-ctl-loop s (fx+ i 1) n (strbuf-push-byte! sb c))))))
+
+  (def- filter-viable-outcomes ((outs (pvec ty/MutantOutcome)) (i i64) (n i64)
+                                (acc (pvec ty/MutantOutcome))) -> (pvec ty/MutantOutcome)
+    (if (fx= i n)
+      acc
+      (let* ((mo (pvec-ref outs i))
+             (st (ty/mutantoutcome-status mo)))
+        (if (or (fx= st (ty/PIT-STATUS-KILLED))
+                (fx= st (ty/PIT-STATUS-TIMEOUT))
+                (fx= st (ty/PIT-STATUS-SURVIVED))
+                (fx= st (ty/PIT-STATUS-NO-COVERAGE)))
+          (filter-viable-outcomes outs (fx+ i 1) n (pvec-push acc mo))
+          (filter-viable-outcomes outs (fx+ i 1) n acc)))))
+
+  (def- lcov-lines-loop ((sorted (pvec ty/MutantOutcome)) (i i64) (n i64)
+                         (lf i64) (lh i64) (sb !strbuf)) -> (tuple str i64 i64)
+    (if (fx= i n)
+      (vec (strbuf-to-str sb) lf lh)
+      (let* ((ln (ty/mutantsite-line (ty/mutantoutcome-site (pvec-ref sorted i))))
+             (grp (lcov-scan-line sorted i n ln t))
+             (next-i (car grp))
+             (hit (if (cdr grp) 1 0))
+             (row (cat "DA:" (number-to-string ln) "," (if (fx= hit 1) "1" "0") "\n"))
+             ((sb1 !strbuf) (strbuf-push-str! sb row)))
+        (lcov-lines-loop sorted next-i n (fx+ lf 1) (fx+ lh hit) sb1))))
+
+  (def- lcov-scan-line ((sorted (pvec ty/MutantOutcome)) (i i64) (n i64)
+                        (ln i64) (all-caught bool)) -> (pair i64 bool)
+    (if (or (fx= i n)
+            (not (fx= (ty/mutantsite-line (ty/mutantoutcome-site (pvec-ref sorted i))) ln)))
+      (cons i all-caught)
+      (let* ((st (ty/mutantoutcome-status (pvec-ref sorted i)))
+             (caught (or (fx= st (ty/PIT-STATUS-KILLED)) (fx= st (ty/PIT-STATUS-TIMEOUT)))))
+        (lcov-scan-line sorted (fx+ i 1) n ln (and all-caught caught)))))
+
+  ;; Emits standard LCOV mutation-coverage output (sorted unique lines; 1 iff all viable
+  ;; mutants on the line were killed/timeout, else 0).
+  (def pit-summary-to-lcov ((target str) (outs (pvec ty/MutantOutcome))) -> str
+    (let* ((viable (filter-viable-outcomes outs 0 (pvec-len outs) (pvec-empty)))
+           (vn (pvec-len viable))
+           (sorted (rp/msort-outcomes viable 0 vn))
+           ((sb0 !strbuf) (strbuf-new 256))
+           (res (lcov-lines-loop sorted 0 vn 0 0 sb0)))
+      (cat "TN:alien-pit\nSF:" (strip-ctl target) "\n"
+           (at res 0)
+           "LF:" (number-to-string (at res 1)) "\n"
+           "LH:" (number-to-string (at res 2)) "\nend_of_record\n")))
+
+  ;; Shared priority ranking for actionable (`NO_COVERAGE` + `SURVIVED`) outcomes.
+  ;; Tier 1 = NO_COVERAGE, Tier 2 = cond_neg/boundary/eq_neg/return_val/branch, Tier 3 = rest.
+  (def- triage-tier ((mo ty/MutantOutcome)) -> i64
+    (if (fx= (ty/mutantoutcome-status mo) (ty/PIT-STATUS-NO-COVERAGE))
+      1
+      (let ((k (ty/mutantsite-kind (ty/mutantoutcome-site mo))))
+        (if (or (fx= k (ty/PIT-KIND-COND-NEG))
+                (fx= k (ty/PIT-KIND-BOUNDARY))
+                (fx= k (ty/PIT-KIND-EQ-NEG))
+                (fx= k (ty/PIT-KIND-RETURN-VAL))
+                (fx= k (ty/PIT-KIND-BRANCH)))
+          2
+          3))))
+
+  (def- triage-priority-label ((tier i64)) -> str
+    (cond
+      ((fx= tier 1) "P0")
+      ((fx= tier 2) "P1")
+      (t "P2")))
+
+  (def- triage-before? ((a ty/MutantOutcome) (b ty/MutantOutcome)) -> bool
+    (let ((ta (triage-tier a))
+          (tb (triage-tier b)))
+      (cond
+        ((fx< ta tb) t)
+        ((fx> ta tb) nil)
+        (t (rp/outcome-before? a b)))))
+
+  (def- merge-triage-loop ((a (pvec ty/MutantOutcome)) (b (pvec ty/MutantOutcome))
+                           (ia i64) (ib i64) (na i64) (nb i64)
+                           (acc (pvec ty/MutantOutcome))) -> (pvec ty/MutantOutcome)
+    (cond
+      ((fx= ia na)
+       (if (fx= ib nb)
+         acc
+         (merge-triage-loop a b ia (fx+ ib 1) na nb (pvec-push acc (pvec-ref b ib)))))
+      ((fx= ib nb)
+       (merge-triage-loop a b (fx+ ia 1) ib na nb (pvec-push acc (pvec-ref a ia))))
+      ((triage-before? (pvec-ref a ia) (pvec-ref b ib))
+       (merge-triage-loop a b (fx+ ia 1) ib na nb (pvec-push acc (pvec-ref a ia))))
+      (t
+       (merge-triage-loop a b ia (fx+ ib 1) na nb (pvec-push acc (pvec-ref b ib))))))
+
+  (def- msort-triage ((xs (pvec ty/MutantOutcome)) (lo i64) (hi i64)) -> (pvec ty/MutantOutcome)
+    (let ((seg (fx- hi lo)))
+      (cond
+        ((fx= seg 0) (pvec-empty))
+        ((fx= seg 1) (pvec-push (pvec-empty) (pvec-ref xs lo)))
+        (t
+         (let* ((mid (fx+ lo (fxshr seg 1)))
+                (l (msort-triage xs lo mid))
+                (r (msort-triage xs mid hi)))
+           (merge-triage-loop l r 0 0 (pvec-len l) (pvec-len r) (pvec-empty)))))))
+
+  (def- filter-actionable-outcomes ((outs (pvec ty/MutantOutcome)) (i i64) (n i64)
+                                    (acc (pvec ty/MutantOutcome))) -> (pvec ty/MutantOutcome)
+    (if (fx= i n)
+      acc
+      (let* ((mo (pvec-ref outs i))
+             (st (ty/mutantoutcome-status mo)))
+        (if (or (fx= st (ty/PIT-STATUS-SURVIVED)) (fx= st (ty/PIT-STATUS-NO-COVERAGE)))
+          (filter-actionable-outcomes outs (fx+ i 1) n (pvec-push acc mo))
+          (filter-actionable-outcomes outs (fx+ i 1) n acc)))))
+
+  (def- rank-actionable-outcomes ((outs (pvec ty/MutantOutcome))) -> (pvec ty/MutantOutcome)
+    (let ((raw (filter-actionable-outcomes outs 0 (pvec-len outs) (pvec-empty))))
+      (msort-triage raw 0 (pvec-len raw))))
+
+  (def- triage-json-loop ((src str) (ranked (pvec ty/MutantOutcome)) (i i64) (lim i64)
+                          (sb !strbuf)) -> str
+    (if (fx= i lim)
+      (strbuf-to-str (strbuf-push-str! sb "]}"))
+      (let* ((mo (pvec-ref ranked i))
+             (ms (ty/mutantoutcome-site mo))
+             (tier (triage-tier mo))
+             (sline (ty/pit-extract-source-line src (ty/mutantsite-start ms) 240))
+             (row (cat "{\"rank\":" (number-to-string (fx+ i 1))
+                       ",\"id\":" (number-to-string (ty/mutantsite-id ms))
+                       ",\"priority\":" (df/json-quote (triage-priority-label tier))
+                       ",\"status\":" (df/json-quote (ty/pit-status-name (ty/mutantoutcome-status mo)))
+                       ",\"kind\":" (df/json-quote (ty/pit-kind-name (ty/mutantsite-kind ms)))
+                       ",\"fn\":" (df/json-quote (ty/mutantsite-fn-name ms))
+                       ",\"line\":" (number-to-string (ty/mutantsite-line ms))
+                       ",\"col\":" (number-to-string (ty/mutantsite-col ms))
+                       ",\"orig\":" (df/json-quote (ty/mutantsite-orig ms))
+                       ",\"repl\":" (df/json-quote (ty/mutantsite-repl ms))
+                       ",\"source_line\":" (df/json-quote sline)
+                       ",\"repro_hint\":" (df/json-quote (rp/repro-hint-for ms))
+                       ",\"suggested_assert\":" (df/json-quote (mut/pit-suggest-assert ms)) "}"))
+             ((sb1 !strbuf) (if (fx> i 0) (strbuf-push-byte! sb 44) sb))
+             ((sb2 !strbuf) (strbuf-push-str! sb1 row)))
+        (triage-json-loop src ranked (fx+ i 1) lim sb2))))
+
+  ;; Ranks surviving and NO_COVERAGE mutants by remediation priority (P0=NO_COVERAGE,
+  ;; P1=cond_neg/boundary/eq_neg/return_val/branch, P2=rest). `limit <= 0` emits all items.
+  (def pit-triage-json ((target str) (src str) (outs (pvec ty/MutantOutcome)) (limit i64)) -> str
+    (let* ((ranked (rank-actionable-outcomes outs))
+           (tot (pvec-len ranked))
+           (lim (if (fx> limit 0) (fx- limit (ty/clamp-nonneg (fx- limit tot))) tot))
+           (hdr (cat "{\"target\":" (df/json-quote target)
+                     ",\"total_actionable\":" (number-to-string tot)
+                     ",\"items\":["))
+           ((sb0 !strbuf) (strbuf-new 512))
+           ((sb1 !strbuf) (strbuf-push-str! sb0 hdr)))
+      (triage-json-loop src ranked 0 lim sb1)))
+
+  (def- pr-comment-rows-loop ((ranked (pvec ty/MutantOutcome)) (i i64) (lim i64) (sb !strbuf)) -> str
+    (if (fx= i lim)
+      (strbuf-to-str sb)
+      (let* ((mo (pvec-ref ranked i))
+             (ms (ty/mutantoutcome-site mo))
+             (row (cat "| " (number-to-string (fx+ i 1))
+                       " | #" (number-to-string (ty/mutantsite-id ms))
+                       " | `" (ty/pit-status-name (ty/mutantoutcome-status mo)) "`"
+                       " | `" (ty/pit-kind-name (ty/mutantsite-kind ms)) "`"
+                       " | `" (df/md-clean-cell (ty/mutantsite-fn-name ms)) "`"
+                       " | L" (number-to-string (ty/mutantsite-line ms)) ":" (number-to-string (ty/mutantsite-col ms))
+                       " | `" (df/md-clean-cell (ty/mutantsite-orig ms)) "` -> `" (df/md-clean-cell (ty/mutantsite-repl ms)) "`"
+                       " | `" (rp/repro-hint-for ms) "` |\n"))
+             ((sb1 !strbuf) (strbuf-push-str! sb row)))
+        (pr-comment-rows-loop ranked (fx+ i 1) lim sb1))))
+
+  ;; Emits a concise, zero-CDN GitHub PR Markdown comment with score badge, baseline delta,
+  ;; v3 metrics, and sanitized top-10 actionable survivor table.
+  (def pit-summary-to-pr-comment ((target str) (sum ty/PitSummary) (outs (pvec ty/MutantOutcome))
+                                  (meta ty/PitMetaV3) (delta-bps i64) (has-baseline bool)) -> str
+    (let* ((on (pvec-len outs))
+           (nc (rp/count-no-cov-loop outs 0 on 0))
+           (surv-only (ty/clamp-nonneg (fx- (ty/pitsummary-survived sum) nc)))
+           (eq-p (ty/clamp-nonneg (ty/pitmetav3-equivalent-pruned meta)))
+           (chits (ty/clamp-nonneg (ty/pitmetav3-hist-hits meta)))
+           (passed (and (ty/pitsummary-meets-threshold sum) (not (rp/pit-all-unviable? sum))))
+           (badge (if passed "PASS" "FAIL"))
+           (delta-s (if has-baseline
+                      (cat (if (fx>= delta-bps 0) "+" "") (number-to-string delta-bps) " bps")
+                      "n/a"))
+           (hdr (cat "### alien-pit Mutation Report: `" (df/md-clean-cell target) "`\n\n"
+                     "> **" badge "** | Mutation Score: **" (df/fmt-bps (ty/pitsummary-score-bps sum))
+                     "%** (`" (number-to-string (ty/pitsummary-score-bps sum)) " bps`) | Delta: `"
+                     delta-s "`\n\n"
+                     "| Total | Killed | Timeout | Survived | NO_COVERAGE | equivalent_pruned | cache_hits |\n"
+                     "|---:|---:|---:|---:|---:|---:|---:|\n"
+                     "| " (number-to-string (ty/pitsummary-total sum))
+                     " | " (number-to-string (ty/pitsummary-killed sum))
+                     " | " (number-to-string (ty/pitsummary-timeout sum))
+                     " | " (number-to-string surv-only)
+                     " | " (number-to-string nc)
+                     " | " (number-to-string eq-p)
+                     " | " (number-to-string chits) " |\n"))
+           (ranked (rank-actionable-outcomes outs))
+           (act-n (pvec-len ranked)))
+      (cond
+        ((rp/pit-all-unviable? sum)
+         (cat hdr "\nWARNING: 100% of mutants were unviable/equivalent (fail-closed FAIL).\n"))
+        ((fx= act-n 0)
+         (cat hdr "\nAll viable mutants killed (0 survivors).\n"))
+        (t
+         (let* ((lim (if (fx> act-n 9) 10 act-n))
+                (thdr "\n#### Top Survivors\n\n| # | ID | Status | Family | Function | Location | Mutation | Repro |\n|---:|---:|---|---|---|---|---|---|\n")
+                ((sb0 !strbuf) (strbuf-new 512))
+                ((sb1 !strbuf) (strbuf-push-str! sb0 thdr))
+                (rows (pr-comment-rows-loop ranked 0 lim sb1))
+                (ftr (if (fx> act-n 10)
+                       (cat "\n_Showing top 10 of " (number-to-string act-n) " actionable survivors._\n")
+                       "")))
+           (cat hdr rows ftr)))))))

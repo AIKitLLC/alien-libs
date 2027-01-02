@@ -186,6 +186,20 @@
       "manifest_sha256": "69209b70e38bda92b1c0e71f095dfcdaccf16f4787fed0496f689e71b84b6c93"
     },
     {
+      "folder": "pitcore",
+      "name": "alien-pitcore",
+      "version": "0.1.0",
+      "alien_abi_min": "0.1.1",
+      "alien_abi_max": "0.2.0",
+      "caps": "none",
+      "pit_gated": true,
+      "alien_pit_bps": 10000,
+      "unviable": 0,
+      "source_repo": "AIKitLLC/alien-libs",
+      "summary": "Pure-Alien PITest-style mutation testing engine core (9 zero-external-import leaf modules + Stryker-class hotspot/K-run gate)",
+      "manifest_sha256": "cfc85da598e924e8f64e9465888ddf983d6e2f35677f283de3b1cf72fafea8c1"
+    },
+    {
       "folder": "pose14",
       "name": "alien-pose14",
       "version": "0.1.0",

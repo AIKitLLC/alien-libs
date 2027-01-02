@@ -1,0 +1,1078 @@
+;;; lib/pitcore/report.aln -- Mutation scoring, JSON v1/v2/v3, Markdown v1/v2, SARIF 2.1.0, per-function breakdown, and directory hotspots.
+;;; Strictly --caps none --strict-types (zero stdlib or external package imports).
+
+(module pitcore.report
+  (import pitcore.types :as ty)
+  (import pitcore.diff :as df)
+  (import pitcore.mutators :as mut)
+  (export
+    pit-score-outcomes pit-all-unviable? pit-unviable-rate-bps pit-baseline-check
+    pit-sites-to-json pit-equivalents-to-json pit-summary-to-json pit-summary-to-markdown
+    pit-summary-to-sarif repro-hint-for collect-kind-counts pit-summary-to-json-v2
+    pit-summary-to-markdown-v2 pit-summary-to-sarif-v2 pit-make-file-scan pit-dir-scan-to-json
+    pit-dir-scan-to-text outcome-before? msort-outcomes pit-compute-test-strength-bps
+    pit-compute-effective-score-bps safe-fn-name pit-per-function-json count-no-cov-loop
+    pit-summary-to-json-v3)
+
+  ;; ------------------------------------------------------------------
+  ;; Phase 7: Scoring, Unviable Guard, Source Context & Baseline Parser
+  ;; ------------------------------------------------------------------
+  (def- score-loop ((outs (pvec ty/MutantOutcome)) (i i64) (n i64)
+                    (k i64) (s i64) (tm i64) (uv i64) (eq i64)) -> (tuple i64 i64 i64 i64 i64)
+    (if (fx= i n)
+      (vec k s tm uv eq)
+      (let ((st (ty/mutantoutcome-status (pvec-ref outs i))))
+        (cond
+          ((fx= st (ty/PIT-STATUS-KILLED)) (score-loop outs (fx+ i 1) n (fx+ k 1) s tm uv eq))
+          ((or (fx= st (ty/PIT-STATUS-SURVIVED)) (fx= st (ty/PIT-STATUS-NO-COVERAGE)))
+           (score-loop outs (fx+ i 1) n k (fx+ s 1) tm uv eq))
+          ((fx= st (ty/PIT-STATUS-TIMEOUT)) (score-loop outs (fx+ i 1) n k s (fx+ tm 1) uv eq))
+          ((fx= st (ty/PIT-STATUS-UNVIABLE)) (score-loop outs (fx+ i 1) n k s tm (fx+ uv 1) eq))
+          ((fx= st (ty/PIT-STATUS-EQUIVALENT)) (score-loop outs (fx+ i 1) n k s tm uv (fx+ eq 1)))
+          (t (score-loop outs (fx+ i 1) n k s tm (fx+ uv 1) eq))))))
+
+  ;; Computes PITest Mutation Score in basis points (0..10000; 10000 = 100.00%).
+  ;; TIMEOUT counts as KILLED. Denominator = killed + timeout + survived.
+  ;; Fail-closed: when total > 0 and denom == 0 (100% unviable/equivalent), score-bps = 0
+  ;; and meets-threshold = nil (NEVER fakes 100.00% PASS!). Empty total == 0 stays 10000.
+  (def pit-score-outcomes ((outs (pvec ty/MutantOutcome)) (min-score-bps i64)) -> ty/PitSummary
+    (let* ((n (pvec-len outs))
+           (cnt (score-loop outs 0 n 0 0 0 0 0))
+           (k (at cnt 0))
+           (s (at cnt 1))
+           (tm (at cnt 2))
+           (uv (at cnt 3))
+           (eq (at cnt 4))
+           (caught (fx+ k tm))
+           (denom (fx+ caught s))
+           (bps (if (fx= n 0) 10000 (ty/calc-bps caught denom)))
+           (ok (cond
+                 ((fx= n 0) (fx>= bps min-score-bps))
+                 ((fx= denom 0) nil)
+                 (t (fx>= bps min-score-bps)))))
+      (ty/make-pitsummary n k s tm uv eq bps ok)))
+
+  ;; True iff total > 0 and 0 viable outcomes exist (100% unviable/equivalent fail-closed guard).
+  (def pit-all-unviable? ((sum ty/PitSummary)) -> bool
+    (let ((viable (fx+ (fx+ (ty/pitsummary-killed sum) (ty/pitsummary-timeout sum))
+                       (ty/pitsummary-survived sum))))
+      (and (fx> (ty/pitsummary-total sum) 0) (fx<= viable 0))))
+
+  ;; Returns unviable percentage in basis points (0..10000).
+  (def pit-unviable-rate-bps ((sum ty/PitSummary)) -> i64
+    (ty/calc-bps (ty/pitsummary-unviable sum) (ty/pitsummary-total sum)))
+
+  ;; True iff current `sum` satisfies baseline ratchet within `max-drop-bps` (and is not all-unviable).
+  (def pit-baseline-check ((sum ty/PitSummary) (base ty/PitBaseline) (max-drop-bps i64)) -> bool
+    (cond
+      ((pit-all-unviable? sum) nil)
+      ((not (ty/pitbaseline-valid base)) t)
+      (t (fx>= (ty/pitsummary-score-bps sum) (fx- (ty/pitbaseline-score-bps base) max-drop-bps)))))
+
+  (def- push-site-json ((sb !strbuf) (ms ty/MutantSite)) -> !strbuf
+    (let* (((sb1 !strbuf) (strbuf-push-str! sb "{\"id\":"))
+           ((sb2 !strbuf) (df/push-str-i64 sb1 (ty/mutantsite-id ms)))
+           ((sb3 !strbuf) (strbuf-push-str! sb2 ",\"kind\":"))
+           ((sb4 !strbuf) (df/push-json-quoted sb3 (ty/pit-kind-name (ty/mutantsite-kind ms))))
+           ((sb5 !strbuf) (strbuf-push-str! sb4 ",\"line\":"))
+           ((sb6 !strbuf) (df/push-str-i64 sb5 (ty/mutantsite-line ms)))
+           ((sb7 !strbuf) (strbuf-push-str! sb6 ",\"col\":"))
+           ((sb8 !strbuf) (df/push-str-i64 sb7 (ty/mutantsite-col ms)))
+           ((sb9 !strbuf) (strbuf-push-str! sb8 ",\"start\":"))
+           ((sb10 !strbuf) (df/push-str-i64 sb9 (ty/mutantsite-start ms)))
+           ((sb11 !strbuf) (strbuf-push-str! sb10 ",\"end\":"))
+           ((sb12 !strbuf) (df/push-str-i64 sb11 (ty/mutantsite-end ms)))
+           ((sb13 !strbuf) (strbuf-push-str! sb12 ",\"fn\":"))
+           ((sb14 !strbuf) (df/push-json-quoted sb13 (ty/mutantsite-fn-name ms)))
+           ((sb15 !strbuf) (strbuf-push-str! sb14 ",\"orig\":"))
+           ((sb16 !strbuf) (df/push-json-quoted sb15 (ty/mutantsite-orig ms)))
+           ((sb17 !strbuf) (strbuf-push-str! sb16 ",\"repl\":"))
+           ((sb18 !strbuf) (df/push-json-quoted sb17 (ty/mutantsite-repl ms))))
+      (strbuf-push-byte! sb18 125)))
+
+  (def- sites-json-loop ((sites (pvec ty/MutantSite)) (i i64) (n i64) (sb !strbuf)) -> str
+    (if (fx= i n)
+      (let (((sb1 !strbuf) (strbuf-push-byte! sb 93)))
+        (strbuf-to-str (strbuf-push-byte! sb1 125)))
+      (let* (((sb1 !strbuf) (if (fx> i 0) (strbuf-push-byte! sb 44) sb))
+             ((sb2 !strbuf) (push-site-json sb1 (pvec-ref sites i))))
+        (sites-json-loop sites (fx+ i 1) n sb2))))
+
+  ;; Serializes discovered MutantSites to deterministic JSON in a single streaming strbuf.
+  (def pit-sites-to-json ((sites (pvec ty/MutantSite))) -> str
+    (let* ((n (pvec-len sites))
+           ((sb0 !strbuf) (strbuf-new 256))
+           ((sb1 !strbuf) (strbuf-push-str! sb0 "{\"total\":"))
+           ((sb2 !strbuf) (df/push-str-i64 sb1 n))
+           ((sb3 !strbuf) (strbuf-push-str! sb2 ",\"mutants\":[")))
+      (sites-json-loop sites 0 n sb3)))
+
+  (def- push-equiv-json ((sb !strbuf) (src str) (ms ty/MutantSite)) -> !strbuf
+    (let* ((rsn (mut/pit-equivalent-reason src ms))
+           ((sb1 !strbuf) (strbuf-push-str! sb "{\"id\":"))
+           ((sb2 !strbuf) (df/push-str-i64 sb1 (ty/mutantsite-id ms)))
+           ((sb3 !strbuf) (strbuf-push-str! sb2 ",\"line\":"))
+           ((sb4 !strbuf) (df/push-str-i64 sb3 (ty/mutantsite-line ms)))
+           ((sb5 !strbuf) (strbuf-push-str! sb4 ",\"kind\":"))
+           ((sb6 !strbuf) (df/push-json-quoted sb5 (ty/pit-kind-name (ty/mutantsite-kind ms))))
+           ((sb7 !strbuf) (strbuf-push-str! sb6 ",\"fn\":"))
+           ((sb8 !strbuf) (df/push-json-quoted sb7 (ty/mutantsite-fn-name ms)))
+           ((sb9 !strbuf) (strbuf-push-str! sb8 ",\"orig\":"))
+           ((sb10 !strbuf) (df/push-json-quoted sb9 (ty/mutantsite-orig ms)))
+           ((sb11 !strbuf) (strbuf-push-str! sb10 ",\"repl\":"))
+           ((sb12 !strbuf) (df/push-json-quoted sb11 (ty/mutantsite-repl ms)))
+           ((sb13 !strbuf) (strbuf-push-str! sb12 ",\"reason\":"))
+           ((sb14 !strbuf) (df/push-json-quoted sb13 rsn)))
+      (strbuf-push-byte! sb14 125)))
+
+  (def- equivs-json-loop ((src str) (equivs (pvec ty/MutantSite)) (i i64) (n i64) (sb !strbuf)) -> str
+    (if (fx= i n)
+      (let (((sb1 !strbuf) (strbuf-push-byte! sb 93)))
+        (strbuf-to-str (strbuf-push-byte! sb1 125)))
+      (let* (((sb1 !strbuf) (if (fx> i 0) (strbuf-push-byte! sb 44) sb))
+             ((sb2 !strbuf) (push-equiv-json sb1 src (pvec-ref equivs i))))
+        (equivs-json-loop src equivs (fx+ i 1) n sb2))))
+
+  ;; Serializes equivalent mutants with their proof reason tags to deterministic JSON.
+  (def pit-equivalents-to-json ((src str) (equivs (pvec ty/MutantSite))) -> str
+    (let* ((n (pvec-len equivs))
+           ((sb0 !strbuf) (strbuf-new 256))
+           ((sb1 !strbuf) (strbuf-push-str! sb0 "{\"total\":"))
+           ((sb2 !strbuf) (df/push-str-i64 sb1 n))
+           ((sb3 !strbuf) (strbuf-push-str! sb2 ",\"equivalents\":[")))
+      (equivs-json-loop src equivs 0 n sb3)))
+
+  (def- survived-json-loop ((outs (pvec ty/MutantOutcome)) (i i64) (n i64)
+                            (emitted i64) (sb !strbuf)) -> str
+    (if (fx= i n)
+      (strbuf-to-str (strbuf-push-byte! sb 93))
+      (let ((mo (pvec-ref outs i)))
+        (if (fx= (ty/mutantoutcome-status mo) (ty/PIT-STATUS-SURVIVED))
+          (let* (((sb1 !strbuf) (if (fx> emitted 0) (strbuf-push-byte! sb 44) sb))
+                 ((sb2 !strbuf) (push-site-json sb1 (ty/mutantoutcome-site mo))))
+            (survived-json-loop outs (fx+ i 1) n (fx+ emitted 1) sb2))
+          (survived-json-loop outs (fx+ i 1) n emitted sb)))))
+
+  ;; Serializes PitSummary + survived mutants list to deterministic JSON (v1 compatible).
+  (def pit-summary-to-json ((target str) (sum ty/PitSummary) (outs (pvec ty/MutantOutcome))) -> str
+    (let* (((sb0 !strbuf) (strbuf-new 256))
+           ((sb1 !strbuf) (strbuf-push-byte! sb0 91))
+           (surv-arr (survived-json-loop outs 0 (pvec-len outs) 0 sb1)))
+      (cat "{\"target\":" (df/json-quote target)
+           ",\"total\":" (number-to-string (ty/pitsummary-total sum))
+           ",\"killed\":" (number-to-string (ty/pitsummary-killed sum))
+           ",\"timeout\":" (number-to-string (ty/pitsummary-timeout sum))
+           ",\"survived\":" (number-to-string (ty/pitsummary-survived sum))
+           ",\"unviable\":" (number-to-string (ty/pitsummary-unviable sum))
+           ",\"equivalent\":" (number-to-string (ty/pitsummary-equivalent sum))
+           ",\"mutation_score_pct\":" (df/fmt-bps (ty/pitsummary-score-bps sum))
+           ",\"meets_threshold\":" (if (ty/pitsummary-meets-threshold sum) "true" "false")
+           ",\"survived_mutants\":" surv-arr "}")))
+
+  (def- survived-md-loop ((outs (pvec ty/MutantOutcome)) (i i64) (n i64) (sb !strbuf)) -> str
+    (if (fx= i n)
+      (strbuf-to-str sb)
+      (let ((mo (pvec-ref outs i)))
+        (if (fx= (ty/mutantoutcome-status mo) (ty/PIT-STATUS-SURVIVED))
+          (let* ((ms (ty/mutantoutcome-site mo))
+                 (row (cat "| #" (number-to-string (ty/mutantsite-id ms))
+                           " | `" (df/md-clean-cell (ty/mutantsite-fn-name ms)) "`"
+                           " | L" (number-to-string (ty/mutantsite-line ms)) ":" (number-to-string (ty/mutantsite-col ms))
+                           " | `" (ty/pit-kind-name (ty/mutantsite-kind ms)) "`"
+                           " | `" (df/md-clean-cell (ty/mutantsite-orig ms)) "` -> `" (df/md-clean-cell (ty/mutantsite-repl ms)) "` |\n"))
+                 ((sb1 !strbuf) (strbuf-push-str! sb row)))
+            (survived-md-loop outs (fx+ i 1) n sb1))
+          (survived-md-loop outs (fx+ i 1) n sb)))))
+
+  ;; Serializes PitSummary + survived mutants table to Markdown (v1 compatible, sanitized cells).
+  (def pit-summary-to-markdown ((target str) (sum ty/PitSummary) (outs (pvec ty/MutantOutcome))) -> str
+    (let* ((hdr (cat "## Alien-PIT Mutation Report: `" (df/md-clean-cell target) "`\n\n"
+                     "- **Mutation Score**: **" (df/fmt-bps (ty/pitsummary-score-bps sum)) "%** ("
+                     (if (ty/pitsummary-meets-threshold sum) "PASS" "FAIL") ")\n"
+                     "- **Total**: " (number-to-string (ty/pitsummary-total sum))
+                     " | **Killed**: " (number-to-string (ty/pitsummary-killed sum))
+                     " | **Timeout**: " (number-to-string (ty/pitsummary-timeout sum))
+                     " | **Survived**: " (number-to-string (ty/pitsummary-survived sum))
+                     " | **Unviable**: " (number-to-string (ty/pitsummary-unviable sum)) "\n"))
+           (s-cnt (ty/pitsummary-survived sum)))
+      (cond
+        ((pit-all-unviable? sum)
+         (cat hdr "\nWARNING: 100% of mutants were unviable/equivalent (fail-closed FAIL).\n"))
+        ((fx= s-cnt 0)
+         (cat hdr "\nAll viable mutants killed (0 survivors).\n"))
+        (t
+         (let* (((sb0 !strbuf) (strbuf-new 256))
+                (tbl-hdr "\n### Survived Mutants\n\n| ID | Function | Location | Family | Mutation |\n|---|---|---|---|---|\n")
+                ((sb1 !strbuf) (strbuf-push-str! sb0 tbl-hdr))
+                (rows (survived-md-loop outs 0 (pvec-len outs) sb1)))
+           (cat hdr rows))))))
+
+  ;; SARIF 2.1.0 driver.rules array covering all 15 mutator families.
+  (def- sarif-driver-rules-json () -> str
+    (cat "["
+         "{\"id\":\"alien-pit/boundary\",\"name\":\"BoundaryMutation\",\"shortDescription\":{\"text\":\"Survived boundary comparison mutation\"},\"defaultConfiguration\":{\"level\":\"warning\"}},"
+         "{\"id\":\"alien-pit/cond_neg\",\"name\":\"ConditionalNegationMutation\",\"shortDescription\":{\"text\":\"Survived conditional negation or boolean combinator mutation\"},\"defaultConfiguration\":{\"level\":\"warning\"}},"
+         "{\"id\":\"alien-pit/arith\",\"name\":\"ArithmeticMutation\",\"shortDescription\":{\"text\":\"Survived arithmetic operator mutation\"},\"defaultConfiguration\":{\"level\":\"warning\"}},"
+         "{\"id\":\"alien-pit/bitwise\",\"name\":\"BitwiseMutation\",\"shortDescription\":{\"text\":\"Survived bitwise operator mutation\"},\"defaultConfiguration\":{\"level\":\"warning\"}},"
+         "{\"id\":\"alien-pit/bool_const\",\"name\":\"BooleanConstantMutation\",\"shortDescription\":{\"text\":\"Survived boolean constant mutation\"},\"defaultConfiguration\":{\"level\":\"warning\"}},"
+         "{\"id\":\"alien-pit/branch\",\"name\":\"BranchForceMutation\",\"shortDescription\":{\"text\":\"Survived branch condition force mutation\"},\"defaultConfiguration\":{\"level\":\"warning\"}},"
+         "{\"id\":\"alien-pit/eq_neg\",\"name\":\"EqualityNegationMutation\",\"shortDescription\":{\"text\":\"Survived equality or logical negation mutation\"},\"defaultConfiguration\":{\"level\":\"warning\"}},"
+         "{\"id\":\"alien-pit/const_num\",\"name\":\"NumericConstantMutation\",\"shortDescription\":{\"text\":\"Survived numeric constant literal mutation\"},\"defaultConfiguration\":{\"level\":\"warning\"}},"
+         "{\"id\":\"alien-pit/return_val\",\"name\":\"ReturnValueMutation\",\"shortDescription\":{\"text\":\"Survived function return value mutation\"},\"defaultConfiguration\":{\"level\":\"warning\"}},"
+         "{\"id\":\"alien-pit/incr_decr\",\"name\":\"IncrementDecrementMutation\",\"shortDescription\":{\"text\":\"Survived integer literal increment or decrement mutation\"},\"defaultConfiguration\":{\"level\":\"warning\"}},"
+         "{\"id\":\"alien-pit/negate_arith\",\"name\":\"NegateArithmeticMutation\",\"shortDescription\":{\"text\":\"Survived unary arithmetic negation removal mutation\"},\"defaultConfiguration\":{\"level\":\"warning\"}},"
+         "{\"id\":\"alien-pit/arg_swap\",\"name\":\"ArgumentSwapMutation\",\"shortDescription\":{\"text\":\"Survived non-commutative binary argument swap mutation\"},\"defaultConfiguration\":{\"level\":\"warning\"}},"
+         "{\"id\":\"alien-pit/str_const\",\"name\":\"StringConstantMutation\",\"shortDescription\":{\"text\":\"Survived string literal constant mutation\"},\"defaultConfiguration\":{\"level\":\"warning\"}},"
+         "{\"id\":\"alien-pit/float_const\",\"name\":\"FloatConstantMutation\",\"shortDescription\":{\"text\":\"Survived floating-point literal constant mutation\"},\"defaultConfiguration\":{\"level\":\"warning\"}},"
+         "{\"id\":\"alien-pit/cond_drop\",\"name\":\"CondClauseDropMutation\",\"shortDescription\":{\"text\":\"Survived cond clause elimination mutation\"},\"defaultConfiguration\":{\"level\":\"warning\"}}"
+         "]"))
+
+  (def- sarif-result-json ((target str) (ms ty/MutantSite)) -> str
+    (let* ((kname (ty/pit-kind-name (ty/mutantsite-kind ms)))
+           (msg (cat "Survived " kname " mutant #" (number-to-string (ty/mutantsite-id ms))
+                     " in " (ty/mutantsite-fn-name ms) ": `" (ty/mutantsite-orig ms)
+                     "` -> `" (ty/mutantsite-repl ms) "`")))
+      (cat "{\"ruleId\":" (df/json-quote (cat "alien-pit/" kname))
+           ",\"level\":\"warning\",\"message\":{\"text\":" (df/json-quote msg)
+           "},\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":"
+           (df/json-quote target)
+           "},\"region\":{\"startLine\":" (number-to-string (ty/mutantsite-line ms))
+           ",\"startColumn\":" (number-to-string (ty/mutantsite-col ms)) "}}}]}")))
+
+  (def- sarif-results-loop ((target str) (outs (pvec ty/MutantOutcome)) (i i64) (n i64)
+                            (emitted i64) (sb !strbuf)) -> str
+    (if (fx= i n)
+      (strbuf-to-str (strbuf-push-byte! sb 93))
+      (let ((mo (pvec-ref outs i)))
+        (if (fx= (ty/mutantoutcome-status mo) (ty/PIT-STATUS-SURVIVED))
+          (let* ((entry (sarif-result-json target (ty/mutantoutcome-site mo)))
+                 ((sb1 !strbuf) (if (fx> emitted 0) (strbuf-push-byte! sb 44) sb))
+                 ((sb2 !strbuf) (strbuf-push-str! sb1 entry)))
+            (sarif-results-loop target outs (fx+ i 1) n (fx+ emitted 1) sb2))
+          (sarif-results-loop target outs (fx+ i 1) n emitted sb)))))
+
+  ;; Serializes survived mutants to SARIF 2.1.0 with full tool.driver.rules (v1 compatible).
+  (def pit-summary-to-sarif ((target str) (sum ty/PitSummary) (outs (pvec ty/MutantOutcome))) -> str
+    (let* (((sb0 !strbuf) (strbuf-new 256))
+           ((sb1 !strbuf) (strbuf-push-byte! sb0 91))
+           (results (sarif-results-loop target outs 0 (pvec-len outs) 0 sb1)))
+      (cat "{\"$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\",\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"alien-pit\",\"version\":\"2.0.0\",\"informationUri\":\"https://github.com/AIKitLLC/alien-pit\",\"rules\":"
+           (sarif-driver-rules-json)
+           "}},\"properties\":{\"mutationScorePct\":"
+           (df/fmt-bps (ty/pitsummary-score-bps sum))
+           ",\"killed\":" (number-to-string (ty/pitsummary-killed sum))
+           ",\"timeout\":" (number-to-string (ty/pitsummary-timeout sum))
+           ",\"survived\":" (number-to-string (ty/pitsummary-survived sum))
+           "},\"results\":" results "}]}")))
+
+  ;; ------------------------------------------------------------------
+  ;; Phase 9: Agentic DX v2 Reports & Directory Hotspot Ranking
+  ;; ------------------------------------------------------------------
+  (def repro-hint-for ((ms ty/MutantSite)) -> str
+    (cat "--lines " (number-to-string (ty/mutantsite-line ms))
+         " --kinds " (ty/pit-kind-name (ty/mutantsite-kind ms))))
+
+  ;; Single O(N) pass collecting per-family outcome counts into an unboxed i64-vec of length 112:
+  ;; slot k*7 + {0=tot, 1=killed, 2=timeout, 3=survived, 4=unviable, 5=no_cov, 6=equiv} for k in 1..15.
+  (def- collect-kind-counts-loop ((outs (pvec ty/MutantOutcome)) (i i64) (n i64) (tbl !i64-vec)) -> i64-vec
+    (if (fx>= i n)
+      tbl
+      (let* ((mo (pvec-ref outs i))
+             (k (ty/mutantsite-kind (ty/mutantoutcome-site mo))))
+        (if (and (fx>= k 1) (fx<= k 15))
+          (let* ((base (fx* k 7))
+                 (st (ty/mutantoutcome-status mo))
+                 (off (cond
+                        ((fx= st (ty/PIT-STATUS-KILLED)) 1)
+                        ((fx= st (ty/PIT-STATUS-TIMEOUT)) 2)
+                        ((fx= st (ty/PIT-STATUS-SURVIVED)) 3)
+                        ((fx= st (ty/PIT-STATUS-NO-COVERAGE)) 5)
+                        ((fx= st (ty/PIT-STATUS-EQUIVALENT)) 6)
+                        (t 4)))
+                 ((tbl1 !i64-vec) (i64-vec-set tbl base (fx+ (i64-vec-ref tbl base) 1)))
+                 ((tbl2 !i64-vec) (i64-vec-set tbl1 (fx+ base off) (fx+ (i64-vec-ref tbl1 (fx+ base off)) 1))))
+            (collect-kind-counts-loop outs (fx+ i 1) n tbl2))
+          (collect-kind-counts-loop outs (fx+ i 1) n tbl)))))
+
+  (def collect-kind-counts ((outs (pvec ty/MutantOutcome))) -> i64-vec
+    (collect-kind-counts-loop outs 0 (pvec-len outs) (i64-vec-make 112 0)))
+
+  (def- kind-stats-json ((kc i64-vec) (kind i64)) -> str
+    (let* ((base (fx* kind 7))
+           (tot (i64-vec-ref kc base))
+           (k (i64-vec-ref kc (fx+ base 1)))
+           (tm (i64-vec-ref kc (fx+ base 2)))
+           (s (fx+ (i64-vec-ref kc (fx+ base 3)) (i64-vec-ref kc (fx+ base 5))))
+           (uv (i64-vec-ref kc (fx+ base 4)))
+           (caught (fx+ k tm))
+           (denom (fx+ caught s))
+           (bps (if (fx= tot 0) 10000 (ty/calc-bps caught denom))))
+      (cat "{\"total\":" (number-to-string tot)
+           ",\"killed\":" (number-to-string k)
+           ",\"timeout\":" (number-to-string tm)
+           ",\"survived\":" (number-to-string s)
+           ",\"unviable\":" (number-to-string uv)
+           ",\"score_bps\":" (number-to-string bps) "}")))
+
+  (def- by-kind-json ((outs (pvec ty/MutantOutcome))) -> str
+    (let ((kc (collect-kind-counts outs)))
+      (cat "{\"boundary\":" (kind-stats-json kc (ty/PIT-KIND-BOUNDARY))
+           ",\"cond_neg\":" (kind-stats-json kc (ty/PIT-KIND-COND-NEG))
+           ",\"arith\":" (kind-stats-json kc (ty/PIT-KIND-ARITH))
+           ",\"bitwise\":" (kind-stats-json kc (ty/PIT-KIND-BITWISE))
+           ",\"bool_const\":" (kind-stats-json kc (ty/PIT-KIND-BOOL-CONST))
+           ",\"branch\":" (kind-stats-json kc (ty/PIT-KIND-BRANCH))
+           ",\"eq_neg\":" (kind-stats-json kc (ty/PIT-KIND-EQ-NEG))
+           ",\"const_num\":" (kind-stats-json kc (ty/PIT-KIND-CONST-NUM))
+           ",\"return_val\":" (kind-stats-json kc (ty/PIT-KIND-RETURN-VAL))
+           ",\"incr_decr\":" (kind-stats-json kc (ty/PIT-KIND-INCR-DECR))
+           ",\"negate_arith\":" (kind-stats-json kc (ty/PIT-KIND-NEGATE-ARITH))
+           ",\"arg_swap\":" (kind-stats-json kc (ty/PIT-KIND-ARG-SWAP))
+           ",\"str_const\":" (kind-stats-json kc (ty/PIT-KIND-STR-CONST))
+           ",\"float_const\":" (kind-stats-json kc (ty/PIT-KIND-FLOAT-CONST))
+           ",\"cond_drop\":" (kind-stats-json kc (ty/PIT-KIND-COND-DROP)) "}")))
+
+  (def- survivor-v2-json ((src str) (mo ty/MutantOutcome)) -> str
+    (let* ((ms (ty/mutantoutcome-site mo))
+           (sline (ty/pit-extract-source-line src (ty/mutantsite-start ms) 240)))
+      (cat "{\"id\":" (number-to-string (ty/mutantsite-id ms))
+           ",\"kind\":" (df/json-quote (ty/pit-kind-name (ty/mutantsite-kind ms)))
+           ",\"line\":" (number-to-string (ty/mutantsite-line ms))
+           ",\"col\":" (number-to-string (ty/mutantsite-col ms))
+           ",\"start\":" (number-to-string (ty/mutantsite-start ms))
+           ",\"end\":" (number-to-string (ty/mutantsite-end ms))
+           ",\"fn\":" (df/json-quote (ty/mutantsite-fn-name ms))
+           ",\"orig\":" (df/json-quote (ty/mutantsite-orig ms))
+           ",\"repl\":" (df/json-quote (ty/mutantsite-repl ms))
+           ",\"source_line\":" (df/json-quote sline)
+           ",\"elapsed_ms\":" (number-to-string (ty/mutantoutcome-elapsed-ms mo))
+           ",\"repro_hint\":" (df/json-quote (repro-hint-for ms)) "}")))
+
+  (def- survived-v2-json-loop ((src str) (outs (pvec ty/MutantOutcome)) (i i64) (n i64)
+                               (emitted i64) (sb !strbuf)) -> str
+    (if (fx= i n)
+      (strbuf-to-str (strbuf-push-byte! sb 93))
+      (let ((mo (pvec-ref outs i)))
+        (if (fx= (ty/mutantoutcome-status mo) (ty/PIT-STATUS-SURVIVED))
+          (let* ((entry (survivor-v2-json src mo))
+                 ((sb1 !strbuf) (if (fx> emitted 0) (strbuf-push-byte! sb 44) sb))
+                 ((sb2 !strbuf) (strbuf-push-str! sb1 entry)))
+            (survived-v2-json-loop src outs (fx+ i 1) n (fx+ emitted 1) sb2))
+          (survived-v2-json-loop src outs (fx+ i 1) n emitted sb)))))
+
+  (def- baseline-meta-json ((sum ty/PitSummary) (meta ty/PitRunMeta)) -> str
+    (if (not (ty/pitrunmeta-has-baseline meta))
+      "null"
+      (let ((delta-bps (fx- (ty/pitsummary-score-bps sum) (ty/pitrunmeta-prev-score-bps meta)))
+            (delta-surv (fx- (ty/pitsummary-survived sum) (ty/pitrunmeta-prev-survived meta))))
+        (cat "{\"path\":" (df/json-quote (ty/pitrunmeta-baseline-path meta))
+             ",\"prev_score_bps\":" (number-to-string (ty/pitrunmeta-prev-score-bps meta))
+             ",\"delta_bps\":" (number-to-string delta-bps)
+             ",\"prev_survived\":" (number-to-string (ty/pitrunmeta-prev-survived meta))
+             ",\"delta_survived\":" (number-to-string delta-surv)
+             ",\"max_drop_bps\":" (number-to-string (ty/pitrunmeta-max-drop-bps meta))
+             ",\"passed\":" (if (ty/pitrunmeta-baseline-passed meta) "true" "false") "}"))))
+
+  ;; Agentic DX v2 JSON report with score_bps, timing, by_kind, baseline ratchet, source_line & repro_hint.
+  (def pit-summary-to-json-v2 ((target str) (sum ty/PitSummary)
+                               (outs (pvec ty/MutantOutcome)) (meta ty/PitRunMeta)) -> str
+    (let* (((sb0 !strbuf) (strbuf-new 512))
+           ((sb1 !strbuf) (strbuf-push-byte! sb0 91))
+           (surv-arr (survived-v2-json-loop (ty/pitrunmeta-src meta) outs 0 (pvec-len outs) 0 sb1))
+           (uv-bps (pit-unviable-rate-bps sum)))
+      (cat "{\"target\":" (df/json-quote target)
+           ",\"total\":" (number-to-string (ty/pitsummary-total sum))
+           ",\"killed\":" (number-to-string (ty/pitsummary-killed sum))
+           ",\"timeout\":" (number-to-string (ty/pitsummary-timeout sum))
+           ",\"survived\":" (number-to-string (ty/pitsummary-survived sum))
+           ",\"unviable\":" (number-to-string (ty/pitsummary-unviable sum))
+           ",\"equivalent\":" (number-to-string (ty/pitsummary-equivalent sum))
+           ",\"suppressed\":" (number-to-string (ty/pitrunmeta-suppressed meta))
+           ",\"score_bps\":" (number-to-string (ty/pitsummary-score-bps sum))
+           ",\"threshold_bps\":" (number-to-string (ty/pitrunmeta-threshold-bps meta))
+           ",\"mutation_score_pct\":" (df/fmt-bps (ty/pitsummary-score-bps sum))
+           ",\"unviable_rate_bps\":" (number-to-string uv-bps)
+           ",\"unviable_rate_pct\":" (df/fmt-bps uv-bps)
+           ",\"all_unviable\":" (if (pit-all-unviable? sum) "true" "false")
+           ",\"elapsed_ms\":" (number-to-string (ty/pitrunmeta-elapsed-ms meta))
+           ",\"meets_threshold\":" (if (ty/pitsummary-meets-threshold sum) "true" "false")
+           ",\"by_kind\":" (by-kind-json outs)
+           ",\"baseline\":" (baseline-meta-json sum meta)
+           ",\"survived_mutants\":" surv-arr "}")))
+
+  (def- survived-md-v2-loop ((src str) (outs (pvec ty/MutantOutcome)) (i i64) (n i64) (sb !strbuf)) -> str
+    (if (fx= i n)
+      (strbuf-to-str sb)
+      (let ((mo (pvec-ref outs i)))
+        (if (fx= (ty/mutantoutcome-status mo) (ty/PIT-STATUS-SURVIVED))
+          (let* ((ms (ty/mutantoutcome-site mo))
+                 (sline (ty/pit-extract-source-line src (ty/mutantsite-start ms) 120))
+                 (row (cat "| #" (number-to-string (ty/mutantsite-id ms))
+                           " | `" (df/md-clean-cell (ty/mutantsite-fn-name ms)) "`"
+                           " | L" (number-to-string (ty/mutantsite-line ms)) ":" (number-to-string (ty/mutantsite-col ms))
+                           " | `" (ty/pit-kind-name (ty/mutantsite-kind ms)) "`"
+                           " | `" (df/md-clean-cell (ty/mutantsite-orig ms)) "` -> `" (df/md-clean-cell (ty/mutantsite-repl ms)) "`"
+                           " | `" (df/md-clean-cell sline) "`"
+                           " | `" (repro-hint-for ms) "` |\n"))
+                 ((sb1 !strbuf) (strbuf-push-str! sb row)))
+            (survived-md-v2-loop src outs (fx+ i 1) n sb1))
+          (survived-md-v2-loop src outs (fx+ i 1) n sb)))))
+
+  ;; Agentic DX v2 Markdown report with elapsed time, suppressed count, baseline delta & repro hints.
+  (def pit-summary-to-markdown-v2 ((target str) (sum ty/PitSummary)
+                                   (outs (pvec ty/MutantOutcome)) (meta ty/PitRunMeta)) -> str
+    (let* ((uv-bps (pit-unviable-rate-bps sum))
+           (base-line
+             (if (ty/pitrunmeta-has-baseline meta)
+               (let ((dbps (fx- (ty/pitsummary-score-bps sum) (ty/pitrunmeta-prev-score-bps meta))))
+                 (cat "- **Baseline**: `" (df/md-clean-cell (ty/pitrunmeta-baseline-path meta))
+                      "` (prev=" (df/fmt-bps (ty/pitrunmeta-prev-score-bps meta)) "%, delta="
+                      (if (fx>= dbps 0) "+" "") (number-to-string dbps) " bps, "
+                      (if (ty/pitrunmeta-baseline-passed meta) "PASS" "REGRESSION") ")\n"))
+               ""))
+           (hdr (cat "## Alien-PIT Mutation Report: `" (df/md-clean-cell target) "`\n\n"
+                     "- **Mutation Score**: **" (df/fmt-bps (ty/pitsummary-score-bps sum)) "%** ("
+                     (number-to-string (ty/pitsummary-score-bps sum)) "/"
+                     (number-to-string (ty/pitrunmeta-threshold-bps meta)) " bps — "
+                     (if (ty/pitsummary-meets-threshold sum) "PASS" "FAIL") ")\n"
+                     "- **Total**: " (number-to-string (ty/pitsummary-total sum))
+                     " | **Killed**: " (number-to-string (ty/pitsummary-killed sum))
+                     " | **Timeout**: " (number-to-string (ty/pitsummary-timeout sum))
+                     " | **Survived**: " (number-to-string (ty/pitsummary-survived sum))
+                     " | **Unviable**: " (number-to-string (ty/pitsummary-unviable sum))
+                     " (" (df/fmt-bps uv-bps) "%)"
+                     " | **Suppressed**: " (number-to-string (ty/pitrunmeta-suppressed meta))
+                     " | **Elapsed**: " (number-to-string (ty/pitrunmeta-elapsed-ms meta)) " ms\n"
+                     base-line))
+           (s-cnt (ty/pitsummary-survived sum)))
+      (cond
+        ((pit-all-unviable? sum)
+         (cat hdr "\nWARNING: 100% of mutants were unviable/equivalent (fail-closed FAIL).\n"))
+        ((fx= s-cnt 0)
+         (cat hdr "\nAll viable mutants killed (0 survivors).\n"))
+        (t
+         (let* (((sb0 !strbuf) (strbuf-new 512))
+                (tbl-hdr "\n### Survived Mutants\n\n| ID | Function | Location | Family | Mutation | Source | Repro |\n|---|---|---|---|---|---|---|\n")
+                ((sb1 !strbuf) (strbuf-push-str! sb0 tbl-hdr))
+                (rows (survived-md-v2-loop (ty/pitrunmeta-src meta) outs 0 (pvec-len outs) sb1)))
+           (cat hdr rows))))))
+
+  (def- sarif-result-v2-json ((target str) (src str) (mo ty/MutantOutcome)) -> str
+    (let* ((ms (ty/mutantoutcome-site mo))
+           (kname (ty/pit-kind-name (ty/mutantsite-kind ms)))
+           (sline (ty/pit-extract-source-line src (ty/mutantsite-start ms) 240))
+           (msg (cat "Survived " kname " mutant #" (number-to-string (ty/mutantsite-id ms))
+                     " in " (ty/mutantsite-fn-name ms) ": `" (ty/mutantsite-orig ms)
+                     "` -> `" (ty/mutantsite-repl ms) "`")))
+      (cat "{\"ruleId\":" (df/json-quote (cat "alien-pit/" kname))
+           ",\"level\":\"warning\",\"message\":{\"text\":" (df/json-quote msg)
+           "},\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":"
+           (df/json-quote target)
+           "},\"region\":{\"startLine\":" (number-to-string (ty/mutantsite-line ms))
+           ",\"startColumn\":" (number-to-string (ty/mutantsite-col ms))
+           ",\"snippet\":{\"text\":" (df/json-quote sline) "}}}}]"
+           ",\"properties\":{\"reproHint\":" (df/json-quote (repro-hint-for ms))
+           ",\"fn\":" (df/json-quote (ty/mutantsite-fn-name ms))
+           ",\"elapsedMs\":" (number-to-string (ty/mutantoutcome-elapsed-ms mo)) "}}")))
+
+  (def- sarif-results-v2-loop ((target str) (src str) (outs (pvec ty/MutantOutcome))
+                               (i i64) (n i64) (emitted i64) (sb !strbuf)) -> str
+    (if (fx= i n)
+      (strbuf-to-str (strbuf-push-byte! sb 93))
+      (let ((mo (pvec-ref outs i)))
+        (if (fx= (ty/mutantoutcome-status mo) (ty/PIT-STATUS-SURVIVED))
+          (let* ((entry (sarif-result-v2-json target src mo))
+                 ((sb1 !strbuf) (if (fx> emitted 0) (strbuf-push-byte! sb 44) sb))
+                 ((sb2 !strbuf) (strbuf-push-str! sb1 entry)))
+            (sarif-results-v2-loop target src outs (fx+ i 1) n (fx+ emitted 1) sb2))
+          (sarif-results-v2-loop target src outs (fx+ i 1) n emitted sb)))))
+
+  ;; Agentic DX v2 SARIF 2.1.0 report with driver.rules, region.snippet.text & properties.reproHint.
+  (def pit-summary-to-sarif-v2 ((target str) (sum ty/PitSummary)
+                                (outs (pvec ty/MutantOutcome)) (meta ty/PitRunMeta)) -> str
+    (let* (((sb0 !strbuf) (strbuf-new 512))
+           ((sb1 !strbuf) (strbuf-push-byte! sb0 91))
+           (results (sarif-results-v2-loop target (ty/pitrunmeta-src meta) outs 0 (pvec-len outs) 0 sb1)))
+      (cat "{\"$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\",\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"alien-pit\",\"version\":\"2.0.0\",\"informationUri\":\"https://github.com/AIKitLLC/alien-pit\",\"rules\":"
+           (sarif-driver-rules-json)
+           "}},\"properties\":{\"mutationScorePct\":" (df/fmt-bps (ty/pitsummary-score-bps sum))
+           ",\"scoreBps\":" (number-to-string (ty/pitsummary-score-bps sum))
+           ",\"killed\":" (number-to-string (ty/pitsummary-killed sum))
+           ",\"timeout\":" (number-to-string (ty/pitsummary-timeout sum))
+           ",\"survived\":" (number-to-string (ty/pitsummary-survived sum))
+           ",\"unviable\":" (number-to-string (ty/pitsummary-unviable sum))
+           ",\"suppressed\":" (number-to-string (ty/pitrunmeta-suppressed meta))
+           ",\"elapsedMs\":" (number-to-string (ty/pitrunmeta-elapsed-ms meta))
+           ",\"allUnviable\":" (if (pit-all-unviable? sum) "true" "false")
+           "},\"results\":" results "}]}")))
+
+  ;; ---- Directory Hotspot Scan (`PitFileScan`) ----
+  (def- count-site-kinds-core ((sites (pvec ty/MutantSite)) (i i64) (n i64)
+                               (b i64) (cn i64) (ar i64) (bw i64) (bc i64) (br i64)
+                               (en i64) (cnum i64) (rv i64))
+    -> (tuple i64 i64 i64 i64 i64 i64 i64 i64 i64)
+    (if (fx= i n)
+      (vec b cn ar bw bc br en cnum rv)
+      (let ((k (ty/mutantsite-kind (pvec-ref sites i))))
+        (cond
+          ((fx= k (ty/PIT-KIND-BOUNDARY))
+           (count-site-kinds-core sites (fx+ i 1) n (fx+ b 1) cn ar bw bc br en cnum rv))
+          ((fx= k (ty/PIT-KIND-COND-NEG))
+           (count-site-kinds-core sites (fx+ i 1) n b (fx+ cn 1) ar bw bc br en cnum rv))
+          ((fx= k (ty/PIT-KIND-ARITH))
+           (count-site-kinds-core sites (fx+ i 1) n b cn (fx+ ar 1) bw bc br en cnum rv))
+          ((fx= k (ty/PIT-KIND-BITWISE))
+           (count-site-kinds-core sites (fx+ i 1) n b cn ar (fx+ bw 1) bc br en cnum rv))
+          ((fx= k (ty/PIT-KIND-BOOL-CONST))
+           (count-site-kinds-core sites (fx+ i 1) n b cn ar bw (fx+ bc 1) br en cnum rv))
+          ((fx= k (ty/PIT-KIND-BRANCH))
+           (count-site-kinds-core sites (fx+ i 1) n b cn ar bw bc (fx+ br 1) en cnum rv))
+          ((fx= k (ty/PIT-KIND-EQ-NEG))
+           (count-site-kinds-core sites (fx+ i 1) n b cn ar bw bc br (fx+ en 1) cnum rv))
+          ((fx= k (ty/PIT-KIND-CONST-NUM))
+           (count-site-kinds-core sites (fx+ i 1) n b cn ar bw bc br en (fx+ cnum 1) rv))
+          ((fx= k (ty/PIT-KIND-RETURN-VAL))
+           (count-site-kinds-core sites (fx+ i 1) n b cn ar bw bc br en cnum (fx+ rv 1)))
+          (t (count-site-kinds-core sites (fx+ i 1) n b cn ar bw bc br en cnum rv))))))
+
+  (def- count-site-kinds-ext ((sites (pvec ty/MutantSite)) (i i64) (n i64)
+                              (inc i64) (neg i64) (swp i64) (sc i64) (fc i64) (cd i64))
+    -> (tuple i64 i64 i64 i64 i64 i64)
+    (if (fx= i n)
+      (vec inc neg swp sc fc cd)
+      (let ((k (ty/mutantsite-kind (pvec-ref sites i))))
+        (cond
+          ((fx= k (ty/PIT-KIND-INCR-DECR))
+           (count-site-kinds-ext sites (fx+ i 1) n (fx+ inc 1) neg swp sc fc cd))
+          ((fx= k (ty/PIT-KIND-NEGATE-ARITH))
+           (count-site-kinds-ext sites (fx+ i 1) n inc (fx+ neg 1) swp sc fc cd))
+          ((fx= k (ty/PIT-KIND-ARG-SWAP))
+           (count-site-kinds-ext sites (fx+ i 1) n inc neg (fx+ swp 1) sc fc cd))
+          ((fx= k (ty/PIT-KIND-STR-CONST))
+           (count-site-kinds-ext sites (fx+ i 1) n inc neg swp (fx+ sc 1) fc cd))
+          ((fx= k (ty/PIT-KIND-FLOAT-CONST))
+           (count-site-kinds-ext sites (fx+ i 1) n inc neg swp sc (fx+ fc 1) cd))
+          ((fx= k (ty/PIT-KIND-COND-DROP))
+           (count-site-kinds-ext sites (fx+ i 1) n inc neg swp sc fc (fx+ cd 1)))
+          (t (count-site-kinds-ext sites (fx+ i 1) n inc neg swp sc fc cd))))))
+
+  ;; Convenience constructor computing per-family counts from `sites`.
+  (def pit-make-file-scan ((path str) (sites (pvec ty/MutantSite)) (suppressed i64)) -> ty/PitFileScan
+    (let* ((n (pvec-len sites))
+           (c (count-site-kinds-core sites 0 n 0 0 0 0 0 0 0 0 0))
+           (e (count-site-kinds-ext sites 0 n 0 0 0 0 0 0)))
+      (ty/make-pitfilescan path n suppressed
+                        (at c 0) (at c 1) (at c 2) (at c 3) (at c 4) (at c 5)
+                        (at c 6) (at c 7) (at c 8)
+                        (at e 0) (at e 1) (at e 2) (at e 3) (at e 4) (at e 5))))
+
+  (def- scan-before? ((a ty/PitFileScan) (b ty/PitFileScan)) -> bool
+    (let ((ta (ty/pitfilescan-total a))
+          (tb (ty/pitfilescan-total b)))
+      (cond
+        ((fx> ta tb) t)
+        ((fx< ta tb) nil)
+        (t (ty/str-lt-loop (ty/pitfilescan-path a) (ty/pitfilescan-path b) 0
+                        (len (ty/pitfilescan-path a)) (len (ty/pitfilescan-path b)))))))
+
+  (def- merge-scans-loop ((a (pvec ty/PitFileScan)) (b (pvec ty/PitFileScan))
+                          (ia i64) (ib i64) (na i64) (nb i64)
+                          (acc (pvec ty/PitFileScan))) -> (pvec ty/PitFileScan)
+    (cond
+      ((fx= ia na)
+       (if (fx= ib nb)
+         acc
+         (merge-scans-loop a b ia (fx+ ib 1) na nb (pvec-push acc (pvec-ref b ib)))))
+      ((fx= ib nb)
+       (merge-scans-loop a b (fx+ ia 1) ib na nb (pvec-push acc (pvec-ref a ia))))
+      ((scan-before? (pvec-ref a ia) (pvec-ref b ib))
+       (merge-scans-loop a b (fx+ ia 1) ib na nb (pvec-push acc (pvec-ref a ia))))
+      (t
+       (merge-scans-loop a b ia (fx+ ib 1) na nb (pvec-push acc (pvec-ref b ib))))))
+
+  (def- msort-scans ((xs (pvec ty/PitFileScan)) (lo i64) (hi i64)) -> (pvec ty/PitFileScan)
+    (let ((seg (fx- hi lo)))
+      (cond
+        ((fx= seg 0) (pvec-empty))
+        ((fx= seg 1) (pvec-push (pvec-empty) (pvec-ref xs lo)))
+        (t
+         (let* ((mid (fx+ lo (fxshr seg 1)))
+                (l (msort-scans xs lo mid))
+                (r (msort-scans xs mid hi)))
+           (merge-scans-loop l r 0 0 (pvec-len l) (pvec-len r) (pvec-empty)))))))
+
+  (def- sum-scans-loop ((scans (pvec ty/PitFileScan)) (i i64) (n i64)
+                        (tot-m i64) (tot-s i64)) -> (pair i64 i64)
+    (if (fx= i n)
+      (cons tot-m tot-s)
+      (let ((fs (pvec-ref scans i)))
+        (sum-scans-loop scans (fx+ i 1) n
+                        (fx+ tot-m (ty/pitfilescan-total fs))
+                        (fx+ tot-s (ty/pitfilescan-suppressed fs))))))
+
+  (def- file-scan-to-json ((fs ty/PitFileScan)) -> str
+    (cat "{\"path\":" (df/json-quote (ty/pitfilescan-path fs))
+         ",\"total\":" (number-to-string (ty/pitfilescan-total fs))
+         ",\"suppressed\":" (number-to-string (ty/pitfilescan-suppressed fs))
+         ",\"by_kind\":{\"boundary\":" (number-to-string (ty/pitfilescan-boundary fs))
+         ",\"cond_neg\":" (number-to-string (ty/pitfilescan-cond-neg fs))
+         ",\"arith\":" (number-to-string (ty/pitfilescan-arith fs))
+         ",\"bitwise\":" (number-to-string (ty/pitfilescan-bitwise fs))
+         ",\"bool_const\":" (number-to-string (ty/pitfilescan-bool-const fs))
+         ",\"branch\":" (number-to-string (ty/pitfilescan-branch fs))
+         ",\"eq_neg\":" (number-to-string (ty/pitfilescan-eq-neg fs))
+         ",\"const_num\":" (number-to-string (ty/pitfilescan-const-num fs))
+         ",\"return_val\":" (number-to-string (ty/pitfilescan-return-val fs))
+         ",\"incr_decr\":" (number-to-string (ty/pitfilescan-incr-decr fs))
+         ",\"negate_arith\":" (number-to-string (ty/pitfilescan-negate-arith fs))
+         ",\"arg_swap\":" (number-to-string (ty/pitfilescan-arg-swap fs))
+         ",\"str_const\":" (number-to-string (ty/pitfilescan-str-const fs))
+         ",\"float_const\":" (number-to-string (ty/pitfilescan-float-const fs))
+         ",\"cond_drop\":" (number-to-string (ty/pitfilescan-cond-drop fs)) "}}"))
+
+  (def- dir-scan-json-loop ((scans (pvec ty/PitFileScan)) (i i64) (lim i64) (sb !strbuf)) -> str
+    (if (fx= i lim)
+      (strbuf-to-str (strbuf-push-byte! sb 93))
+      (let* ((entry (file-scan-to-json (pvec-ref scans i)))
+             ((sb1 !strbuf) (if (fx> i 0) (strbuf-push-byte! sb 44) sb))
+             ((sb2 !strbuf) (strbuf-push-str! sb1 entry)))
+        (dir-scan-json-loop scans (fx+ i 1) lim sb2))))
+
+  ;; Serializes directory hotspot scans sorted descending by total mutants (capped at `top-n` when > 0).
+  (def pit-dir-scan-to-json ((root str) (scans (pvec ty/PitFileScan)) (top-n i64)) -> str
+    (let* ((n (pvec-len scans))
+           (sorted (msort-scans scans 0 n))
+           (lim (if (fx> top-n 0) (fx- top-n (ty/clamp-nonneg (fx- top-n n))) n))
+           (tots (sum-scans-loop sorted 0 n 0 0))
+           ((sb0 !strbuf) (strbuf-new 256))
+           ((sb1 !strbuf) (strbuf-push-byte! sb0 91))
+           (arr (dir-scan-json-loop sorted 0 lim sb1)))
+      (cat "{\"root\":" (df/json-quote root)
+           ",\"total_files\":" (number-to-string n)
+           ",\"total_mutants\":" (number-to-string (car tots))
+           ",\"total_suppressed\":" (number-to-string (cdr tots))
+           ",\"shown\":" (number-to-string lim)
+           ",\"files\":" arr "}")))
+
+  (def- dir-scan-text-loop ((scans (pvec ty/PitFileScan)) (i i64) (lim i64) (sb !strbuf)) -> str
+    (if (fx= i lim)
+      (strbuf-to-str sb)
+      (let* ((fs (pvec-ref scans i))
+             (row (cat "  " (number-to-string (fx+ i 1)) ". "
+                       (number-to-string (ty/pitfilescan-total fs)) " mutants"
+                       (if (fx> (ty/pitfilescan-suppressed fs) 0)
+                         (cat " (" (number-to-string (ty/pitfilescan-suppressed fs)) " suppressed)")
+                         "")
+                       " [bnd=" (number-to-string (ty/pitfilescan-boundary fs))
+                       " cneg=" (number-to-string (ty/pitfilescan-cond-neg fs))
+                       " arith=" (number-to-string (ty/pitfilescan-arith fs))
+                       " bit=" (number-to-string (ty/pitfilescan-bitwise fs))
+                       " bool=" (number-to-string (ty/pitfilescan-bool-const fs))
+                       " br=" (number-to-string (ty/pitfilescan-branch fs))
+                       " eq=" (number-to-string (ty/pitfilescan-eq-neg fs))
+                       " num=" (number-to-string (ty/pitfilescan-const-num fs))
+                       " ret=" (number-to-string (ty/pitfilescan-return-val fs))
+                       " inc=" (number-to-string (ty/pitfilescan-incr-decr fs))
+                       " neg=" (number-to-string (ty/pitfilescan-negate-arith fs))
+                       " swp=" (number-to-string (ty/pitfilescan-arg-swap fs))
+                       " str=" (number-to-string (ty/pitfilescan-str-const fs))
+                       " flt=" (number-to-string (ty/pitfilescan-float-const fs))
+                       " cdrp=" (number-to-string (ty/pitfilescan-cond-drop fs))
+                       "]  " (ty/pitfilescan-path fs) "\n"))
+             ((sb1 !strbuf) (strbuf-push-str! sb row)))
+        (dir-scan-text-loop scans (fx+ i 1) lim sb1))))
+
+  ;; Renders directory hotspot scans as readable text sorted descending by total mutants.
+  (def pit-dir-scan-to-text ((root str) (scans (pvec ty/PitFileScan)) (top-n i64)) -> str
+    (let* ((n (pvec-len scans))
+           (sorted (msort-scans scans 0 n))
+           (lim (if (fx> top-n 0) (fx- top-n (ty/clamp-nonneg (fx- top-n n))) n))
+           (tots (sum-scans-loop sorted 0 n 0 0))
+           (hdr (cat "alien-pit scan-dir: " root " (" (number-to-string n) " files, "
+                     (number-to-string (car tots)) " mutants, "
+                     (number-to-string (cdr tots)) " suppressed"
+                     (if (fx< lim n) (cat ", top " (number-to-string lim)) "") ")\n"))
+           ((sb0 !strbuf) (strbuf-new 256))
+           ((sb1 !strbuf) (strbuf-push-str! sb0 hdr)))
+      (dir-scan-text-loop sorted 0 lim sb1)))
+
+  (def outcome-before? ((a ty/MutantOutcome) (b ty/MutantOutcome)) -> bool
+    (let* ((sa (ty/mutantoutcome-site a))
+           (sb (ty/mutantoutcome-site b))
+           (la (ty/mutantsite-line sa))
+           (lb (ty/mutantsite-line sb)))
+      (cond
+        ((fx< la lb) t)
+        ((fx> la lb) nil)
+        (t (fx<= (ty/mutantsite-id sa) (ty/mutantsite-id sb))))))
+
+  (def- merge-outcomes-loop ((a (pvec ty/MutantOutcome)) (b (pvec ty/MutantOutcome))
+                             (ia i64) (ib i64) (na i64) (nb i64)
+                             (acc (pvec ty/MutantOutcome))) -> (pvec ty/MutantOutcome)
+    (cond
+      ((fx= ia na)
+       (if (fx= ib nb)
+         acc
+         (merge-outcomes-loop a b ia (fx+ ib 1) na nb (pvec-push acc (pvec-ref b ib)))))
+      ((fx= ib nb)
+       (merge-outcomes-loop a b (fx+ ia 1) ib na nb (pvec-push acc (pvec-ref a ia))))
+      ((outcome-before? (pvec-ref a ia) (pvec-ref b ib))
+       (merge-outcomes-loop a b (fx+ ia 1) ib na nb (pvec-push acc (pvec-ref a ia))))
+      (t
+       (merge-outcomes-loop a b ia (fx+ ib 1) na nb (pvec-push acc (pvec-ref b ib))))))
+
+  (def msort-outcomes ((xs (pvec ty/MutantOutcome)) (lo i64) (hi i64)) -> (pvec ty/MutantOutcome)
+    (let ((seg (fx- hi lo)))
+      (cond
+        ((fx= seg 0) (pvec-empty))
+        ((fx= seg 1) (pvec-push (pvec-empty) (pvec-ref xs lo)))
+        (t
+         (let* ((mid (fx+ lo (fxshr seg 1)))
+                (l (msort-outcomes xs lo mid))
+                (r (msort-outcomes xs mid hi)))
+           (merge-outcomes-loop l r 0 0 (pvec-len l) (pvec-len r) (pvec-empty)))))))
+
+  ;; ---- Test Strength, Effective Score & Suggested Assertions ----
+  (def- strength-loop ((outs (pvec ty/MutantOutcome)) (i i64) (n i64)
+                       (caught i64) (surv i64)) -> (pair i64 i64)
+    (if (fx= i n)
+      (cons caught surv)
+      (let ((st (ty/mutantoutcome-status (pvec-ref outs i))))
+        (cond
+          ((or (fx= st (ty/PIT-STATUS-KILLED)) (fx= st (ty/PIT-STATUS-TIMEOUT)))
+           (strength-loop outs (fx+ i 1) n (fx+ caught 1) surv))
+          ((fx= st (ty/PIT-STATUS-SURVIVED))
+           (strength-loop outs (fx+ i 1) n caught (fx+ surv 1)))
+          (t (strength-loop outs (fx+ i 1) n caught surv))))))
+
+  ;; Test strength in bps: `(killed+timeout)*10000 / (killed+timeout+survived_covered)`.
+  ;; Excludes NO_COVERAGE, UNVIABLE, and EQUIVALENT. Returns 10000 if 0 covered viable mutants.
+  (def pit-compute-test-strength-bps ((outs (pvec ty/MutantOutcome))) -> i64
+    (let* ((pr (strength-loop outs 0 (pvec-len outs) 0 0))
+           (caught (car pr))
+           (denom (fx+ caught (cdr pr))))
+      (if (fx= denom 0) 10000 (ty/calc-bps caught denom))))
+
+  ;; Effective mutation score in bps: `(killed+timeout)*10000 / (killed+timeout+survived+no_coverage)`.
+  ;; Equivalents and unviables are excluded (`sum.survived` already includes NO_COVERAGE).
+  (def pit-compute-effective-score-bps ((sum ty/PitSummary)) -> i64
+    (let* ((tot (ty/pitsummary-total sum))
+           (caught (fx+ (ty/pitsummary-killed sum) (ty/pitsummary-timeout sum)))
+           (denom (fx+ caught (ty/pitsummary-survived sum))))
+      (if (fx<= tot 0) 10000 (ty/calc-bps caught denom))))
+
+  ;; ---- Per-Function Breakdown (O(N log N) grouped, surviving desc then fn asc) ----
+  (def safe-fn-name ((s str)) -> str
+    (if (fx> (len s) 0) s "<top>"))
+
+  (def- merge-out-fn-loop ((a (pvec ty/MutantOutcome)) (b (pvec ty/MutantOutcome))
+                           (ia i64) (ib i64) (na i64) (nb i64)
+                           (acc (pvec ty/MutantOutcome))) -> (pvec ty/MutantOutcome)
+    (cond
+      ((fx= ia na)
+       (if (fx= ib nb)
+         acc
+         (merge-out-fn-loop a b ia (fx+ ib 1) na nb (pvec-push acc (pvec-ref b ib)))))
+      ((fx= ib nb)
+       (merge-out-fn-loop a b (fx+ ia 1) ib na nb (pvec-push acc (pvec-ref a ia))))
+      (t
+       (let ((fa (safe-fn-name (ty/mutantsite-fn-name (ty/mutantoutcome-site (pvec-ref a ia)))))
+             (fb (safe-fn-name (ty/mutantsite-fn-name (ty/mutantoutcome-site (pvec-ref b ib))))))
+         (if (ty/str-lt-loop fa fb 0 (len fa) (len fb))
+           (merge-out-fn-loop a b (fx+ ia 1) ib na nb (pvec-push acc (pvec-ref a ia)))
+           (merge-out-fn-loop a b ia (fx+ ib 1) na nb (pvec-push acc (pvec-ref b ib))))))))
+
+  (def- msort-out-fn ((xs (pvec ty/MutantOutcome)) (lo i64) (hi i64)) -> (pvec ty/MutantOutcome)
+    (let ((seg (fx- hi lo)))
+      (cond
+        ((fx= seg 0) (pvec-empty))
+        ((fx= seg 1) (pvec-push (pvec-empty) (pvec-ref xs lo)))
+        (t
+         (let* ((mid (fx+ lo (fxshr seg 1)))
+                (l (msort-out-fn xs lo mid))
+                (r (msort-out-fn xs mid hi)))
+           (merge-out-fn-loop l r 0 0 (pvec-len l) (pvec-len r) (pvec-empty)))))))
+
+  (def- fnagg-add ((ag ty/FnAgg) (st i64)) -> ty/FnAgg
+    (let ((tot (fx+ (ty/fnagg-total ag) 1))
+          (nm (ty/fnagg-fn-name ag))
+          (k (ty/fnagg-killed ag))
+          (tm (ty/fnagg-timeout ag))
+          (s (ty/fnagg-survived ag))
+          (uv (ty/fnagg-unviable ag))
+          (nc (ty/fnagg-no-cov ag))
+          (eq (ty/fnagg-equiv ag)))
+      (cond
+        ((fx= st (ty/PIT-STATUS-KILLED)) (ty/make-fnagg nm tot (fx+ k 1) tm s uv nc eq))
+        ((fx= st (ty/PIT-STATUS-TIMEOUT)) (ty/make-fnagg nm tot k (fx+ tm 1) s uv nc eq))
+        ((fx= st (ty/PIT-STATUS-SURVIVED)) (ty/make-fnagg nm tot k tm (fx+ s 1) uv nc eq))
+        ((fx= st (ty/PIT-STATUS-NO-COVERAGE)) (ty/make-fnagg nm tot k tm s uv (fx+ nc 1) eq))
+        ((fx= st (ty/PIT-STATUS-EQUIVALENT)) (ty/make-fnagg nm tot k tm s uv nc (fx+ eq 1)))
+        (t (ty/make-fnagg nm tot k tm s (fx+ uv 1) nc eq)))))
+
+  (def- group-fnagg-loop ((sorted (pvec ty/MutantOutcome)) (i i64) (n i64)
+                          (has-cur bool) (cur ty/FnAgg) (acc (pvec ty/FnAgg))) -> (pvec ty/FnAgg)
+    (if (fx= i n)
+      (if has-cur (pvec-push acc cur) acc)
+      (let* ((mo (pvec-ref sorted i))
+             (fnm (safe-fn-name (ty/mutantsite-fn-name (ty/mutantoutcome-site mo))))
+             (st (ty/mutantoutcome-status mo)))
+        (cond
+          ((not has-cur)
+           (group-fnagg-loop sorted (fx+ i 1) n t
+                             (fnagg-add (ty/make-fnagg fnm 0 0 0 0 0 0 0) st) acc))
+          ((equal (ty/fnagg-fn-name cur) fnm)
+           (group-fnagg-loop sorted (fx+ i 1) n t (fnagg-add cur st) acc))
+          (t
+           (group-fnagg-loop sorted (fx+ i 1) n t
+                             (fnagg-add (ty/make-fnagg fnm 0 0 0 0 0 0 0) st)
+                             (pvec-push acc cur)))))))
+
+  ;; Grouped input is strictly ascending by fn-name, so ties preserve ascending fn-name via `>=`.
+  (def- fnagg-before? ((a ty/FnAgg) (b ty/FnAgg)) -> bool
+    (fx>= (fx+ (ty/fnagg-survived a) (ty/fnagg-no-cov a))
+          (fx+ (ty/fnagg-survived b) (ty/fnagg-no-cov b))))
+
+  (def- merge-fnagg-loop ((a (pvec ty/FnAgg)) (b (pvec ty/FnAgg)) (ia i64) (ib i64)
+                          (na i64) (nb i64) (acc (pvec ty/FnAgg))) -> (pvec ty/FnAgg)
+    (cond
+      ((fx= ia na)
+       (if (fx= ib nb)
+         acc
+         (merge-fnagg-loop a b ia (fx+ ib 1) na nb (pvec-push acc (pvec-ref b ib)))))
+      ((fx= ib nb)
+       (merge-fnagg-loop a b (fx+ ia 1) ib na nb (pvec-push acc (pvec-ref a ia))))
+      ((fnagg-before? (pvec-ref a ia) (pvec-ref b ib))
+       (merge-fnagg-loop a b (fx+ ia 1) ib na nb (pvec-push acc (pvec-ref a ia))))
+      (t
+       (merge-fnagg-loop a b ia (fx+ ib 1) na nb (pvec-push acc (pvec-ref b ib))))))
+
+  (def- msort-fnagg ((xs (pvec ty/FnAgg)) (lo i64) (hi i64)) -> (pvec ty/FnAgg)
+    (let ((seg (fx- hi lo)))
+      (cond
+        ((fx= seg 0) (pvec-empty))
+        ((fx= seg 1) (pvec-push (pvec-empty) (pvec-ref xs lo)))
+        (t
+         (let* ((mid (fx+ lo (fxshr seg 1)))
+                (l (msort-fnagg xs lo mid))
+                (r (msort-fnagg xs mid hi)))
+           (merge-fnagg-loop l r 0 0 (pvec-len l) (pvec-len r) (pvec-empty)))))))
+
+  (def- fnagg-json-loop ((ags (pvec ty/FnAgg)) (i i64) (n i64) (sb !strbuf)) -> str
+    (if (fx= i n)
+      (strbuf-to-str (strbuf-push-byte! sb 93))
+      (let* ((ag (pvec-ref ags i))
+             (tot (ty/fnagg-total ag))
+             (k (ty/fnagg-killed ag))
+             (tm (ty/fnagg-timeout ag))
+             (s (ty/fnagg-survived ag))
+             (uv (ty/fnagg-unviable ag))
+             (nc (ty/fnagg-no-cov ag))
+             (eq (ty/fnagg-equiv ag))
+             (caught (fx+ k tm))
+             (score-d (fx+ caught (fx+ s nc)))
+             (str-d (fx+ caught s))
+             (bps (ty/calc-bps caught score-d))
+             (ts-bps (if (fx= str-d 0) 10000 (ty/calc-bps caught str-d)))
+             (row (cat "{\"fn\":" (df/json-quote (ty/fnagg-fn-name ag))
+                       ",\"total\":" (number-to-string tot)
+                       ",\"killed\":" (number-to-string k)
+                       ",\"timeout\":" (number-to-string tm)
+                       ",\"survived\":" (number-to-string s)
+                       ",\"unviable\":" (number-to-string uv)
+                       ",\"no_coverage\":" (number-to-string nc)
+                       ",\"equivalent_pruned\":" (number-to-string eq)
+                       ",\"score_bps\":" (number-to-string bps)
+                       ",\"test_strength_bps\":" (number-to-string ts-bps) "}"))
+             ((sb1 !strbuf) (if (fx> i 0) (strbuf-push-byte! sb 44) sb))
+             ((sb2 !strbuf) (strbuf-push-str! sb1 row)))
+        (fnagg-json-loop ags (fx+ i 1) n sb2))))
+
+  ;; Groups outcomes per function, sorted by unkilled viable count descending then fn name ascending.
+  ;; Conforms to `report-v3.schema.json` `$defs/functionStats`.
+  (def pit-per-function-json ((outs (pvec ty/MutantOutcome))) -> str
+    (let* ((n (pvec-len outs))
+           (by-fn (msort-out-fn outs 0 n))
+           (grouped (group-fnagg-loop by-fn 0 n nil (ty/make-fnagg "" 0 0 0 0 0 0 0) (pvec-empty)))
+           (gn (pvec-len grouped))
+           (sorted (msort-fnagg grouped 0 gn))
+           ((sb0 !strbuf) (strbuf-new 256))
+           ((sb1 !strbuf) (strbuf-push-byte! sb0 91)))
+      (fnagg-json-loop sorted 0 gn sb1)))
+
+  ;; ---- Report v3 JSON (`report-v3.schema.json`) ----
+  (def- kind-stats-v3-json ((kc i64-vec) (kind i64)) -> str
+    (let* ((base (fx* kind 7))
+           (tot (i64-vec-ref kc base))
+           (k (i64-vec-ref kc (fx+ base 1)))
+           (tm (i64-vec-ref kc (fx+ base 2)))
+           (s (i64-vec-ref kc (fx+ base 3)))
+           (uv (i64-vec-ref kc (fx+ base 4)))
+           (nc (i64-vec-ref kc (fx+ base 5)))
+           (eq (i64-vec-ref kc (fx+ base 6)))
+           (caught (fx+ k tm))
+           (denom (fx+ caught (fx+ s nc)))
+           (bps (if (fx= tot 0) 10000 (ty/calc-bps caught denom))))
+      (cat "{\"total\":" (number-to-string tot)
+           ",\"killed\":" (number-to-string k)
+           ",\"timeout\":" (number-to-string tm)
+           ",\"survived\":" (number-to-string s)
+           ",\"unviable\":" (number-to-string uv)
+           ",\"no_coverage\":" (number-to-string nc)
+           ",\"equivalent_pruned\":" (number-to-string eq)
+           ",\"score_bps\":" (number-to-string bps) "}")))
+
+  (def- by-kind-v3-json ((outs (pvec ty/MutantOutcome))) -> str
+    (let ((kc (collect-kind-counts outs)))
+      (cat "{\"boundary\":" (kind-stats-v3-json kc (ty/PIT-KIND-BOUNDARY))
+           ",\"cond_neg\":" (kind-stats-v3-json kc (ty/PIT-KIND-COND-NEG))
+           ",\"arith\":" (kind-stats-v3-json kc (ty/PIT-KIND-ARITH))
+           ",\"bitwise\":" (kind-stats-v3-json kc (ty/PIT-KIND-BITWISE))
+           ",\"bool_const\":" (kind-stats-v3-json kc (ty/PIT-KIND-BOOL-CONST))
+           ",\"branch\":" (kind-stats-v3-json kc (ty/PIT-KIND-BRANCH))
+           ",\"eq_neg\":" (kind-stats-v3-json kc (ty/PIT-KIND-EQ-NEG))
+           ",\"const_num\":" (kind-stats-v3-json kc (ty/PIT-KIND-CONST-NUM))
+           ",\"return_val\":" (kind-stats-v3-json kc (ty/PIT-KIND-RETURN-VAL))
+           ",\"incr_decr\":" (kind-stats-v3-json kc (ty/PIT-KIND-INCR-DECR))
+           ",\"negate_arith\":" (kind-stats-v3-json kc (ty/PIT-KIND-NEGATE-ARITH))
+           ",\"arg_swap\":" (kind-stats-v3-json kc (ty/PIT-KIND-ARG-SWAP))
+           ",\"str_const\":" (kind-stats-v3-json kc (ty/PIT-KIND-STR-CONST))
+           ",\"float_const\":" (kind-stats-v3-json kc (ty/PIT-KIND-FLOAT-CONST))
+           ",\"cond_drop\":" (kind-stats-v3-json kc (ty/PIT-KIND-COND-DROP)) "}")))
+
+  (def count-no-cov-loop ((outs (pvec ty/MutantOutcome)) (i i64) (n i64) (acc i64)) -> i64
+    (if (fx= i n)
+      acc
+      (let ((hit (if (fx= (ty/mutantoutcome-status (pvec-ref outs i)) (ty/PIT-STATUS-NO-COVERAGE)) 1 0)))
+        (count-no-cov-loop outs (fx+ i 1) n (fx+ acc hit)))))
+
+  (def- is-sha256-hex-loop ((s str) (i i64) (n i64)) -> bool
+    (if (fx= i n)
+      t
+      (let ((c (byte s i)))
+        (if (or (and (fx>= c 48) (fx<= c 57)) (and (fx>= c 97) (fx<= c 102)))
+          (is-sha256-hex-loop s (fx+ i 1) n)
+          nil))))
+
+  (def- survivor-v3-json ((target str) (src str) (mo ty/MutantOutcome)
+                          (cov-entries (pvec ty/PitCovEntry))) -> str
+    (let* ((ms (ty/mutantoutcome-site mo))
+           (st (ty/mutantoutcome-status mo))
+           (st-str (if (fx= st (ty/PIT-STATUS-NO-COVERAGE)) "no_coverage" "survived"))
+           (sline (ty/pit-extract-source-line src (ty/mutantsite-start ms) 240))
+           (rh (repro-hint-for ms))
+           (rcmd (cat "alien-pit run --target " target " " rh))
+           (ctests (df/pit-select-tests-for-mutant cov-entries ms)))
+      (cat "{\"id\":" (number-to-string (ty/mutantsite-id ms))
+           ",\"kind\":" (df/json-quote (ty/pit-kind-name (ty/mutantsite-kind ms)))
+           ",\"line\":" (number-to-string (ty/mutantsite-line ms))
+           ",\"col\":" (number-to-string (ty/mutantsite-col ms))
+           ",\"start\":" (number-to-string (ty/mutantsite-start ms))
+           ",\"end\":" (number-to-string (ty/mutantsite-end ms))
+           ",\"fn\":" (df/json-quote (ty/mutantsite-fn-name ms))
+           ",\"orig\":" (df/json-quote (ty/mutantsite-orig ms))
+           ",\"repl\":" (df/json-quote (ty/mutantsite-repl ms))
+           ",\"source_line\":" (df/json-quote sline)
+           ",\"elapsed_ms\":" (number-to-string (ty/mutantoutcome-elapsed-ms mo))
+           ",\"repro_hint\":" (df/json-quote rh)
+           ",\"status\":" (df/json-quote st-str)
+           ",\"coverage_tests\":" (df/str-arr-json ctests)
+           ",\"equivalent_reason\":null"
+           ",\"repro_cmd\":" (df/json-quote rcmd)
+           ",\"suggested_assert\":" (df/json-quote (mut/pit-suggest-assert ms)) "}")))
+
+  (def- survived-v3-json-loop ((target str) (src str) (outs (pvec ty/MutantOutcome))
+                               (cov-entries (pvec ty/PitCovEntry))
+                               (i i64) (n i64) (emitted i64) (sb !strbuf)) -> str
+    (if (fx= i n)
+      (strbuf-to-str (strbuf-push-byte! sb 93))
+      (let* ((mo (pvec-ref outs i))
+             (st (ty/mutantoutcome-status mo)))
+        (if (or (fx= st (ty/PIT-STATUS-SURVIVED)) (fx= st (ty/PIT-STATUS-NO-COVERAGE)))
+          (let* ((entry (survivor-v3-json target src mo cov-entries))
+                 ((sb1 !strbuf) (if (fx> emitted 0) (strbuf-push-byte! sb 44) sb))
+                 ((sb2 !strbuf) (strbuf-push-str! sb1 entry)))
+            (survived-v3-json-loop target src outs cov-entries (fx+ i 1) n (fx+ emitted 1) sb2))
+          (survived-v3-json-loop target src outs cov-entries (fx+ i 1) n emitted sb)))))
+
+  ;; Serializes a Report v3 JSON document conforming to `docs/schema/report-v3.schema.json`.
+  (def pit-summary-to-json-v3 ((target str) (sum ty/PitSummary)
+                               (outs (pvec ty/MutantOutcome)) (meta ty/PitRunMeta)
+                               (v3 ty/PitMetaV3)) -> str
+    (let* ((on (pvec-len outs))
+           (nc (count-no-cov-loop outs 0 on 0))
+           (surv-only (ty/clamp-nonneg (fx- (ty/pitsummary-survived sum) nc)))
+           (eq-pruned (ty/clamp-nonneg (ty/pitmetav3-equivalent-pruned v3)))
+           (uv-bps (pit-unviable-rate-bps sum))
+           (ts-bps (pit-compute-test-strength-bps outs))
+           (eff-bps (pit-compute-effective-score-bps sum))
+           (s-idx (ty/pitmetav3-shard-idx v3))
+           (s-tot (ty/pitmetav3-shard-total v3))
+           (shard-json (if (and (fx>= s-idx 0) (fx>= s-tot 1))
+                         (cat "{\"index\":" (number-to-string s-idx)
+                              ",\"total\":" (number-to-string s-tot) "}")
+                         "null"))
+           (h-hit (ty/clamp-nonneg (ty/pitmetav3-hist-hits v3)))
+           (h-miss (ty/clamp-nonneg (ty/pitmetav3-hist-misses v3)))
+           (h-stale (ty/clamp-nonneg (ty/pitmetav3-hist-stale v3)))
+           (h-tot (fx+ h-hit h-miss))
+           (hist-json (if (or (fx> h-tot 0) (fx> h-stale 0))
+                        (cat "{\"hits\":" (number-to-string h-hit)
+                             ",\"misses\":" (number-to-string h-miss)
+                             ",\"stale_pruned\":" (number-to-string h-stale)
+                             ",\"hit_rate_bps\":"
+                             (number-to-string (ty/calc-bps h-hit h-tot)) "}")
+                        "null"))
+           (cov-json (if (ty/pitmetav3-cov-enabled v3)
+                       (let ((cp (ty/pitmetav3-cov-path v3))
+                             (ct (ty/clamp-nonneg (ty/pitmetav3-cov-tests-total v3)))
+                             (ca (ty/clamp-nonneg (ty/pitmetav3-cov-avg-tests-x100 v3))))
+                         (cat "{\"enabled\":true,\"map_path\":"
+                              (if (fx> (len cp) 0) (df/json-quote cp) "null")
+                              ",\"tests_total\":" (number-to-string ct)
+                              ",\"avg_tests_per_mutant\":" (df/fmt-bps ca) "}"))
+                       "null"))
+           (sha (ty/pitmetav3-attest-sha v3))
+           (tver (let ((tv (ty/pitmetav3-tool-ver v3))) (if (fx> (len tv) 0) tv "2.0.0")))
+           (att-json (if (and (fx= (len sha) 64) (is-sha256-hex-loop sha 0 64))
+                       (cat "{\"sha256\":" (df/json-quote sha)
+                            ",\"tool_version\":" (df/json-quote tver) "}")
+                       "null"))
+           (pr-md (ty/pitmetav3-pr-comment-md v3))
+           (pr-field (if (fx> (len pr-md) 0)
+                       (cat ",\"pr_comment_md\":" (df/json-quote pr-md))
+                       ""))
+           ((sb0 !strbuf) (strbuf-new 512))
+           ((sb1 !strbuf) (strbuf-push-byte! sb0 91))
+           (surv-arr (survived-v3-json-loop target (ty/pitrunmeta-src meta) outs
+                                            (ty/pitmetav3-cov-entries v3) 0 on 0 sb1)))
+      (cat "{\"target\":" (df/json-quote target)
+           ",\"total\":" (number-to-string (ty/pitsummary-total sum))
+           ",\"killed\":" (number-to-string (ty/pitsummary-killed sum))
+           ",\"timeout\":" (number-to-string (ty/pitsummary-timeout sum))
+           ",\"survived\":" (number-to-string surv-only)
+           ",\"unviable\":" (number-to-string (ty/pitsummary-unviable sum))
+           ",\"equivalent\":" (number-to-string (ty/pitsummary-equivalent sum))
+           ",\"equivalent_pruned\":" (number-to-string eq-pruned)
+           ",\"no_coverage\":" (number-to-string nc)
+           ",\"suppressed\":" (number-to-string (ty/pitrunmeta-suppressed meta))
+           ",\"score_bps\":" (number-to-string (ty/pitsummary-score-bps sum))
+           ",\"test_strength_bps\":" (number-to-string ts-bps)
+           ",\"mutation_score_effective_bps\":" (number-to-string eff-bps)
+           ",\"threshold_bps\":" (number-to-string (ty/pitrunmeta-threshold-bps meta))
+           ",\"mutation_score_pct\":" (df/fmt-bps (ty/pitsummary-score-bps sum))
+           ",\"unviable_rate_bps\":" (number-to-string uv-bps)
+           ",\"unviable_rate_pct\":" (df/fmt-bps uv-bps)
+           ",\"all_unviable\":" (if (pit-all-unviable? sum) "true" "false")
+           ",\"elapsed_ms\":" (number-to-string (ty/pitrunmeta-elapsed-ms meta))
+           ",\"cache_hits\":" (number-to-string h-hit)
+           ",\"meets_threshold\":" (if (ty/pitsummary-meets-threshold sum) "true" "false")
+           ",\"by_kind\":" (by-kind-v3-json outs)
+           ",\"per_function\":" (pit-per-function-json outs)
+           ",\"shard\":" shard-json
+           ",\"history_stats\":" hist-json
+           ",\"coverage\":" cov-json
+           ",\"attestation\":" att-json
+           ",\"baseline\":" (baseline-meta-json sum meta)
+           ",\"survived_mutants\":" surv-arr
+           pr-field "}"))))

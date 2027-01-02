@@ -69,6 +69,11 @@
     "gc64k_limit_mb": 6,
     "max_median_ms": 250
   },
+  "pitcore": {
+    "limit_mb": 10,
+    "gc64k_limit_mb": 10,
+    "max_median_ms": 250
+  },
   "pose14": {
     "limit_mb": 6,
     "gc64k_limit_mb": 6,
@@ -173,36 +178,60 @@
     "limit_mb": 18,
     "max_median_ms": 800,
     "growth": "linear",
-    "sizes": [4000, 12000, 24000]
+    "sizes": [
+      4000,
+      12000,
+      24000
+    ]
   },
   "scale:tokenizer": {
     "limit_mb": 14,
     "max_median_ms": 600,
     "growth": "linear",
-    "sizes": [400, 1000, 1800]
+    "sizes": [
+      400,
+      1000,
+      1800
+    ]
   },
   "scale:safetensors": {
     "limit_mb": 12,
     "max_median_ms": 400,
     "growth": "linear",
-    "sizes": [65536, 196608, 393216]
+    "sizes": [
+      65536,
+      196608,
+      393216
+    ]
   },
   "scale:weightedaxes": {
     "limit_mb": 6,
     "max_median_ms": 300,
     "growth": "flat",
-    "sizes": [5000, 20000, 80000]
+    "sizes": [
+      5000,
+      20000,
+      80000
+    ]
   },
   "scale:cropdiff": {
     "limit_mb": 18,
     "max_median_ms": 600,
     "growth": "linear",
-    "sizes": [262144, 589824, 1048576]
+    "sizes": [
+      262144,
+      589824,
+      1048576
+    ]
   },
   "scale:perfguard": {
     "limit_mb": 6,
     "max_median_ms": 300,
     "growth": "flat",
-    "sizes": [5000, 25000, 100000]
+    "sizes": [
+      5000,
+      25000,
+      100000
+    ]
   }
 }

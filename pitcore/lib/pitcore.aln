@@ -1,0 +1,271 @@
+;;; lib/pitcore.aln -- Pure-Alien PITest-style Mutation Testing Engine Facade.
+;;; Strictly --caps none --strict-types with ZERO stdlib or external package imports.
+;;; Composes modular leaves under lib/pitcore/ preserving 100% of all 175 public exports
+;;; plus Stryker/K-run threshold & stability helpers from pitcore.hotspot.
+
+(module pitcore
+  (import pitcore.types :as ty)
+  (import pitcore.hotspot :as hs)
+  (import pitcore.sexpr :as sx)
+  (import pitcore.diff :as df)
+  (import pitcore.mutators :as mut)
+  (import pitcore.schemata :as sc)
+  (import pitcore.report :as rp)
+  (import pitcore.report_fmt :as rf)
+  (export
+    PIT-KIND-BOUNDARY PIT-KIND-COND-NEG PIT-KIND-ARITH PIT-KIND-BITWISE
+    PIT-KIND-BOOL-CONST PIT-KIND-BRANCH PIT-KIND-EQ-NEG PIT-KIND-CONST-NUM
+    PIT-KIND-RETURN-VAL PIT-KIND-INCR-DECR PIT-KIND-NEGATE-ARITH PIT-KIND-ARG-SWAP
+    PIT-KIND-STR-CONST PIT-KIND-FLOAT-CONST PIT-KIND-COND-DROP PIT-STATUS-KILLED
+    PIT-STATUS-SURVIVED PIT-STATUS-TIMEOUT PIT-STATUS-UNVIABLE PIT-STATUS-EQUIVALENT
+    PIT-STATUS-NO-COVERAGE MutantSite make-mutantsite mutantsite-id
+    mutantsite-kind mutantsite-line mutantsite-col mutantsite-start
+    mutantsite-end mutantsite-orig mutantsite-repl mutantsite-fn-name
+    mutantsite-schemata-safe mutantsite-expr-start mutantsite-expr-end mutantsite-expr-repl
+    MutantOutcome make-mutantoutcome mutantoutcome-site mutantoutcome-status
+    mutantoutcome-elapsed-ms PitSummary make-pitsummary pitsummary-total
+    pitsummary-killed pitsummary-survived pitsummary-timeout pitsummary-unviable
+    pitsummary-equivalent pitsummary-score-bps pitsummary-meets-threshold PitBaseline
+    make-pitbaseline pitbaseline-valid pitbaseline-score-bps pitbaseline-survived
+    pitbaseline-suppressed PitRunMeta make-pitrunmeta pitrunmeta-src
+    pitrunmeta-threshold-bps pitrunmeta-elapsed-ms pitrunmeta-suppressed pitrunmeta-baseline-path
+    pitrunmeta-has-baseline pitrunmeta-prev-score-bps pitrunmeta-prev-survived pitrunmeta-max-drop-bps
+    pitrunmeta-baseline-passed PitFileScan make-pitfilescan pit-make-file-scan
+    pitfilescan-path pitfilescan-total pitfilescan-suppressed pitfilescan-boundary
+    pitfilescan-cond-neg pitfilescan-arith pitfilescan-bitwise pitfilescan-bool-const
+    pitfilescan-branch pitfilescan-eq-neg pitfilescan-const-num pitfilescan-return-val
+    pitfilescan-incr-decr pitfilescan-negate-arith pitfilescan-arg-swap pitfilescan-str-const
+    pitfilescan-float-const pitfilescan-cond-drop PitHistoryEntry make-pithistoryentry
+    pithistoryentry-key pithistoryentry-status pithistoryentry-elapsed-ms PitCovEntry
+    make-pitcoventry pitcoventry-fn-name pitcoventry-line pitcoventry-tests
+    PitMetaV3 make-pitmetav3 pitmetav3-equivalent-pruned pitmetav3-shard-idx
+    pitmetav3-shard-total pitmetav3-hist-hits pitmetav3-hist-misses pitmetav3-hist-stale
+    pitmetav3-cov-enabled pitmetav3-cov-path pitmetav3-cov-tests-total pitmetav3-cov-avg-tests-x100
+    pitmetav3-attest-sha pitmetav3-tool-ver pitmetav3-pr-comment-md pitmetav3-cov-entries
+    pit-kind-name pit-status-name pit-discover-mutants pit-discover-mutants-raw
+    pit-instrument-coverage pit-parse-coverage-json pit-coverage-to-json pit-select-tests-for-mutant
+    pit-coverage-summary pit-order-mutants-kill-first pit-equivalent-reason pit-prune-equivalents
+    pit-equivalents-to-json pit-count-equivalents pit-parse-unified-diff pit-filter-lines
+    pit-filter-kinds pit-filter-fns pit-extract-imports pit-per-fn-hashes
+    pit-expand-diff-callers pit-shard-sites pit-apply-mutant pit-emit-schemata
+    pit-emit-schemata-wave pit-emit-schemata-wave-ex pit-score-outcomes pit-compute-test-strength-bps
+    pit-compute-effective-score-bps pit-all-unviable? pit-unviable-rate-bps pit-extract-source-line
+    pit-parse-baseline-json pit-baseline-check pit-fnv1a-hex pit-mutant-cache-key
+    pit-parse-history-json pit-history-lookup pit-history-prune pit-history-to-json
+    pit-sites-to-json pit-suggest-assert pit-per-function-json pit-summary-to-json
+    pit-summary-to-markdown pit-summary-to-sarif pit-summary-to-json-v2 pit-summary-to-markdown-v2
+    pit-summary-to-sarif-v2 pit-summary-to-json-v3 pit-summary-to-junit pit-summary-to-badge-svg
+    pit-summary-to-lcov pit-summary-to-pr-comment pit-triage-json pit-diff-reports-json
+    pit-summary-to-html pit-dir-scan-to-json pit-dir-scan-to-text PIT-VERDICT-KILLED-CONFIRMED
+    PIT-VERDICT-SURVIVED-CONFIRMED PIT-VERDICT-UNVIABLE-CONFIRMED PIT-VERDICT-EQUIV-CONFIRMED PIT-VERDICT-FLAKY-SUSPECT
+    pit-verdict-name pit-classify-krun pit-threshold-band pit-threshold-passes?
+    pit-survival-budget-ok?)
+
+  (type MutantSite ty/MutantSite)
+  (def make-mutantsite ((id i64) (kind i64) (line i64) (col i64) (start i64) (end i64) (orig str) (repl str) (fn-name str) (schemata-safe bool) (expr-start i64) (expr-end i64) (expr-repl str)) -> MutantSite
+    (ty/make-mutantsite id kind line col start end orig repl fn-name schemata-safe expr-start expr-end expr-repl))
+  (def mutantsite-id ((x MutantSite)) -> i64 (ty/mutantsite-id x))
+  (def mutantsite-kind ((x MutantSite)) -> i64 (ty/mutantsite-kind x))
+  (def mutantsite-line ((x MutantSite)) -> i64 (ty/mutantsite-line x))
+  (def mutantsite-col ((x MutantSite)) -> i64 (ty/mutantsite-col x))
+  (def mutantsite-start ((x MutantSite)) -> i64 (ty/mutantsite-start x))
+  (def mutantsite-end ((x MutantSite)) -> i64 (ty/mutantsite-end x))
+  (def mutantsite-orig ((x MutantSite)) -> str (ty/mutantsite-orig x))
+  (def mutantsite-repl ((x MutantSite)) -> str (ty/mutantsite-repl x))
+  (def mutantsite-fn-name ((x MutantSite)) -> str (ty/mutantsite-fn-name x))
+  (def mutantsite-schemata-safe ((x MutantSite)) -> bool (ty/mutantsite-schemata-safe x))
+  (def mutantsite-expr-start ((x MutantSite)) -> i64 (ty/mutantsite-expr-start x))
+  (def mutantsite-expr-end ((x MutantSite)) -> i64 (ty/mutantsite-expr-end x))
+  (def mutantsite-expr-repl ((x MutantSite)) -> str (ty/mutantsite-expr-repl x))
+
+  (type MutantOutcome ty/MutantOutcome)
+  (def make-mutantoutcome ((site MutantSite) (status i64) (elapsed-ms i64)) -> MutantOutcome
+    (ty/make-mutantoutcome site status elapsed-ms))
+  (def mutantoutcome-site ((x MutantOutcome)) -> MutantSite (ty/mutantoutcome-site x))
+  (def mutantoutcome-status ((x MutantOutcome)) -> i64 (ty/mutantoutcome-status x))
+  (def mutantoutcome-elapsed-ms ((x MutantOutcome)) -> i64 (ty/mutantoutcome-elapsed-ms x))
+
+  (type PitSummary ty/PitSummary)
+  (def make-pitsummary ((total i64) (killed i64) (survived i64) (timeout i64) (unviable i64) (equivalent i64) (score-bps i64) (meets-threshold bool)) -> PitSummary
+    (ty/make-pitsummary total killed survived timeout unviable equivalent score-bps meets-threshold))
+  (def pitsummary-total ((x PitSummary)) -> i64 (ty/pitsummary-total x))
+  (def pitsummary-killed ((x PitSummary)) -> i64 (ty/pitsummary-killed x))
+  (def pitsummary-survived ((x PitSummary)) -> i64 (ty/pitsummary-survived x))
+  (def pitsummary-timeout ((x PitSummary)) -> i64 (ty/pitsummary-timeout x))
+  (def pitsummary-unviable ((x PitSummary)) -> i64 (ty/pitsummary-unviable x))
+  (def pitsummary-equivalent ((x PitSummary)) -> i64 (ty/pitsummary-equivalent x))
+  (def pitsummary-score-bps ((x PitSummary)) -> i64 (ty/pitsummary-score-bps x))
+  (def pitsummary-meets-threshold ((x PitSummary)) -> bool (ty/pitsummary-meets-threshold x))
+
+  (type PitBaseline ty/PitBaseline)
+  (def make-pitbaseline ((valid bool) (score-bps i64) (survived i64) (suppressed i64)) -> PitBaseline
+    (ty/make-pitbaseline valid score-bps survived suppressed))
+  (def pitbaseline-valid ((x PitBaseline)) -> bool (ty/pitbaseline-valid x))
+  (def pitbaseline-score-bps ((x PitBaseline)) -> i64 (ty/pitbaseline-score-bps x))
+  (def pitbaseline-survived ((x PitBaseline)) -> i64 (ty/pitbaseline-survived x))
+  (def pitbaseline-suppressed ((x PitBaseline)) -> i64 (ty/pitbaseline-suppressed x))
+
+  (type PitRunMeta ty/PitRunMeta)
+  (def make-pitrunmeta ((src str) (threshold-bps i64) (elapsed-ms i64) (suppressed i64) (baseline-path str) (has-baseline bool) (prev-score-bps i64) (prev-survived i64) (max-drop-bps i64) (baseline-passed bool)) -> PitRunMeta
+    (ty/make-pitrunmeta src threshold-bps elapsed-ms suppressed baseline-path has-baseline prev-score-bps prev-survived max-drop-bps baseline-passed))
+  (def pitrunmeta-src ((x PitRunMeta)) -> str (ty/pitrunmeta-src x))
+  (def pitrunmeta-threshold-bps ((x PitRunMeta)) -> i64 (ty/pitrunmeta-threshold-bps x))
+  (def pitrunmeta-elapsed-ms ((x PitRunMeta)) -> i64 (ty/pitrunmeta-elapsed-ms x))
+  (def pitrunmeta-suppressed ((x PitRunMeta)) -> i64 (ty/pitrunmeta-suppressed x))
+  (def pitrunmeta-baseline-path ((x PitRunMeta)) -> str (ty/pitrunmeta-baseline-path x))
+  (def pitrunmeta-has-baseline ((x PitRunMeta)) -> bool (ty/pitrunmeta-has-baseline x))
+  (def pitrunmeta-prev-score-bps ((x PitRunMeta)) -> i64 (ty/pitrunmeta-prev-score-bps x))
+  (def pitrunmeta-prev-survived ((x PitRunMeta)) -> i64 (ty/pitrunmeta-prev-survived x))
+  (def pitrunmeta-max-drop-bps ((x PitRunMeta)) -> i64 (ty/pitrunmeta-max-drop-bps x))
+  (def pitrunmeta-baseline-passed ((x PitRunMeta)) -> bool (ty/pitrunmeta-baseline-passed x))
+
+  (type PitFileScan ty/PitFileScan)
+  (def make-pitfilescan ((path str) (total i64) (suppressed i64) (boundary i64) (cond-neg i64) (arith i64) (bitwise i64) (bool-const i64) (branch i64) (eq-neg i64) (const-num i64) (return-val i64) (incr-decr i64) (negate-arith i64) (arg-swap i64) (str-const i64) (float-const i64) (cond-drop i64)) -> PitFileScan
+    (ty/make-pitfilescan path total suppressed boundary cond-neg arith bitwise bool-const branch eq-neg const-num return-val incr-decr negate-arith arg-swap str-const float-const cond-drop))
+  (def pitfilescan-path ((x PitFileScan)) -> str (ty/pitfilescan-path x))
+  (def pitfilescan-total ((x PitFileScan)) -> i64 (ty/pitfilescan-total x))
+  (def pitfilescan-suppressed ((x PitFileScan)) -> i64 (ty/pitfilescan-suppressed x))
+  (def pitfilescan-boundary ((x PitFileScan)) -> i64 (ty/pitfilescan-boundary x))
+  (def pitfilescan-cond-neg ((x PitFileScan)) -> i64 (ty/pitfilescan-cond-neg x))
+  (def pitfilescan-arith ((x PitFileScan)) -> i64 (ty/pitfilescan-arith x))
+  (def pitfilescan-bitwise ((x PitFileScan)) -> i64 (ty/pitfilescan-bitwise x))
+  (def pitfilescan-bool-const ((x PitFileScan)) -> i64 (ty/pitfilescan-bool-const x))
+  (def pitfilescan-branch ((x PitFileScan)) -> i64 (ty/pitfilescan-branch x))
+  (def pitfilescan-eq-neg ((x PitFileScan)) -> i64 (ty/pitfilescan-eq-neg x))
+  (def pitfilescan-const-num ((x PitFileScan)) -> i64 (ty/pitfilescan-const-num x))
+  (def pitfilescan-return-val ((x PitFileScan)) -> i64 (ty/pitfilescan-return-val x))
+  (def pitfilescan-incr-decr ((x PitFileScan)) -> i64 (ty/pitfilescan-incr-decr x))
+  (def pitfilescan-negate-arith ((x PitFileScan)) -> i64 (ty/pitfilescan-negate-arith x))
+  (def pitfilescan-arg-swap ((x PitFileScan)) -> i64 (ty/pitfilescan-arg-swap x))
+  (def pitfilescan-str-const ((x PitFileScan)) -> i64 (ty/pitfilescan-str-const x))
+  (def pitfilescan-float-const ((x PitFileScan)) -> i64 (ty/pitfilescan-float-const x))
+  (def pitfilescan-cond-drop ((x PitFileScan)) -> i64 (ty/pitfilescan-cond-drop x))
+
+  (type PitHistoryEntry ty/PitHistoryEntry)
+  (def make-pithistoryentry ((key str) (status i64) (elapsed-ms i64)) -> PitHistoryEntry
+    (ty/make-pithistoryentry key status elapsed-ms))
+  (def pithistoryentry-key ((x PitHistoryEntry)) -> str (ty/pithistoryentry-key x))
+  (def pithistoryentry-status ((x PitHistoryEntry)) -> i64 (ty/pithistoryentry-status x))
+  (def pithistoryentry-elapsed-ms ((x PitHistoryEntry)) -> i64 (ty/pithistoryentry-elapsed-ms x))
+
+  (type PitCovEntry ty/PitCovEntry)
+  (def make-pitcoventry ((fn-name str) (line i64) (tests (pvec str))) -> PitCovEntry
+    (ty/make-pitcoventry fn-name line tests))
+  (def pitcoventry-fn-name ((x PitCovEntry)) -> str (ty/pitcoventry-fn-name x))
+  (def pitcoventry-line ((x PitCovEntry)) -> i64 (ty/pitcoventry-line x))
+  (def pitcoventry-tests ((x PitCovEntry)) -> (pvec str) (ty/pitcoventry-tests x))
+
+  (type PitMetaV3 ty/PitMetaV3)
+  (def make-pitmetav3 ((equivalent-pruned i64) (shard-idx i64) (shard-total i64) (hist-hits i64) (hist-misses i64) (hist-stale i64) (cov-enabled bool) (cov-path str) (cov-tests-total i64) (cov-avg-tests-x100 i64) (attest-sha str) (tool-ver str) (pr-comment-md str) (cov-entries (pvec PitCovEntry))) -> PitMetaV3
+    (ty/make-pitmetav3 equivalent-pruned shard-idx shard-total hist-hits hist-misses hist-stale cov-enabled cov-path cov-tests-total cov-avg-tests-x100 attest-sha tool-ver pr-comment-md cov-entries))
+  (def pitmetav3-equivalent-pruned ((x PitMetaV3)) -> i64 (ty/pitmetav3-equivalent-pruned x))
+  (def pitmetav3-shard-idx ((x PitMetaV3)) -> i64 (ty/pitmetav3-shard-idx x))
+  (def pitmetav3-shard-total ((x PitMetaV3)) -> i64 (ty/pitmetav3-shard-total x))
+  (def pitmetav3-hist-hits ((x PitMetaV3)) -> i64 (ty/pitmetav3-hist-hits x))
+  (def pitmetav3-hist-misses ((x PitMetaV3)) -> i64 (ty/pitmetav3-hist-misses x))
+  (def pitmetav3-hist-stale ((x PitMetaV3)) -> i64 (ty/pitmetav3-hist-stale x))
+  (def pitmetav3-cov-enabled ((x PitMetaV3)) -> bool (ty/pitmetav3-cov-enabled x))
+  (def pitmetav3-cov-path ((x PitMetaV3)) -> str (ty/pitmetav3-cov-path x))
+  (def pitmetav3-cov-tests-total ((x PitMetaV3)) -> i64 (ty/pitmetav3-cov-tests-total x))
+  (def pitmetav3-cov-avg-tests-x100 ((x PitMetaV3)) -> i64 (ty/pitmetav3-cov-avg-tests-x100 x))
+  (def pitmetav3-attest-sha ((x PitMetaV3)) -> str (ty/pitmetav3-attest-sha x))
+  (def pitmetav3-tool-ver ((x PitMetaV3)) -> str (ty/pitmetav3-tool-ver x))
+  (def pitmetav3-pr-comment-md ((x PitMetaV3)) -> str (ty/pitmetav3-pr-comment-md x))
+  (def pitmetav3-cov-entries ((x PitMetaV3)) -> (pvec PitCovEntry) (ty/pitmetav3-cov-entries x))
+
+  (def PIT-KIND-BOUNDARY () -> i64 (ty/PIT-KIND-BOUNDARY))
+  (def PIT-KIND-COND-NEG () -> i64 (ty/PIT-KIND-COND-NEG))
+  (def PIT-KIND-ARITH () -> i64 (ty/PIT-KIND-ARITH))
+  (def PIT-KIND-BITWISE () -> i64 (ty/PIT-KIND-BITWISE))
+  (def PIT-KIND-BOOL-CONST () -> i64 (ty/PIT-KIND-BOOL-CONST))
+  (def PIT-KIND-BRANCH () -> i64 (ty/PIT-KIND-BRANCH))
+  (def PIT-KIND-EQ-NEG () -> i64 (ty/PIT-KIND-EQ-NEG))
+  (def PIT-KIND-CONST-NUM () -> i64 (ty/PIT-KIND-CONST-NUM))
+  (def PIT-KIND-RETURN-VAL () -> i64 (ty/PIT-KIND-RETURN-VAL))
+  (def PIT-KIND-INCR-DECR () -> i64 (ty/PIT-KIND-INCR-DECR))
+  (def PIT-KIND-NEGATE-ARITH () -> i64 (ty/PIT-KIND-NEGATE-ARITH))
+  (def PIT-KIND-ARG-SWAP () -> i64 (ty/PIT-KIND-ARG-SWAP))
+  (def PIT-KIND-STR-CONST () -> i64 (ty/PIT-KIND-STR-CONST))
+  (def PIT-KIND-FLOAT-CONST () -> i64 (ty/PIT-KIND-FLOAT-CONST))
+  (def PIT-KIND-COND-DROP () -> i64 (ty/PIT-KIND-COND-DROP))
+  (def PIT-STATUS-KILLED () -> i64 (ty/PIT-STATUS-KILLED))
+  (def PIT-STATUS-SURVIVED () -> i64 (ty/PIT-STATUS-SURVIVED))
+  (def PIT-STATUS-TIMEOUT () -> i64 (ty/PIT-STATUS-TIMEOUT))
+  (def PIT-STATUS-UNVIABLE () -> i64 (ty/PIT-STATUS-UNVIABLE))
+  (def PIT-STATUS-EQUIVALENT () -> i64 (ty/PIT-STATUS-EQUIVALENT))
+  (def PIT-STATUS-NO-COVERAGE () -> i64 (ty/PIT-STATUS-NO-COVERAGE))
+  (def pit-make-file-scan ((path str) (sites (pvec MutantSite)) (suppressed i64)) -> PitFileScan (rp/pit-make-file-scan path sites suppressed))
+  (def pit-kind-name ((k i64)) -> str (ty/pit-kind-name k))
+  (def pit-status-name ((st i64)) -> str (ty/pit-status-name st))
+  (def pit-discover-mutants ((src str)) -> (pvec MutantSite) (mut/pit-discover-mutants src))
+  (def pit-discover-mutants-raw ((src str)) -> (pvec MutantSite) (mut/pit-discover-mutants-raw src))
+  (def pit-instrument-coverage ((src str) (probe-fn str)) -> (pair str (pvec str)) (sx/pit-instrument-coverage src probe-fn))
+  (def pit-parse-coverage-json ((js str)) -> (pvec PitCovEntry) (df/pit-parse-coverage-json js))
+  (def pit-coverage-to-json ((entries (pvec PitCovEntry))) -> str (df/pit-coverage-to-json entries))
+  (def pit-select-tests-for-mutant ((entries (pvec PitCovEntry)) (ms MutantSite)) -> (pvec str) (df/pit-select-tests-for-mutant entries ms))
+  (def pit-coverage-summary ((entries (pvec PitCovEntry)) (sites (pvec MutantSite))) -> (pair i64 i64) (df/pit-coverage-summary entries sites))
+  (def pit-order-mutants-kill-first ((sites (pvec MutantSite))) -> (pvec MutantSite) (sc/pit-order-mutants-kill-first sites))
+  (def pit-equivalent-reason ((src str) (ms MutantSite)) -> str (mut/pit-equivalent-reason src ms))
+  (def pit-prune-equivalents ((src str) (sites (pvec MutantSite))) -> (pair (pvec MutantSite) (pvec MutantSite)) (mut/pit-prune-equivalents src sites))
+  (def pit-equivalents-to-json ((src str) (equivs (pvec MutantSite))) -> str (rp/pit-equivalents-to-json src equivs))
+  (def pit-count-equivalents ((src str) (sites (pvec MutantSite))) -> i64 (mut/pit-count-equivalents src sites))
+  (def pit-parse-unified-diff ((diff-text str) (target-suffix str)) -> (pvec i64) (df/pit-parse-unified-diff diff-text target-suffix))
+  (def pit-filter-lines ((sites (pvec MutantSite)) (lines (pvec i64))) -> (pvec MutantSite) (mut/pit-filter-lines sites lines))
+  (def pit-filter-kinds ((sites (pvec MutantSite)) (kinds (pvec i64))) -> (pvec MutantSite) (mut/pit-filter-kinds sites kinds))
+  (def pit-filter-fns ((sites (pvec MutantSite)) (fns (pvec str))) -> (pvec MutantSite) (mut/pit-filter-fns sites fns))
+  (def pit-extract-imports ((src str)) -> (pvec str) (sx/pit-extract-imports src))
+  (def pit-per-fn-hashes ((src str)) -> (pvec (pair str str)) (sx/pit-per-fn-hashes src))
+  (def pit-expand-diff-callers ((src str) (changed-lines (pvec i64)) (hops i64)) -> (pvec i64) (sx/pit-expand-diff-callers src changed-lines hops))
+  (def pit-shard-sites ((sites (pvec MutantSite)) (shard-idx i64) (shard-total i64)) -> (pvec MutantSite) (mut/pit-shard-sites sites shard-idx shard-total))
+  (def pit-apply-mutant ((src str) (site MutantSite)) -> str (sc/pit-apply-mutant src site))
+  (def pit-emit-schemata ((src str) (sites (pvec MutantSite)) (id-expr str)) -> (pair str i64) (sc/pit-emit-schemata src sites id-expr))
+  (def pit-emit-schemata-wave ((src str) (sites (pvec MutantSite)) (id-expr str)) -> (tuple str (pvec MutantSite) (pvec MutantSite)) (sc/pit-emit-schemata-wave src sites id-expr))
+  (def pit-emit-schemata-wave-ex ((src str) (sites (pvec MutantSite)) (id-expr str)) -> (tuple str (pvec MutantSite) (pvec MutantSite) (pvec MutantSite)) (sc/pit-emit-schemata-wave-ex src sites id-expr))
+  (def pit-score-outcomes ((outs (pvec MutantOutcome)) (min-score-bps i64)) -> PitSummary (rp/pit-score-outcomes outs min-score-bps))
+  (def pit-compute-test-strength-bps ((outs (pvec MutantOutcome))) -> i64 (rp/pit-compute-test-strength-bps outs))
+  (def pit-compute-effective-score-bps ((sum PitSummary)) -> i64 (rp/pit-compute-effective-score-bps sum))
+  (def pit-all-unviable? ((sum PitSummary)) -> bool (rp/pit-all-unviable? sum))
+  (def pit-unviable-rate-bps ((sum PitSummary)) -> i64 (rp/pit-unviable-rate-bps sum))
+  (def pit-extract-source-line ((src str) (byte-pos i64) (max-len i64)) -> str (ty/pit-extract-source-line src byte-pos max-len))
+  (def pit-parse-baseline-json ((js str)) -> PitBaseline (df/pit-parse-baseline-json js))
+  (def pit-baseline-check ((sum PitSummary) (base PitBaseline) (max-drop-bps i64)) -> bool (rp/pit-baseline-check sum base max-drop-bps))
+  (def pit-fnv1a-hex ((s str)) -> str (ty/pit-fnv1a-hex s))
+  (def pit-mutant-cache-key ((target str) (src str) (ms MutantSite) (test-fp str)) -> str (df/pit-mutant-cache-key target src ms test-fp))
+  (def pit-parse-history-json ((js str)) -> (pvec PitHistoryEntry) (df/pit-parse-history-json js))
+  (def pit-history-lookup ((entries (pvec PitHistoryEntry)) (key str)) -> i64 (df/pit-history-lookup entries key))
+  (def pit-history-prune ((entries (pvec PitHistoryEntry)) (valid-keys (pvec str))) -> (pair (pvec PitHistoryEntry) i64) (df/pit-history-prune entries valid-keys))
+  (def pit-history-to-json ((entries (pvec PitHistoryEntry))) -> str (df/pit-history-to-json entries))
+  (def pit-sites-to-json ((sites (pvec MutantSite))) -> str (rp/pit-sites-to-json sites))
+  (def pit-suggest-assert ((ms MutantSite)) -> str (mut/pit-suggest-assert ms))
+  (def pit-per-function-json ((outs (pvec MutantOutcome))) -> str (rp/pit-per-function-json outs))
+  (def pit-summary-to-json ((target str) (sum PitSummary) (outs (pvec MutantOutcome))) -> str (rp/pit-summary-to-json target sum outs))
+  (def pit-summary-to-markdown ((target str) (sum PitSummary) (outs (pvec MutantOutcome))) -> str (rp/pit-summary-to-markdown target sum outs))
+  (def pit-summary-to-sarif ((target str) (sum PitSummary) (outs (pvec MutantOutcome))) -> str (rp/pit-summary-to-sarif target sum outs))
+  (def pit-summary-to-json-v2 ((target str) (sum PitSummary) (outs (pvec MutantOutcome)) (meta PitRunMeta)) -> str (rp/pit-summary-to-json-v2 target sum outs meta))
+  (def pit-summary-to-markdown-v2 ((target str) (sum PitSummary) (outs (pvec MutantOutcome)) (meta PitRunMeta)) -> str (rp/pit-summary-to-markdown-v2 target sum outs meta))
+  (def pit-summary-to-sarif-v2 ((target str) (sum PitSummary) (outs (pvec MutantOutcome)) (meta PitRunMeta)) -> str (rp/pit-summary-to-sarif-v2 target sum outs meta))
+  (def pit-summary-to-json-v3 ((target str) (sum PitSummary) (outs (pvec MutantOutcome)) (meta PitRunMeta) (v3 PitMetaV3)) -> str (rp/pit-summary-to-json-v3 target sum outs meta v3))
+  (def pit-summary-to-junit ((target str) (sum PitSummary) (outs (pvec MutantOutcome))) -> str (rf/pit-summary-to-junit target sum outs))
+  (def pit-summary-to-badge-svg ((score-bps i64) (label str)) -> str (rf/pit-summary-to-badge-svg score-bps label))
+  (def pit-summary-to-lcov ((target str) (outs (pvec MutantOutcome))) -> str (rf/pit-summary-to-lcov target outs))
+  (def pit-summary-to-pr-comment ((target str) (sum PitSummary) (outs (pvec MutantOutcome)) (meta PitMetaV3) (delta-bps i64) (has-baseline bool)) -> str (rf/pit-summary-to-pr-comment target sum outs meta delta-bps has-baseline))
+  (def pit-triage-json ((target str) (src str) (outs (pvec MutantOutcome)) (limit i64)) -> str (rf/pit-triage-json target src outs limit))
+  (def pit-diff-reports-json ((prev-js str) (curr-js str)) -> str (df/pit-diff-reports-json prev-js curr-js))
+  (def pit-summary-to-html ((target str) (src str) (sum PitSummary) (outs (pvec MutantOutcome)) (meta PitRunMeta) (cache-hits i64)) -> str (rf/pit-summary-to-html target src sum outs meta cache-hits))
+  (def pit-dir-scan-to-json ((root str) (scans (pvec PitFileScan)) (top-n i64)) -> str (rp/pit-dir-scan-to-json root scans top-n))
+  (def pit-dir-scan-to-text ((root str) (scans (pvec PitFileScan)) (top-n i64)) -> str (rp/pit-dir-scan-to-text root scans top-n))
+
+  ;; ---- Stryker Threshold & K-Run Stability Helpers (pitcore.hotspot) ----
+  (def PIT-VERDICT-KILLED-CONFIRMED () -> i64 (hs/PIT-VERDICT-KILLED-CONFIRMED))
+  (def PIT-VERDICT-SURVIVED-CONFIRMED () -> i64 (hs/PIT-VERDICT-SURVIVED-CONFIRMED))
+  (def PIT-VERDICT-UNVIABLE-CONFIRMED () -> i64 (hs/PIT-VERDICT-UNVIABLE-CONFIRMED))
+  (def PIT-VERDICT-EQUIV-CONFIRMED () -> i64 (hs/PIT-VERDICT-EQUIV-CONFIRMED))
+  (def PIT-VERDICT-FLAKY-SUSPECT () -> i64 (hs/PIT-VERDICT-FLAKY-SUSPECT))
+  (def pit-verdict-name ((v i64)) -> str (hs/pit-verdict-name v))
+  (def pit-classify-krun ((statuses i64-vec)) -> i64 (hs/pit-classify-krun statuses))
+  (def pit-threshold-band ((score-bps i64) (high-bps i64) (low-bps i64) (break-bps i64)) -> str
+    (hs/pit-threshold-band score-bps high-bps low-bps break-bps))
+  (def pit-threshold-passes? ((score-bps i64) (break-bps i64) (all-unviable bool)) -> bool
+    (hs/pit-threshold-passes? score-bps break-bps all-unviable))
+  (def pit-survival-budget-ok? ((survived i64) (no-cov i64) (max-survived i64) (max-no-cov i64)) -> bool
+    (hs/pit-survival-budget-ok? survived no-cov max-survived max-no-cov)))

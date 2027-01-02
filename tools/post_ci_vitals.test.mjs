@@ -159,8 +159,8 @@ await test('buildVitalsMarker generates canonical per-package and summary marker
 await test('computePackagePinMetadata matches live coreprinciples manifest_sha256 & multi-file libvitals hash', () => {
   const realPin = computePackagePinMetadata(REPO_ROOT, {
     name: 'coreprinciples',
-    pkgPath: 'coreprinciples',
-    infraGroup: null,
+    pkgPath: 'security-governance/coreprinciples',
+    infraGroup: 'security-governance',
   });
   assert.equal(realPin.manifestName, 'alien-coreprinciples');
   assert.equal(realPin.version, '0.1.0');
@@ -318,7 +318,7 @@ await test('executePostCiVitals upserts issue + PR comments on same-repo PR with
     ],
   });
   const prBody = `## 1. Root WHY & Linked Issues\nRoot WHY explained. Refs #26\n\n`
-    + `## 2. Scope & Affected Packages\n| Package | Path |\n|---|---|\n| coreprinciples | coreprinciples/ |\n\n`
+    + `## 2. Scope & Affected Packages\n| Package | Path |\n|---|---|\n| coreprinciples | security-governance/coreprinciples/ |\n\n`
     + `## 3. Target Vitals Issue(s) (For Automated CI Vitals Comment)\n| Package | Target Vitals Issue |\n|---|---|\n| \`coreprinciples\` | \`#26\` |\n`;
 
   const tmpSummary = path.join(os.tmpdir(), `step-summary-${Date.now()}.md`);
@@ -334,7 +334,7 @@ await test('executePostCiVitals upserts issue + PR comments on same-repo PR with
           head: { sha: 'abcdef1234567890abcdef1234567890abcdef12', repo: { full_name: 'AIKitLLC/alien-libs' } },
         },
       },
-      changedFiles: ['coreprinciples/lib/coreprinciples.aln'],
+      changedFiles: ['security-governance/coreprinciples/lib/coreprinciples.aln'],
       runId: '123456789',
       benchReport: makeFakeBenchReport('coreprinciples', { passedVerdict: true, withScaling: true }),
       ghClient: gh,
@@ -364,7 +364,7 @@ await test('executePostCiVitals upserts issue + PR comments on same-repo PR with
           head: { sha: 'fedcba0987654321fedcba0987654321fedcba09', repo: { full_name: 'AIKitLLC/alien-libs' } },
         },
       },
-      changedFiles: ['coreprinciples/lib/coreprinciples.aln'],
+      changedFiles: ['security-governance/coreprinciples/lib/coreprinciples.aln'],
       runId: '123456790',
       benchReport: makeFakeBenchReport('coreprinciples', { passedVerdict: true, withScaling: false }),
       ghClient: gh,
@@ -393,7 +393,7 @@ await test('executePostCiVitals gracefully skips GitHub writes on fork PR while 
           head: { sha: '1111222233334444555566667777888899990000', repo: { full_name: 'fork-user/alien-libs' } },
         },
       },
-      changedFiles: ['coreprinciples/lib/coreprinciples.aln'],
+      changedFiles: ['security-governance/coreprinciples/lib/coreprinciples.aln'],
       benchReport: makeFakeBenchReport('coreprinciples', { passedVerdict: true, withScaling: false }),
       ghClient: gh,
       stepSummaryPath: tmpSummary,
@@ -422,7 +422,7 @@ await test('executePostCiVitals handles missing [Vitals] issue under AUTO withou
         head: { sha: 'aaaa1111bbbb2222cccc3333dddd4444eeee5555', repo: { full_name: 'AIKitLLC/alien-libs' } },
       },
     },
-    changedFiles: ['coreprinciples/lib/coreprinciples.aln'],
+    changedFiles: ['security-governance/coreprinciples/lib/coreprinciples.aln'],
     benchReport: makeFakeBenchReport('coreprinciples', { passedVerdict: true, withScaling: false }),
     ghClient: gh,
   });
@@ -567,7 +567,7 @@ await test('P1-3: executePostCiVitals prefers PR head.sha over synthetic GITHUB_
         head: { sha: headSha, repo: { full_name: 'AIKitLLC/alien-libs' } },
       },
     },
-    changedFiles: ['coreprinciples/lib/coreprinciples.aln'],
+    changedFiles: ['security-governance/coreprinciples/lib/coreprinciples.aln'],
     envSha: mergeSha,
     benchReport: makeFakeBenchReport('coreprinciples', { passedVerdict: true, withScaling: false }),
     ghClient: gh,
@@ -630,7 +630,7 @@ await test('P1-5 & P2-8: --skip-bench renders SKIPPED (not FAIL), GC-64K perfgua
     repo: 'AIKitLLC/alien-libs',
     eventName: 'pull_request',
     event: {},
-    changedFiles: ['coreprinciples/lib/coreprinciples.aln'],
+    changedFiles: ['security-governance/coreprinciples/lib/coreprinciples.aln'],
     dryRun: true,
     skipBench: true,
   });
@@ -649,7 +649,7 @@ await test('P1-5 & P2-8: --skip-bench renders SKIPPED (not FAIL), GC-64K perfgua
     repo: 'AIKitLLC/alien-libs',
     eventName: 'pull_request',
     event: {},
-    changedFiles: ['coreprinciples/lib/coreprinciples.aln'],
+    changedFiles: ['security-governance/coreprinciples/lib/coreprinciples.aln'],
     dryRun: true,
     benchReport: badGcBench,
   });
@@ -669,7 +669,7 @@ await test('P1-5 & P2-8: --skip-bench renders SKIPPED (not FAIL), GC-64K perfgua
         head: { sha: 'a'.repeat(40), repo: { full_name: 'AIKitLLC/alien-libs' } },
       },
     },
-    changedFiles: ['coreprinciples/lib/coreprinciples.aln'],
+    changedFiles: ['security-governance/coreprinciples/lib/coreprinciples.aln'],
     dryRun: true,
     benchReport: makeFakeBenchReport('coreprinciples', { passedVerdict: true, withScaling: false }),
   });

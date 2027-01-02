@@ -148,19 +148,27 @@ function walkAln(dir) {
 }
 
 function discoverPackages(rootDir, opts) {
+  const metaDirs = new Set(['tools', 'benchmarks', 'ade', 'registry', 'cabi', 'vitals']);
   const pkgs = [];
   for (const entry of fs.readdirSync(rootDir, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    if (entry.name.startsWith('.') || entry.name === 'tools' || entry.name === 'benchmarks') continue;
-    const pkgDir = path.join(rootDir, entry.name);
-    if (fs.existsSync(path.join(pkgDir, 'alien.sexp'))) {
+    if (!entry.isDirectory() || entry.name.startsWith('.') || metaDirs.has(entry.name)) continue;
+    const topDir = path.join(rootDir, entry.name);
+    if (fs.existsSync(path.join(topDir, 'alien.sexp'))) {
       pkgs.push(entry.name);
+      continue;
+    }
+    for (const sub of fs.readdirSync(topDir, { withFileTypes: true })) {
+      if (!sub.isDirectory() || sub.name.startsWith('.')) continue;
+      if (fs.existsSync(path.join(topDir, sub.name, 'alien.sexp'))) {
+        pkgs.push(`${entry.name}/${sub.name}`);
+      }
     }
   }
   pkgs.sort();
   return pkgs.filter((p) => {
-    if (opts.pkgs.length > 0 && !opts.pkgs.includes(p)) return false;
-    if (opts.excludePkgs.includes(p)) return false;
+    const shortName = path.basename(p);
+    if (opts.pkgs.length > 0 && !opts.pkgs.includes(p) && !opts.pkgs.includes(shortName)) return false;
+    if (opts.excludePkgs.includes(p) || opts.excludePkgs.includes(shortName)) return false;
     return true;
   });
 }

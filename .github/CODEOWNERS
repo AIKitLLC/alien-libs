@@ -1,0 +1,33 @@
+# AIKitLLC/alien-libs CODEOWNERS -- Option B 6-Group Physical Infra Subdirectories
+# Default owner
+* @tuannx
+
+# 1. AI & Model Inference
+/ai-inference/ @tuannx
+
+# 2. Audio & Speech Processing
+/audio-speech/ @tuannx
+
+# 3. Graphics, Media & UI Accessibility
+/graphics-media/ @tuannx
+
+# 4. Algorithms, Planning & Statistics
+/algorithms-math/ @tuannx
+
+# 5. Security & Governance
+/security-governance/ @tuannx
+
+# 6. Verification & Developer Experience (+ Cross-ADE MCP & Skills kit)
+/verification-dx/ @tuannx
+/ade/ @tuannx
+
+# Repo-level SSOT Catalog, Registry/ABI, Vitals, C-ABI, Perf Budgets, Tools & CI
+/catalog.json @tuannx
+/catalog.sexp @tuannx
+/ade-budgets.json @tuannx
+/cabi/ @tuannx
+/registry/ @tuannx
+/vitals/ @tuannx
+/tools/ @tuannx
+/Makefile @tuannx
+/.github/ @tuannx

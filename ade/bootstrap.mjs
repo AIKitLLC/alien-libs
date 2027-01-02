@@ -74,8 +74,8 @@ function main() {
       ciPinVersion: abi.ciPin.version,
       registeredPackages: reg.packages.length,
       supportedClients: Object.keys(CLIENTS),
-      resources: ["studio://principles/core", "studio://registry/index"],
-      smokeCommand: "node registry/verify_registry.mjs && node ade/smoke-test.mjs",
+      resources: ["studio://principles/core", "studio://registry/index", "studio://vitals/ledger"],
+      smokeCommand: "node registry/verify_registry.mjs && node tools/check_catalog.mjs && node ade/smoke-test.mjs",
     };
     console.log(JSON.stringify(summary, null, 2));
     return;

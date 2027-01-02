@@ -26,12 +26,21 @@ const ALIEN_BIN_DIR = resolve(
     : join(process.env.HOME || "", ".alien", "bin"),
 );
 const ALIEN_RUN_BIN = join(ALIEN_BIN_DIR, "alien-run");
-const REGCHECK_LIB = join(REPO_ROOT, "regcheck", "lib");
+const REGCHECK_LIB = join(REPO_ROOT, "verification-dx", "regcheck", "lib");
 const REGCHECK_CLI = join(__dirname, "regcheck_cli.aln");
 const REGISTRY_PATH = join(__dirname, "registry.json");
 const ABI_PATH = join(__dirname, "alien_abi.json");
 
 const PKG_NAME_RE = /^[a-z][a-z0-9_-]{0,31}$/;
+const META_DIRS = new Set(["ade", "benchmarks", "cabi", "registry", "tools", "vitals"]);
+const INFRA_GROUPS = new Set([
+  "ai-inference",
+  "audio-speech",
+  "graphics-media",
+  "algorithms-math",
+  "security-governance",
+  "verification-dx",
+]);
 
 function sha256File(path) {
   return createHash("sha256").update(readFileSync(path)).digest("hex");
@@ -50,17 +59,35 @@ function sha256SourceFiles(root, sourceFilesSpec, fallbackRel) {
 }
 
 function discoverDiskPackages() {
-  const dirs = readdirSync(REPO_ROOT, { withFileTypes: true })
-    .filter((d) => d.isDirectory() && PKG_NAME_RE.test(d.name) && existsSync(join(REPO_ROOT, d.name, "alien.sexp")))
-    .map((d) => d.name)
-    .sort();
-  return dirs.map((folder) => {
-    const manifestPath = join(REPO_ROOT, folder, "alien.sexp");
-    return {
-      folder,
-      manifest_sha256: sha256File(manifestPath),
-    };
-  });
+  const packages = [];
+  const rootEntries = readdirSync(REPO_ROOT, { withFileTypes: true });
+  for (const d of rootEntries) {
+    if (!d.isDirectory() || d.name.startsWith(".") || META_DIRS.has(d.name)) continue;
+    assert.equal(
+      existsSync(join(REPO_ROOT, d.name, "alien.sexp")),
+      false,
+      `Found stray flat root package '${d.name}/alien.sexp'; all packages must live under <infra-group>/<pkg>/`,
+    );
+    const groupDir = join(REPO_ROOT, d.name);
+    const subEntries = readdirSync(groupDir, { withFileTypes: true });
+    for (const sub of subEntries) {
+      if (!sub.isDirectory() || !PKG_NAME_RE.test(sub.name)) continue;
+      const manifestPath = join(groupDir, sub.name, "alien.sexp");
+      if (!existsSync(manifestPath)) continue;
+      assert.ok(
+        INFRA_GROUPS.has(d.name),
+        `Package '${d.name}/${sub.name}' is under unknown infra group '${d.name}'`,
+      );
+      packages.push({
+        folder: sub.name,
+        infra_group: d.name,
+        path: `${d.name}/${sub.name}`,
+        manifest_sha256: sha256File(manifestPath),
+      });
+    }
+  }
+  packages.sort((a, b) => a.folder.localeCompare(b.folder));
+  return packages;
 }
 
 function runAlienRegcheck(compilerVersion, entries) {
@@ -105,12 +132,15 @@ function main() {
   assert.ok(Array.isArray(reg.packages) && reg.packages.length > 0, "registry.json packages empty");
 
   const disk = discoverDiskPackages();
-  const diskMap = new Map(disk.map((d) => [d.folder, d.manifest_sha256]));
+  const diskByFolder = new Map(disk.map((d) => [d.folder, d]));
 
   if (syncDigests) {
     for (const p of reg.packages) {
-      if (diskMap.has(p.folder)) {
-        p.manifest_sha256 = diskMap.get(p.folder);
+      if (diskByFolder.has(p.folder)) {
+        const d = diskByFolder.get(p.folder);
+        p.infra_group = d.infra_group;
+        p.path = d.path;
+        p.manifest_sha256 = d.manifest_sha256;
       }
     }
     writeFileSync(REGISTRY_PATH, `${JSON.stringify(reg, null, 2)}\n`, "utf8");
@@ -118,19 +148,22 @@ function main() {
 
   const regFolders = reg.packages.map((p) => p.folder).sort();
   const diskFolders = disk.map((d) => d.folder).sort();
-  assert.deepEqual(regFolders, diskFolders, "registry.json packages must match disk */alien.sexp 1:1");
+  assert.deepEqual(regFolders, diskFolders, "registry.json packages must match disk */*/alien.sexp 1:1");
 
   for (const p of reg.packages) {
-    const liveSha = diskMap.get(p.folder);
-    assert.equal(p.manifest_sha256, liveSha, `manifest_sha256 drift for ${p.folder}/alien.sexp`);
+    const d = diskByFolder.get(p.folder);
+    assert.ok(INFRA_GROUPS.has(p.infra_group), `invalid infra_group '${p.infra_group}' for ${p.folder}`);
+    assert.equal(p.infra_group, d.infra_group, `infra_group mismatch for ${p.folder}`);
+    assert.equal(p.path, d.path, `path mismatch for ${p.folder}`);
+    assert.equal(p.manifest_sha256, d.manifest_sha256, `manifest_sha256 drift for ${d.path}/alien.sexp`);
     assert.equal(p.caps, "none", `package ${p.folder} must declare caps=none`);
     if (p.source_sha256 !== undefined) {
-      const liveSrcSha = sha256SourceFiles(REPO_ROOT, p.source_files, `${p.folder}/lib/${p.folder}.aln`);
-      assert.equal(p.source_sha256, liveSrcSha, `source_sha256 drift for ${p.folder}`);
+      const liveSrcSha = sha256SourceFiles(REPO_ROOT, p.source_files, `${d.path}/lib/${p.folder}.aln`);
+      assert.equal(p.source_sha256, liveSrcSha, `source_sha256 drift for ${d.path}`);
       assert.equal(
         p.pin_spec,
         `${p.name}@${p.version}#sha256:${liveSrcSha}`,
-        `pin_spec mismatch for ${p.folder}`,
+        `pin_spec mismatch for ${d.path}`,
       );
     }
   }

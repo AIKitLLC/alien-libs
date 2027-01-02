@@ -274,6 +274,30 @@ function runMcpSession(envOverrides = {}) {
         method: "tools/call",
         params: { name: "alien_libs.vitals.pin_inspect", arguments: { package: "../etc/passwd" } },
       },
+      {
+        jsonrpc: "2.0",
+        id: 24,
+        method: "tools/call",
+        params: { name: "list_alien_libs", arguments: { infra_group: "security-governance" } },
+      },
+      {
+        jsonrpc: "2.0",
+        id: 25,
+        method: "tools/call",
+        params: { name: "list_alien_libs", arguments: { infra_group: "ai-inference" } },
+      },
+      {
+        jsonrpc: "2.0",
+        id: 26,
+        method: "tools/call",
+        params: { name: "list_alien_libs", arguments: { infra_group: "nonexistent-group" } },
+      },
+      {
+        jsonrpc: "2.0",
+        id: 27,
+        method: "tools/call",
+        params: { name: "alien_libs.registry.inspect", arguments: { package: "verification-dx/regcheck" } },
+      },
     ];
 
     for (const r of requests) {
@@ -378,6 +402,26 @@ function runMcpSession(envOverrides = {}) {
 
         const badVitalsInspect = responses.get(23);
         assert.ok(badVitalsInspect?.error, "path traversal in vitals.pin_inspect must be rejected");
+
+        const secLibs = responses.get(24)?.result?.structuredContent;
+        assert.equal(secLibs?.infra_group, "security-governance");
+        assert.equal(secLibs?.packages?.length, 7);
+        assert.ok(secLibs.packages.every((p) => p.path.startsWith("security-governance/")));
+
+        const aiLibs = responses.get(25)?.result?.structuredContent;
+        assert.equal(aiLibs?.infra_group, "ai-inference");
+        assert.equal(aiLibs?.packages?.length, 7);
+        assert.ok(aiLibs.packages.every((p) => p.path.startsWith("ai-inference/")));
+
+        const badGroup = responses.get(26);
+        assert.ok(badGroup?.error, "invalid infra_group must return JSON-RPC error");
+        assert.match(badGroup.error.message, /Unknown infra_group/);
+
+        const regInspectPath = responses.get(27)?.result?.structuredContent;
+        assert.equal(regInspectPath?.folder, "regcheck");
+        assert.equal(regInspectPath?.path, "verification-dx/regcheck");
+        assert.equal(regInspectPath?.digestMatchesDisk, true);
+        assert.equal(regInspectPath?.commands?.test, "make -C verification-dx/regcheck test");
 
         resolvePromise({
           coreHash: coreJson.hash,

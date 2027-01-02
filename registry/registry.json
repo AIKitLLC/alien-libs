@@ -1,10 +1,12 @@
 {
   "schemaVersion": "1.0",
+  "layout": "option-b-physical-infra-subdirs",
   "anchorRef": "AIKitLLC/lumilink-be#8033",
-  "issueRef": "AIKitLLC/alien-libs#7",
   "packages": [
     {
       "folder": "bitwriter",
+      "infra_group": "graphics-media",
+      "path": "graphics-media/bitwriter",
       "name": "alien-bitwriter",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",
@@ -19,6 +21,8 @@
     },
     {
       "folder": "coreprinciples",
+      "infra_group": "security-governance",
+      "path": "security-governance/coreprinciples",
       "name": "alien-coreprinciples",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",
@@ -30,12 +34,14 @@
       "source_repo": "AIKitLLC/alien-libs",
       "summary": "Core Principles v1.0 (#8033) SKY/WHY compliance gate, I*C/E priority math, and studio://principles/core MCP envelope",
       "manifest_sha256": "a645c55c94c09b1de9dc867cb58eb27b9af694d49e460d736aa43b2d0be2cddf",
-      "source_files": "coreprinciples/lib/coreprinciples.aln,coreprinciples/lib/coreprinciples/doctrine.aln,coreprinciples/lib/coreprinciples/envelope.aln,coreprinciples/lib/coreprinciples/gate.aln,coreprinciples/lib/coreprinciples/hash.aln",
+      "source_files": "security-governance/coreprinciples/lib/coreprinciples.aln,security-governance/coreprinciples/lib/coreprinciples/doctrine.aln,security-governance/coreprinciples/lib/coreprinciples/envelope.aln,security-governance/coreprinciples/lib/coreprinciples/gate.aln,security-governance/coreprinciples/lib/coreprinciples/hash.aln",
       "source_sha256": "c96728693f59ee29cbf286a2640b5a36ac990421bb5dcf08043ecd7cfaa44922",
       "pin_spec": "alien-coreprinciples@0.1.0#sha256:c96728693f59ee29cbf286a2640b5a36ac990421bb5dcf08043ecd7cfaa44922"
     },
     {
       "folder": "cropdiff",
+      "infra_group": "graphics-media",
+      "path": "graphics-media/cropdiff",
       "name": "alien-cropdiff",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",
@@ -47,12 +53,14 @@
       "source_repo": "AIKitLLC/aikit-world-si-desktop",
       "summary": "Deterministic 5-crop diagnostic refiner and region-preserving visual diff kernel",
       "manifest_sha256": "cf7459470d29e1b999cabc78fed9205dc77e02a008208071657a196c46bb17a5",
-      "source_files": "cropdiff/lib/cropdiff.aln,cropdiff/lib/cropdiff/guards.aln,cropdiff/lib/cropdiff/metrics.aln,cropdiff/lib/cropdiff/svg.aln,cropdiff/lib/cropdiff/verdict.aln",
+      "source_files": "graphics-media/cropdiff/lib/cropdiff.aln,graphics-media/cropdiff/lib/cropdiff/guards.aln,graphics-media/cropdiff/lib/cropdiff/metrics.aln,graphics-media/cropdiff/lib/cropdiff/svg.aln,graphics-media/cropdiff/lib/cropdiff/verdict.aln",
       "source_sha256": "6a308bb8d06e4f6c208d9d2255e754b66b93afbf7236f13d80ad650ebf7ca1dd",
       "pin_spec": "alien-cropdiff@0.1.0#sha256:6a308bb8d06e4f6c208d9d2255e754b66b93afbf7236f13d80ad650ebf7ca1dd"
     },
     {
       "folder": "depgraph",
+      "infra_group": "verification-dx",
+      "path": "verification-dx/depgraph",
       "name": "alien-depgraph",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",
@@ -67,6 +75,8 @@
     },
     {
       "folder": "easing",
+      "infra_group": "graphics-media",
+      "path": "graphics-media/easing",
       "name": "alien-easing",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",
@@ -81,6 +91,8 @@
     },
     {
       "folder": "edge_kernels_abi",
+      "infra_group": "verification-dx",
+      "path": "verification-dx/edge_kernels_abi",
       "name": "alien-edge_kernels_abi",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",
@@ -91,10 +103,12 @@
       "unviable": 0,
       "source_repo": "AIKitLLC/aikit-world-si",
       "summary": "Single-source Edge WASM flat-ABI wire codec, DoS validators, and chained dual-lane FNV-1a receipt proof leaf",
-      "manifest_sha256": "da56942b749fde006d1a4fb00b2ebb9d40dece82b6fc73ff93bbcf91ae956621"
+      "manifest_sha256": "fc83cbe2128686b821e5944a2dab30d5c9de5325f78fac7f4e1c9f92bf233d20"
     },
     {
       "folder": "fbank",
+      "infra_group": "audio-speech",
+      "path": "audio-speech/fbank",
       "name": "alien-fbank",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",
@@ -109,6 +123,8 @@
     },
     {
       "folder": "fixedarena",
+      "infra_group": "algorithms-math",
+      "path": "algorithms-math/fixedarena",
       "name": "alien-fixedarena",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",
@@ -123,6 +139,8 @@
     },
     {
       "folder": "flowmatch",
+      "infra_group": "ai-inference",
+      "path": "ai-inference/flowmatch",
       "name": "alien-flowmatch",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",
@@ -134,12 +152,14 @@
       "source_repo": "AIKitLLC/alien-libs",
       "summary": "Flow-matching schedule for few-step image models",
       "manifest_sha256": "57f9642f73373015f5c86038b3c530584886c34463b577b23ee6622b57d6a7c2",
-      "source_files": "flowmatch/lib/flowmatch.aln",
+      "source_files": "ai-inference/flowmatch/lib/flowmatch.aln",
       "source_sha256": "48bf34805e8040e5fd67ec7428e425c966cdd038b309ebde103dc093ae9cd4a5",
       "pin_spec": "alien-flowmatch@0.1.0#sha256:48bf34805e8040e5fd67ec7428e425c966cdd038b309ebde103dc093ae9cd4a5"
     },
     {
       "folder": "gaussian",
+      "infra_group": "algorithms-math",
+      "path": "algorithms-math/gaussian",
       "name": "alien-gaussian",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",
@@ -154,6 +174,8 @@
     },
     {
       "folder": "goap",
+      "infra_group": "algorithms-math",
+      "path": "algorithms-math/goap",
       "name": "alien-goap",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",
@@ -168,6 +190,8 @@
     },
     {
       "folder": "hybridbridge",
+      "infra_group": "security-governance",
+      "path": "security-governance/hybridbridge",
       "name": "alien-hybridbridge",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",
@@ -179,12 +203,14 @@
       "source_repo": "AIKitLLC/aikit-world-si",
       "summary": "Fail-closed external-asset SHA-256, MIME-magic, SSRF and leak verifier",
       "manifest_sha256": "51e325f78649e7cbc235ca4afe1dadf7de29015c64b408f931eb716c47fb554d",
-      "source_files": "hybridbridge/lib/hybridbridge.aln",
+      "source_files": "security-governance/hybridbridge/lib/hybridbridge.aln",
       "source_sha256": "67e5dee93515aa3883a5441cb356f287ce30df7b7deb8ce9a8671900ee140c30",
       "pin_spec": "alien-hybridbridge@0.1.0#sha256:67e5dee93515aa3883a5441cb356f287ce30df7b7deb8ce9a8671900ee140c30"
     },
     {
       "folder": "isodiorama",
+      "infra_group": "graphics-media",
+      "path": "graphics-media/isodiorama",
       "name": "alien-isodiorama",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",
@@ -196,12 +222,14 @@
       "source_repo": "AIKitLLC/aikit-comic-pages",
       "summary": "Isometric 3D dollhouse camera, 2-wall cutaway culling, 3-mood lighting, and ray-AABB picking",
       "manifest_sha256": "01480a13ce368808f277701b24e9c288b30939a296da714d1f65b8793852bdbc",
-      "source_files": "isodiorama/lib/isodiorama.aln,isodiorama/lib/isodiorama/camera.aln,isodiorama/lib/isodiorama/cull.aln,isodiorama/lib/isodiorama/picking.aln,isodiorama/lib/isodiorama/vec3.aln",
+      "source_files": "graphics-media/isodiorama/lib/isodiorama.aln,graphics-media/isodiorama/lib/isodiorama/camera.aln,graphics-media/isodiorama/lib/isodiorama/cull.aln,graphics-media/isodiorama/lib/isodiorama/picking.aln,graphics-media/isodiorama/lib/isodiorama/vec3.aln",
       "source_sha256": "05203aeae4702e0c1e8ce96bc99112a3f5f3c6c8fbbea67c89da7dc1844cafbd",
       "pin_spec": "alien-isodiorama@0.1.0#sha256:05203aeae4702e0c1e8ce96bc99112a3f5f3c6c8fbbea67c89da7dc1844cafbd"
     },
     {
       "folder": "libvitals",
+      "infra_group": "verification-dx",
+      "path": "verification-dx/libvitals",
       "name": "alien-libvitals",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",
@@ -213,12 +241,14 @@
       "source_repo": "AIKitLLC/alien-libs",
       "summary": "Pure-Alien SemVer drift gate, immutable SHA-256 pin parser, and Vitals SLA evaluator",
       "manifest_sha256": "2db0cb94abe27092221fd0d9bd63a473ee3540e416fa9f0ba506f7418d124ba5",
-      "source_files": "libvitals/lib/libvitals.aln",
+      "source_files": "verification-dx/libvitals/lib/libvitals.aln",
       "source_sha256": "eec6b289fb61c2c4ab8fae9a647a7d6b34358f2555b838433036c17d348e00af",
       "pin_spec": "alien-libvitals@0.1.0#sha256:eec6b289fb61c2c4ab8fae9a647a7d6b34358f2555b838433036c17d348e00af"
     },
     {
       "folder": "lockcheck",
+      "infra_group": "security-governance",
+      "path": "security-governance/lockcheck",
       "name": "alien-lockcheck",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",
@@ -233,6 +263,8 @@
     },
     {
       "folder": "membudget",
+      "infra_group": "ai-inference",
+      "path": "ai-inference/membudget",
       "name": "alien-membudget",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",
@@ -244,12 +276,14 @@
       "source_repo": "AIKitLLC/alien-libs",
       "summary": "Overflow-safe unified-memory budget and bandwidth roofline estimator",
       "manifest_sha256": "56de949bd2d515799ec8e7082fd8de3e9bd9f13744230a5841dc16d13393d9f0",
-      "source_files": "membudget/lib/membudget.aln",
+      "source_files": "ai-inference/membudget/lib/membudget.aln",
       "source_sha256": "a9b488e203aabaf205f1c87d9417e4e3e75ba1de47eb50c9746b79af97f2d51c",
       "pin_spec": "alien-membudget@0.1.0#sha256:a9b488e203aabaf205f1c87d9417e4e3e75ba1de47eb50c9746b79af97f2d51c"
     },
     {
       "folder": "perfguard",
+      "infra_group": "verification-dx",
+      "path": "verification-dx/perfguard",
       "name": "alien-perfguard",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",
@@ -264,6 +298,8 @@
     },
     {
       "folder": "pitcore",
+      "infra_group": "verification-dx",
+      "path": "verification-dx/pitcore",
       "name": "alien-pitcore",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",
@@ -278,6 +314,8 @@
     },
     {
       "folder": "pose14",
+      "infra_group": "graphics-media",
+      "path": "graphics-media/pose14",
       "name": "alien-pose14",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",
@@ -289,12 +327,14 @@
       "source_repo": "AIKitLLC/aikit-world-si",
       "summary": "Physics-constrained 14-bone procedural pose and analytic 2-bone IK solver",
       "manifest_sha256": "610f76ffa3e822ad29661401b020adf451e43c0539348a5c8fa778df83f01c8f",
-      "source_files": "pose14/lib/pose14.aln,pose14/lib/pose14/audit.aln,pose14/lib/pose14/geom.aln,pose14/lib/pose14/rom.aln",
+      "source_files": "graphics-media/pose14/lib/pose14.aln,graphics-media/pose14/lib/pose14/audit.aln,graphics-media/pose14/lib/pose14/geom.aln,graphics-media/pose14/lib/pose14/rom.aln",
       "source_sha256": "8d1114455df9f6c197fab509f8eba86403d8f1c04f7d6d8fc6eea20524baecb7",
       "pin_spec": "alien-pose14@0.1.0#sha256:8d1114455df9f6c197fab509f8eba86403d8f1c04f7d6d8fc6eea20524baecb7"
     },
     {
       "folder": "quality_daemon",
+      "infra_group": "verification-dx",
+      "path": "verification-dx/quality_daemon",
       "name": "alien-quality_daemon",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",
@@ -305,10 +345,12 @@
       "unviable": 0,
       "source_repo": "AIKitLLC/aikit-world-si-desktop",
       "summary": "Pure-Alien quality sub-daemon router, hard DoS bounds validator, and constant-time chained SHA-256 receipt verifier leaf",
-      "manifest_sha256": "2841e8807cd3cea9a4123f151250278752f869fce10d806399e459234add2687"
+      "manifest_sha256": "b299dfe4029c400e128f544db5bca947dc7da18109f1b129f81ce8bfac27ec60"
     },
     {
       "folder": "quant",
+      "infra_group": "ai-inference",
+      "path": "ai-inference/quant",
       "name": "alien-quant",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",
@@ -323,6 +365,8 @@
     },
     {
       "folder": "receiptproof",
+      "infra_group": "security-governance",
+      "path": "security-governance/receiptproof",
       "name": "alien-receiptproof",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",
@@ -337,6 +381,8 @@
     },
     {
       "folder": "redact",
+      "infra_group": "security-governance",
+      "path": "security-governance/redact",
       "name": "alien-redact",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",
@@ -348,12 +394,14 @@
       "source_repo": "AIKitLLC/alien-libs",
       "summary": "Masks credentials and personal data in free text",
       "manifest_sha256": "08f26a9f3469e082d42132da46ddff6282da040c0d19dc186a3eeef666860059",
-      "source_files": "redact/lib/redact.aln,redact/lib/redact/entropy.aln,redact/lib/redact/ip_text.aln,redact/lib/redact/pan_luhn.aln,redact/lib/redact/pii_scan.aln,redact/lib/redact/secret_scan.aln,redact/lib/redact/spans.aln,redact/lib/redact/stream.aln",
+      "source_files": "security-governance/redact/lib/redact.aln,security-governance/redact/lib/redact/entropy.aln,security-governance/redact/lib/redact/ip_text.aln,security-governance/redact/lib/redact/pan_luhn.aln,security-governance/redact/lib/redact/pii_scan.aln,security-governance/redact/lib/redact/secret_scan.aln,security-governance/redact/lib/redact/spans.aln,security-governance/redact/lib/redact/stream.aln",
       "source_sha256": "654df5ac1c1959c19e2498cc7780322f0aa3fe5a7d6e497dee4466f1949db612",
       "pin_spec": "alien-redact@0.1.0#sha256:654df5ac1c1959c19e2498cc7780322f0aa3fe5a7d6e497dee4466f1949db612"
     },
     {
       "folder": "regcheck",
+      "infra_group": "verification-dx",
+      "path": "verification-dx/regcheck",
       "name": "alien-regcheck",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",
@@ -365,12 +413,14 @@
       "source_repo": "AIKitLLC/alien-libs",
       "summary": "Deterministic Pure-Alien leaf registry and compiler ABI compatibility validator",
       "manifest_sha256": "2529a003333130cc79772a0d2dae5b98a6c4fdd20dc14c2aab768da2159b6769",
-      "source_files": "regcheck/lib/regcheck.aln",
+      "source_files": "verification-dx/regcheck/lib/regcheck.aln",
       "source_sha256": "bf6dd7f1e8076bcb1adacbd4a1ef07a7caefa24a7aa3c045b5435ee263152dc2",
       "pin_spec": "alien-regcheck@0.1.0#sha256:bf6dd7f1e8076bcb1adacbd4a1ef07a7caefa24a7aa3c045b5435ee263152dc2"
     },
     {
       "folder": "ringbuf",
+      "infra_group": "algorithms-math",
+      "path": "algorithms-math/ringbuf",
       "name": "alien-ringbuf",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",
@@ -385,6 +435,8 @@
     },
     {
       "folder": "rope",
+      "infra_group": "ai-inference",
+      "path": "ai-inference/rope",
       "name": "alien-rope",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",
@@ -396,12 +448,14 @@
       "source_repo": "AIKitLLC/alien-libs",
       "summary": "Rotary position tables for text and pictures",
       "manifest_sha256": "04cb11dfb099215897310487a9465afa6d5e5bcf6ab3b8bf97720f30938d26f9",
-      "source_files": "rope/lib/rope.aln",
+      "source_files": "ai-inference/rope/lib/rope.aln",
       "source_sha256": "8d9cf1606d0d6db714e19d64394ef918ad6d3d95afba89ea5d59c71115878d41",
       "pin_spec": "alien-rope@0.1.0#sha256:8d9cf1606d0d6db714e19d64394ef918ad6d3d95afba89ea5d59c71115878d41"
     },
     {
       "folder": "safetensors",
+      "infra_group": "ai-inference",
+      "path": "ai-inference/safetensors",
       "name": "alien-safetensors",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",
@@ -413,12 +467,14 @@
       "source_repo": "AIKitLLC/alien-libs",
       "summary": "SafeTensors index reader, float decoder and writer",
       "manifest_sha256": "3a504a56945a6127b6e445da6793ab46db7a347abaacf727396ab8f513b17eb0",
-      "source_files": "safetensors/lib/safetensors.aln,safetensors/lib/safetensors/dtypes.aln,safetensors/lib/safetensors/metadata.aln",
+      "source_files": "ai-inference/safetensors/lib/safetensors.aln,ai-inference/safetensors/lib/safetensors/dtypes.aln,ai-inference/safetensors/lib/safetensors/metadata.aln",
       "source_sha256": "08d6a095fff02eb5e07ef3853b26a172a70962d47f34f3c3f3a1554ce3870934",
       "pin_spec": "alien-safetensors@0.1.0#sha256:08d6a095fff02eb5e07ef3853b26a172a70962d47f34f3c3f3a1554ce3870934"
     },
     {
       "folder": "sdfaccel",
+      "infra_group": "graphics-media",
+      "path": "graphics-media/sdfaccel",
       "name": "alien-sdfaccel",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",
@@ -429,10 +485,12 @@
       "unviable": 0,
       "source_repo": "AIKitLLC/aikit-comic-pages",
       "summary": "Pure-Alien BVH/AABB spatial pruning, Keinert adaptive over-relaxation SDF marcher, dirty-tile clamping, and FNV-1a frame receipt leaf",
-      "manifest_sha256": "ee6db746bb56fea0ce8f70ab29ab8ec99c9c3a1c4ddddd1959895dd2a3078ef6"
+      "manifest_sha256": "e2ff6168963682e5470f100722ea7f450aa3ca6240fbac051a5353f4a6d5670b"
     },
     {
       "folder": "springpolicy",
+      "infra_group": "graphics-media",
+      "path": "graphics-media/springpolicy",
       "name": "alien-springpolicy",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",
@@ -444,12 +502,14 @@
       "source_repo": "AIKitLLC/aikit-world-si",
       "summary": "Tiny byte-budget 16-keyframe choreography and damped spring-damper secondary-motion physics compiler",
       "manifest_sha256": "5a9bb0fed71cdad9221806e1d32a7cda02e5e7f7a0e95c43ae633c5b254a7cf5",
-      "source_files": "springpolicy/lib/springpolicy.aln",
+      "source_files": "graphics-media/springpolicy/lib/springpolicy.aln",
       "source_sha256": "e18148f515ea6c4a07feb2562bdca8e700f4bad3346f69166f2383fb9de14d80",
       "pin_spec": "alien-springpolicy@0.1.0#sha256:e18148f515ea6c4a07feb2562bdca8e700f4bad3346f69166f2383fb9de14d80"
     },
     {
       "folder": "statbench",
+      "infra_group": "algorithms-math",
+      "path": "algorithms-math/statbench",
       "name": "alien-statbench",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",
@@ -464,6 +524,8 @@
     },
     {
       "folder": "statemachine",
+      "infra_group": "graphics-media",
+      "path": "graphics-media/statemachine",
       "name": "alien-statemachine",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",
@@ -475,12 +537,14 @@
       "source_repo": "AIKitLLC/aikit-comic-pages",
       "summary": "Rive-inspired deterministic reactive state machine and tiny byte-budget policy evaluator",
       "manifest_sha256": "e9a0cb7456789acb6deb39f7f946c18a5592278644354dd4649e334dfd494705",
-      "source_files": "statemachine/lib/statemachine.aln",
+      "source_files": "graphics-media/statemachine/lib/statemachine.aln",
       "source_sha256": "fad2ed4daf78b507b9a24858114d637f4186f0fb8a6d6bbc7498ad462e127ed8",
       "pin_spec": "alien-statemachine@0.1.0#sha256:fad2ed4daf78b507b9a24858114d637f4186f0fb8a6d6bbc7498ad462e127ed8"
     },
     {
       "folder": "subtitle",
+      "infra_group": "audio-speech",
+      "path": "audio-speech/subtitle",
       "name": "alien-subtitle",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",
@@ -495,6 +559,8 @@
     },
     {
       "folder": "temporalflicker",
+      "infra_group": "graphics-media",
+      "path": "graphics-media/temporalflicker",
       "name": "alien-temporalflicker",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",
@@ -506,12 +572,14 @@
       "source_repo": "AIKitLLC/aikit-world-si-desktop",
       "summary": "Deterministic 16-frame luma flicker, block-motion optical-flow jitter and multi-viewport stability gate",
       "manifest_sha256": "7f74ecc4e1a5f403aec3a87565d70840d77f7001144d5f5e9a748c01e1a25c80",
-      "source_files": "temporalflicker/lib/temporalflicker.aln",
+      "source_files": "graphics-media/temporalflicker/lib/temporalflicker.aln",
       "source_sha256": "15edd6bccfcf3d3d0ec42c70cbf610952a0cb2dbb9222ffee221d1711b4b2fd0",
       "pin_spec": "alien-temporalflicker@0.1.0#sha256:15edd6bccfcf3d3d0ec42c70cbf610952a0cb2dbb9222ffee221d1711b4b2fd0"
     },
     {
       "folder": "think",
+      "infra_group": "ai-inference",
+      "path": "ai-inference/think",
       "name": "alien-think",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",
@@ -526,6 +594,8 @@
     },
     {
       "folder": "tilelod",
+      "infra_group": "graphics-media",
+      "path": "graphics-media/tilelod",
       "name": "alien-tilelod",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",
@@ -537,12 +607,14 @@
       "source_repo": "AIKitLLC/aikit-comic-pages",
       "summary": "Deterministic 2-tier Draft/Final Tile-LOD viewport frame scheduler",
       "manifest_sha256": "3c3692db6c2d88d441a66a4bb9b1a6ec41ee8492f32f9753ccf2e0c5c1f0d8e6",
-      "source_files": "tilelod/lib/tilelod.aln",
+      "source_files": "graphics-media/tilelod/lib/tilelod.aln",
       "source_sha256": "1afdcb7cdfa3c5c73fa0eaaace454476963859b31dec24aed581e6584211b5d0",
       "pin_spec": "alien-tilelod@0.1.0#sha256:1afdcb7cdfa3c5c73fa0eaaace454476963859b31dec24aed581e6584211b5d0"
     },
     {
       "folder": "tokenizer",
+      "infra_group": "ai-inference",
+      "path": "ai-inference/tokenizer",
       "name": "alien-tokenizer",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",
@@ -554,12 +626,14 @@
       "source_repo": "AIKitLLC/alien-libs",
       "summary": "Hugging Face tokenizer.json reader and BPE codec",
       "manifest_sha256": "b7236236d3911ac5665acbbe46f849621d8f23f763ccda1641a5817fb7a6d5f3",
-      "source_files": "tokenizer/lib/tokenizer.aln,tokenizer/lib/tokenizer/bpe.aln,tokenizer/lib/tokenizer/chat.aln,tokenizer/lib/tokenizer/trie.aln,tokenizer/lib/tokenizer/utf8_cls.aln",
+      "source_files": "ai-inference/tokenizer/lib/tokenizer.aln,ai-inference/tokenizer/lib/tokenizer/bpe.aln,ai-inference/tokenizer/lib/tokenizer/chat.aln,ai-inference/tokenizer/lib/tokenizer/trie.aln,ai-inference/tokenizer/lib/tokenizer/utf8_cls.aln",
       "source_sha256": "f54dd80f97041fb8cb164d0170bc110528ea814334dd3894a6c48edc79a62c4f",
       "pin_spec": "alien-tokenizer@0.1.0#sha256:f54dd80f97041fb8cb164d0170bc110528ea814334dd3894a6c48edc79a62c4f"
     },
     {
       "folder": "topk",
+      "infra_group": "algorithms-math",
+      "path": "algorithms-math/topk",
       "name": "alien-topk",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",
@@ -574,6 +648,8 @@
     },
     {
       "folder": "wcag",
+      "infra_group": "graphics-media",
+      "path": "graphics-media/wcag",
       "name": "alien-wcag",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",
@@ -588,6 +664,8 @@
     },
     {
       "folder": "weightedaxes",
+      "infra_group": "security-governance",
+      "path": "security-governance/weightedaxes",
       "name": "alien-weightedaxes",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",
@@ -599,12 +677,14 @@
       "source_repo": "AIKitLLC/alien-libs",
       "summary": "Deterministic 30-axis (5x6) multi-level weighted benchmark and ICE priority scorer",
       "manifest_sha256": "fd31ec030aa02a0a22d6af81e4648a45e900ef75a00eeb72d461c76b1631135e",
-      "source_files": "weightedaxes/lib/weightedaxes.aln,weightedaxes/lib/weightedaxes/profiles.aln,weightedaxes/lib/weightedaxes/ranking.aln,weightedaxes/lib/weightedaxes/scoring.aln",
+      "source_files": "security-governance/weightedaxes/lib/weightedaxes.aln,security-governance/weightedaxes/lib/weightedaxes/profiles.aln,security-governance/weightedaxes/lib/weightedaxes/ranking.aln,security-governance/weightedaxes/lib/weightedaxes/scoring.aln",
       "source_sha256": "be771f3dc0ffd7f07f59dac3d9954748278d38aa366ae3502a8a2036baec220c",
       "pin_spec": "alien-weightedaxes@0.1.0#sha256:be771f3dc0ffd7f07f59dac3d9954748278d38aa366ae3502a8a2036baec220c"
     },
     {
       "folder": "wer",
+      "infra_group": "audio-speech",
+      "path": "audio-speech/wer",
       "name": "alien-wer",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",
@@ -619,6 +699,8 @@
     },
     {
       "folder": "witcap",
+      "infra_group": "security-governance",
+      "path": "security-governance/witcap",
       "name": "alien-witcap",
       "version": "0.1.0",
       "alien_abi_min": "0.1.1",

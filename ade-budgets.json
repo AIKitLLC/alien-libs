@@ -4,212 +4,212 @@
     "gc64k_limit_mb": 12,
     "max_median_ms": 250
   },
-  "bitwriter": {
+  "ai-inference/flowmatch": {
     "limit_mb": 6,
     "gc64k_limit_mb": 6,
     "max_median_ms": 250
   },
-  "coreprinciples": {
-    "limit_mb": 10,
-    "gc64k_limit_mb": 10,
-    "max_median_ms": 250
-  },
-  "cropdiff": {
+  "ai-inference/membudget": {
     "limit_mb": 6,
     "gc64k_limit_mb": 6,
     "max_median_ms": 250
   },
-  "depgraph": {
-    "limit_mb": 6,
-    "gc64k_limit_mb": 6,
-    "max_median_ms": 250
-  },
-  "easing": {
-    "limit_mb": 6,
-    "gc64k_limit_mb": 6,
-    "max_median_ms": 250
-  },
-  "edge_kernels_abi": {
-    "limit_mb": 6,
-    "gc64k_limit_mb": 6,
-    "max_median_ms": 250
-  },
-  "fbank": {
-    "limit_mb": 10,
-    "gc64k_limit_mb": 10,
-    "max_median_ms": 250
-  },
-  "fixedarena": {
-    "limit_mb": 6,
-    "gc64k_limit_mb": 6,
-    "max_median_ms": 250
-  },
-  "flowmatch": {
-    "limit_mb": 6,
-    "gc64k_limit_mb": 6,
-    "max_median_ms": 250
-  },
-  "gaussian": {
-    "limit_mb": 6,
-    "gc64k_limit_mb": 6,
-    "max_median_ms": 250
-  },
-  "goap": {
-    "limit_mb": 8,
-    "gc64k_limit_mb": 8,
-    "max_median_ms": 250
-  },
-  "hybridbridge": {
-    "limit_mb": 6,
-    "gc64k_limit_mb": 6,
-    "max_median_ms": 250
-  },
-  "isodiorama": {
-    "limit_mb": 6,
-    "gc64k_limit_mb": 6,
-    "max_median_ms": 250
-  },
-  "libvitals": {
-    "limit_mb": 6,
-    "gc64k_limit_mb": 6,
-    "max_median_ms": 250
-  },
-  "lockcheck": {
-    "limit_mb": 6,
-    "gc64k_limit_mb": 6,
-    "max_median_ms": 250
-  },
-  "membudget": {
-    "limit_mb": 6,
-    "gc64k_limit_mb": 6,
-    "max_median_ms": 250
-  },
-  "perfguard": {
-    "limit_mb": 6,
-    "gc64k_limit_mb": 6,
-    "max_median_ms": 250
-  },
-  "pitcore": {
-    "limit_mb": 12,
-    "gc64k_limit_mb": 10,
-    "max_median_ms": 250
-  },
-  "pose14": {
-    "limit_mb": 6,
-    "gc64k_limit_mb": 6,
-    "max_median_ms": 250
-  },
-  "quality_daemon": {
-    "limit_mb": 6,
-    "gc64k_limit_mb": 6,
-    "max_median_ms": 250
-  },
-  "quant": {
+  "ai-inference/quant": {
     "limit_mb": 44,
     "gc64k_limit_mb": 18,
     "max_median_ms": 350
   },
-  "receiptproof": {
+  "ai-inference/rope": {
     "limit_mb": 6,
     "gc64k_limit_mb": 6,
     "max_median_ms": 250
   },
-  "redact": {
-    "limit_mb": 6,
-    "gc64k_limit_mb": 6,
-    "max_median_ms": 350
-  },
-  "regcheck": {
+  "ai-inference/safetensors": {
     "limit_mb": 6,
     "gc64k_limit_mb": 6,
     "max_median_ms": 250
   },
-  "ringbuf": {
+  "ai-inference/think": {
     "limit_mb": 6,
     "gc64k_limit_mb": 6,
     "max_median_ms": 250
   },
-  "rope": {
-    "limit_mb": 6,
-    "gc64k_limit_mb": 6,
-    "max_median_ms": 250
-  },
-  "safetensors": {
-    "limit_mb": 6,
-    "gc64k_limit_mb": 6,
-    "max_median_ms": 250
-  },
-  "sdfaccel": {
-    "limit_mb": 6,
-    "gc64k_limit_mb": 6,
-    "max_median_ms": 250
-  },
-  "springpolicy": {
-    "limit_mb": 6,
-    "gc64k_limit_mb": 6,
-    "max_median_ms": 250
-  },
-  "statbench": {
+  "ai-inference/tokenizer": {
     "limit_mb": 8,
     "gc64k_limit_mb": 8,
     "max_median_ms": 250
   },
-  "statemachine": {
+  "algorithms-math/fixedarena": {
     "limit_mb": 6,
     "gc64k_limit_mb": 6,
     "max_median_ms": 250
   },
-  "subtitle": {
+  "algorithms-math/gaussian": {
     "limit_mb": 6,
     "gc64k_limit_mb": 6,
     "max_median_ms": 250
   },
-  "temporalflicker": {
-    "limit_mb": 6,
-    "gc64k_limit_mb": 6,
-    "max_median_ms": 250
-  },
-  "think": {
-    "limit_mb": 6,
-    "gc64k_limit_mb": 6,
-    "max_median_ms": 250
-  },
-  "tilelod": {
-    "limit_mb": 6,
-    "gc64k_limit_mb": 6,
-    "max_median_ms": 250
-  },
-  "tokenizer": {
+  "algorithms-math/goap": {
     "limit_mb": 8,
     "gc64k_limit_mb": 8,
     "max_median_ms": 250
   },
-  "topk": {
+  "algorithms-math/ringbuf": {
     "limit_mb": 6,
     "gc64k_limit_mb": 6,
     "max_median_ms": 250
   },
-  "wcag": {
+  "algorithms-math/statbench": {
+    "limit_mb": 8,
+    "gc64k_limit_mb": 8,
+    "max_median_ms": 250
+  },
+  "algorithms-math/topk": {
     "limit_mb": 6,
     "gc64k_limit_mb": 6,
     "max_median_ms": 250
   },
-  "weightedaxes": {
-    "limit_mb": 6,
-    "gc64k_limit_mb": 6,
-    "max_median_ms": 250
-  },
-  "wer": {
+  "audio-speech/fbank": {
     "limit_mb": 10,
     "gc64k_limit_mb": 10,
     "max_median_ms": 250
   },
-  "witcap": {
+  "audio-speech/subtitle": {
     "limit_mb": 6,
     "gc64k_limit_mb": 6,
     "max_median_ms": 250
   },
-  "scale:redact": {
+  "audio-speech/wer": {
+    "limit_mb": 10,
+    "gc64k_limit_mb": 10,
+    "max_median_ms": 250
+  },
+  "graphics-media/bitwriter": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
+  "graphics-media/cropdiff": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
+  "graphics-media/easing": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
+  "graphics-media/isodiorama": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
+  "graphics-media/pose14": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
+  "graphics-media/sdfaccel": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
+  "graphics-media/springpolicy": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
+  "graphics-media/statemachine": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
+  "graphics-media/temporalflicker": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
+  "graphics-media/tilelod": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
+  "graphics-media/wcag": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
+  "security-governance/coreprinciples": {
+    "limit_mb": 10,
+    "gc64k_limit_mb": 10,
+    "max_median_ms": 250
+  },
+  "security-governance/hybridbridge": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
+  "security-governance/lockcheck": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
+  "security-governance/receiptproof": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
+  "security-governance/redact": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 350
+  },
+  "security-governance/weightedaxes": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
+  "security-governance/witcap": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
+  "verification-dx/depgraph": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
+  "verification-dx/edge_kernels_abi": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
+  "verification-dx/libvitals": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
+  "verification-dx/perfguard": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
+  "verification-dx/pitcore": {
+    "limit_mb": 12,
+    "gc64k_limit_mb": 10,
+    "max_median_ms": 250
+  },
+  "verification-dx/quality_daemon": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
+  "verification-dx/regcheck": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
+  "scale:security-governance/redact": {
     "limit_mb": 18,
     "max_median_ms": 800,
     "growth": "linear",
@@ -219,7 +219,7 @@
       24000
     ]
   },
-  "scale:tokenizer": {
+  "scale:ai-inference/tokenizer": {
     "limit_mb": 14,
     "max_median_ms": 600,
     "growth": "linear",
@@ -229,7 +229,7 @@
       1800
     ]
   },
-  "scale:safetensors": {
+  "scale:ai-inference/safetensors": {
     "limit_mb": 12,
     "max_median_ms": 400,
     "growth": "linear",
@@ -239,7 +239,7 @@
       393216
     ]
   },
-  "scale:weightedaxes": {
+  "scale:security-governance/weightedaxes": {
     "limit_mb": 6,
     "max_median_ms": 300,
     "growth": "flat",
@@ -249,7 +249,7 @@
       80000
     ]
   },
-  "scale:cropdiff": {
+  "scale:graphics-media/cropdiff": {
     "limit_mb": 18,
     "max_median_ms": 600,
     "growth": "linear",
@@ -259,7 +259,7 @@
       1048576
     ]
   },
-  "scale:perfguard": {
+  "scale:verification-dx/perfguard": {
     "limit_mb": 6,
     "max_median_ms": 300,
     "growth": "flat",

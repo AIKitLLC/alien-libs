@@ -5,7 +5,7 @@
 ;;; across 10 real frontier competitors + AIKitLLC/alien-libs (BEFORE and AFTER).
 ;;;
 ;;; Run:
-;;;   alien-run -O2 --strict-types --lib-dir weightedaxes/lib benchmarks/redteam_score_verify.aln
+;;;   alien-run -O2 --strict-types --lib-dir security-governance/weightedaxes/lib benchmarks/redteam_score_verify.aln
 
 (import weightedaxes :as wa)
 

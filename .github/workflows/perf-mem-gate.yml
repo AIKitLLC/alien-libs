@@ -37,8 +37,8 @@ jobs:
 
       - name: Verify alien-perfguard standalone leaf & dual-GC
         run: |
-          make -C perfguard test
-          make -C perfguard gc-test
+          make -C verification-dx/perfguard test
+          make -C verification-dx/perfguard gc-test
 
       - name: Run Performance Speed, OS Peak RSS, GC-64K & 3-Size Scaling Gate
         run: node tools/bench_perf_mem.mjs --check

@@ -1,0 +1,1290 @@
+{
+  "format": 1,
+  "schema": "aikit.alien-libs.catalog.v1",
+  "taxonomy_policy": {
+    "strategy": "option-b-physical-infra-subdirs",
+    "physical_layout": "infra-group-subdirs",
+    "issue_ref": "AIKitLLC/alien-libs#24",
+    "principles_ref": "AIKitLLC/lumilink-be#8033",
+    "facets": [
+      "infra_group",
+      "capabilities",
+      "maturity",
+      "secondary_tags"
+    ]
+  },
+  "groups": [
+    {
+      "id": "ai-inference",
+      "title": "AI & Model Inference",
+      "description": "LLM and diffusion inference primitives: quantization kernels, tokenization, RoPE tables, flow-matching schedules, SafeTensors I/O, memory budgets, and reasoning stream guards.",
+      "make_target": "test-ai-inference",
+      "packages": [
+        "flowmatch",
+        "membudget",
+        "quant",
+        "rope",
+        "safetensors",
+        "think",
+        "tokenizer"
+      ]
+    },
+    {
+      "id": "audio-speech",
+      "title": "Audio & Speech Processing",
+      "description": "Speech DSP front-ends (log-mel filterbanks, real FFT/STFT, resampler, VAD), ASR evaluation metrics (Levenshtein WER/CER, RTFx, bootstrap CI), and timed subtitle formatters.",
+      "make_target": "test-audio-speech",
+      "packages": [
+        "fbank",
+        "subtitle",
+        "wer"
+      ]
+    },
+    {
+      "id": "graphics-media",
+      "title": "Graphics, Media & UI Accessibility",
+      "description": "2D/3D isometric geometry, BVH/SDF sphere tracing, procedural 14-bone IK animation, visual diff QA, temporal flicker checks, tile-LOD scheduling, reactive state machines, spring choreography, Q16 easing, WCAG contrast, and bitstream coding.",
+      "make_target": "test-graphics-media",
+      "packages": [
+        "bitwriter",
+        "cropdiff",
+        "easing",
+        "isodiorama",
+        "pose14",
+        "sdfaccel",
+        "springpolicy",
+        "statemachine",
+        "temporalflicker",
+        "tilelod",
+        "wcag"
+      ]
+    },
+    {
+      "id": "algorithms-math",
+      "title": "Algorithms, Planning & Statistics",
+      "description": "Deterministic algorithms and math utilities: bounded generation-tagged slab arenas, Box-Muller Gaussian sampling, bounded GOAP A* planning, circular ring buffers, statistical benchmark inference, and stable min-heap top-k selection.",
+      "make_target": "test-algorithms-math",
+      "packages": [
+        "fixedarena",
+        "gaussian",
+        "goap",
+        "ringbuf",
+        "statbench",
+        "topk"
+      ]
+    },
+    {
+      "id": "security-governance",
+      "title": "Security & Governance",
+      "description": "Core Principles v1.0 (#8033) deterministic runtime gates, tamper-evident receipt chains, PII/credential redaction, external-asset SHA-256/SSRF verification, lockfile integrity & SBOM emission, WASI capability lattices, and 30-axis weighted governance scoring.",
+      "make_target": "test-security-governance",
+      "packages": [
+        "coreprinciples",
+        "hybridbridge",
+        "lockcheck",
+        "receiptproof",
+        "redact",
+        "weightedaxes",
+        "witcap"
+      ]
+    },
+    {
+      "id": "verification-dx",
+      "title": "Verification & Developer Experience",
+      "description": "Pure-Alien dependency DAG & MVS resolver, Edge WASM flat-ABI wire codec, SemVer/SHA-256 vitals pin gate, performance/memory scaling guard, PITest-style mutation engine core, quality daemon router, registry/ABI validator, plus Cross-ADE MCP, C-ABI, Registry & Vitals kits.",
+      "make_target": "test-verification-dx",
+      "packages": [
+        "depgraph",
+        "edge_kernels_abi",
+        "libvitals",
+        "perfguard",
+        "pitcore",
+        "quality_daemon",
+        "regcheck"
+      ],
+      "auxiliary_kits": [
+        {
+          "folder": "ade",
+          "role": "Cross-ADE MCP server (0-import WASM + Vitals) & Skills integration kit"
+        },
+        {
+          "folder": "cabi",
+          "role": "Strict C99 C-ABI header contract and verification harness"
+        },
+        {
+          "folder": "registry",
+          "role": "Deterministic Pure-Alien leaf registry, compiler ABI pin, and SHA-256 verifier"
+        },
+        {
+          "folder": "vitals",
+          "role": "Pure-Alien SemVer drift & SHA-256 source-hash pin lockfile, ledger & 10x10 red-team reports"
+        }
+      ]
+    }
+  ],
+  "packages": [
+    {
+      "folder": "bitwriter",
+      "path": "graphics-media/bitwriter",
+      "package": "alien-bitwriter",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "graphics-media",
+      "status": "active",
+      "role": "Big-endian bit writer with unsigned and signed Exp-Golomb codes over a caller buffer",
+      "leaves_count": 2,
+      "zero_import_leaves_count": 1,
+      "zero_import_leaves": [
+        "lib/bitwriter/bitreader.aln"
+      ],
+      "dependencies": "zero-import",
+      "stdlib_imports": [],
+      "capabilities": [
+        "zero-import",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "binary-encoding",
+        "bitstream",
+        "codec"
+      ]
+    },
+    {
+      "folder": "coreprinciples",
+      "path": "security-governance/coreprinciples",
+      "package": "alien-coreprinciples",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "security-governance",
+      "status": "active",
+      "role": "Core Principles v1.0 (#8033) SKY/WHY compliance gate, I*C/E priority math, and studio://principles/core MCP envelope",
+      "leaves_count": 5,
+      "zero_import_leaves_count": 4,
+      "zero_import_leaves": [
+        "lib/coreprinciples/doctrine.aln",
+        "lib/coreprinciples/envelope.aln",
+        "lib/coreprinciples/gate.aln",
+        "lib/coreprinciples/hash.aln"
+      ],
+      "dependencies": "zero-import",
+      "stdlib_imports": [],
+      "capabilities": [
+        "zero-import",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "ai-governance",
+        "mcp-runtime",
+        "policy-gate"
+      ]
+    },
+    {
+      "folder": "cropdiff",
+      "path": "graphics-media/cropdiff",
+      "package": "alien-cropdiff",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "graphics-media",
+      "status": "active",
+      "role": "Deterministic 5-crop diagnostic refiner and region-preserving RGBA visual diff kernel",
+      "leaves_count": 5,
+      "zero_import_leaves_count": 4,
+      "zero_import_leaves": [
+        "lib/cropdiff/guards.aln",
+        "lib/cropdiff/metrics.aln",
+        "lib/cropdiff/svg.aln",
+        "lib/cropdiff/verdict.aln"
+      ],
+      "dependencies": "zero-import",
+      "stdlib_imports": [],
+      "capabilities": [
+        "zero-import",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "image-processing",
+        "testing-qa",
+        "visual-diff"
+      ]
+    },
+    {
+      "folder": "depgraph",
+      "path": "verification-dx/depgraph",
+      "package": "alien-depgraph",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "verification-dx",
+      "status": "active",
+      "role": "Deterministic dependency DAG Kahn topological scheduler, cycle counter, reverse-dep impact analyzer, and Go-style MVS resolver",
+      "leaves_count": 1,
+      "zero_import_leaves_count": 1,
+      "zero_import_leaves": [
+        "lib/depgraph.aln"
+      ],
+      "dependencies": "zero-import",
+      "stdlib_imports": [],
+      "capabilities": [
+        "zero-import",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "build-tools",
+        "dag",
+        "dependency-resolution"
+      ]
+    },
+    {
+      "folder": "easing",
+      "path": "graphics-media/easing",
+      "package": "alien-easing",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "graphics-media",
+      "status": "active",
+      "role": "Deterministic Q16 fixed-point animation easing and interpolation",
+      "leaves_count": 2,
+      "zero_import_leaves_count": 1,
+      "zero_import_leaves": [
+        "lib/easing/bezier.aln"
+      ],
+      "dependencies": "zero-import",
+      "stdlib_imports": [],
+      "capabilities": [
+        "zero-import",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "animation",
+        "curves",
+        "fixed-point"
+      ]
+    },
+    {
+      "folder": "edge_kernels_abi",
+      "path": "verification-dx/edge_kernels_abi",
+      "package": "alien-edge_kernels_abi",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "verification-dx",
+      "status": "active",
+      "role": "Single-source Edge WASM flat-ABI wire codec, DoS dimension validators, and chained dual-lane FNV-1a receipt proof leaf",
+      "leaves_count": 1,
+      "zero_import_leaves_count": 1,
+      "zero_import_leaves": [
+        "lib/edge_kernels_abi.aln"
+      ],
+      "dependencies": "zero-import",
+      "stdlib_imports": [],
+      "capabilities": [
+        "zero-import",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "abi-contract",
+        "receipt-chain",
+        "wasm-edge"
+      ]
+    },
+    {
+      "folder": "fbank",
+      "path": "audio-speech/fbank",
+      "package": "alien-fbank",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "audio-speech",
+      "status": "active",
+      "role": "Kaldi/Whisper log-mel filterbanks, real FFT/STFT, resampler, and VAD DSP",
+      "leaves_count": 7,
+      "zero_import_leaves_count": 3,
+      "zero_import_leaves": [
+        "lib/fbank/deltas.aln",
+        "lib/fbank/vad.aln",
+        "lib/fbank/windows.aln"
+      ],
+      "dependencies": "stdlib-only",
+      "stdlib_imports": [
+        "ml.math_pure",
+        "num.dsp",
+        "result"
+      ],
+      "capabilities": [
+        "stdlib-only",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "asr",
+        "dsp",
+        "fft"
+      ]
+    },
+    {
+      "folder": "fixedarena",
+      "path": "algorithms-math/fixedarena",
+      "package": "alien-fixedarena",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "algorithms-math",
+      "status": "active",
+      "role": "Zero-allocation bounded fixed-capacity generation-tagged slab/arena and ring-buffer allocator with UAF/double-free rejection",
+      "leaves_count": 1,
+      "zero_import_leaves_count": 1,
+      "zero_import_leaves": [
+        "lib/fixedarena.aln"
+      ],
+      "dependencies": "zero-import",
+      "stdlib_imports": [],
+      "capabilities": [
+        "zero-import",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "arena-allocator",
+        "memory-safety",
+        "zero-allocation"
+      ]
+    },
+    {
+      "folder": "flowmatch",
+      "path": "ai-inference/flowmatch",
+      "package": "alien-flowmatch",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "ai-inference",
+      "status": "active",
+      "role": "Flow-matching timestep schedule for few-step diffusion/image models (e.g., FLUX)",
+      "leaves_count": 1,
+      "zero_import_leaves_count": 0,
+      "zero_import_leaves": [],
+      "dependencies": "stdlib-only",
+      "stdlib_imports": [
+        "ml.math_pure"
+      ],
+      "capabilities": [
+        "stdlib-only",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "diffusion",
+        "image-gen",
+        "sampling"
+      ]
+    },
+    {
+      "folder": "gaussian",
+      "path": "algorithms-math/gaussian",
+      "package": "alien-gaussian",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "algorithms-math",
+      "status": "active",
+      "role": "Repeatable Box-Muller standard-normal f32-vec generator seeded via xoshiro128++",
+      "leaves_count": 1,
+      "zero_import_leaves_count": 0,
+      "zero_import_leaves": [],
+      "dependencies": "stdlib-only",
+      "stdlib_imports": [
+        "ml.math_pure"
+      ],
+      "capabilities": [
+        "stdlib-only",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "monte-carlo",
+        "prng",
+        "sampling"
+      ]
+    },
+    {
+      "folder": "goap",
+      "path": "algorithms-math/goap",
+      "package": "alien-goap",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "algorithms-math",
+      "status": "active",
+      "role": "Bounded u64-bitset Goal-Oriented Action Planning (GOAP) A* planner with depth-aware pruning",
+      "leaves_count": 1,
+      "zero_import_leaves_count": 1,
+      "zero_import_leaves": [
+        "lib/goap.aln"
+      ],
+      "dependencies": "zero-import",
+      "stdlib_imports": [],
+      "capabilities": [
+        "zero-import",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "a-star",
+        "game-ai",
+        "planning"
+      ]
+    },
+    {
+      "folder": "hybridbridge",
+      "path": "security-governance/hybridbridge",
+      "package": "alien-hybridbridge",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "security-governance",
+      "status": "active",
+      "role": "Fail-closed external-asset SHA-256, MIME-magic, SSRF, and leak verifier",
+      "leaves_count": 1,
+      "zero_import_leaves_count": 1,
+      "zero_import_leaves": [
+        "lib/hybridbridge.aln"
+      ],
+      "dependencies": "zero-import",
+      "stdlib_imports": [],
+      "capabilities": [
+        "zero-import",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "asset-integrity",
+        "ssrf-protection",
+        "supply-chain"
+      ]
+    },
+    {
+      "folder": "isodiorama",
+      "path": "graphics-media/isodiorama",
+      "package": "alien-isodiorama",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "graphics-media",
+      "status": "active",
+      "role": "Isometric 3D dollhouse camera, 2-wall cutaway culling, 3-mood lighting, and ray-AABB picking",
+      "leaves_count": 5,
+      "zero_import_leaves_count": 4,
+      "zero_import_leaves": [
+        "lib/isodiorama/camera.aln",
+        "lib/isodiorama/cull.aln",
+        "lib/isodiorama/picking.aln",
+        "lib/isodiorama/vec3.aln"
+      ],
+      "dependencies": "stdlib-only",
+      "stdlib_imports": [
+        "ml.math_pure"
+      ],
+      "capabilities": [
+        "stdlib-only",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "3d-geometry",
+        "camera",
+        "raycasting"
+      ]
+    },
+    {
+      "folder": "libvitals",
+      "path": "verification-dx/libvitals",
+      "package": "alien-libvitals",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "verification-dx",
+      "status": "active",
+      "role": "Pure-Alien SemVer drift gate, immutable SHA-256 pin parser, and Vitals SLA evaluator",
+      "leaves_count": 1,
+      "zero_import_leaves_count": 1,
+      "zero_import_leaves": [
+        "lib/libvitals.aln"
+      ],
+      "dependencies": "zero-import",
+      "stdlib_imports": [],
+      "capabilities": [
+        "zero-import",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "pin-verification",
+        "semver-gate",
+        "vitals-sla"
+      ]
+    },
+    {
+      "folder": "lockcheck",
+      "path": "security-governance/lockcheck",
+      "package": "alien-lockcheck",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "security-governance",
+      "status": "active",
+      "role": "Canonical lockfile integrity verifier, constant-scan SHA-256 tamper detector, SPDX allowlist gate, and deterministic JSON SBOM emitter",
+      "leaves_count": 1,
+      "zero_import_leaves_count": 1,
+      "zero_import_leaves": [
+        "lib/lockcheck.aln"
+      ],
+      "dependencies": "zero-import",
+      "stdlib_imports": [],
+      "capabilities": [
+        "zero-import",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "lockfile",
+        "sbom",
+        "supply-chain"
+      ]
+    },
+    {
+      "folder": "membudget",
+      "path": "ai-inference/membudget",
+      "package": "alien-membudget",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "ai-inference",
+      "status": "active",
+      "role": "Overflow-safe unified-memory budget and theoretical bandwidth roofline estimator",
+      "leaves_count": 1,
+      "zero_import_leaves_count": 1,
+      "zero_import_leaves": [
+        "lib/membudget.aln"
+      ],
+      "dependencies": "zero-import",
+      "stdlib_imports": [],
+      "capabilities": [
+        "zero-import",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "capacity-planning",
+        "llm-ops",
+        "roofline"
+      ]
+    },
+    {
+      "folder": "perfguard",
+      "path": "verification-dx/perfguard",
+      "package": "alien-perfguard",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "verification-dx",
+      "status": "active",
+      "role": "Deterministic 3-size memory-growth classifier and fail-closed RSS and latency budget-cap verifier",
+      "leaves_count": 1,
+      "zero_import_leaves_count": 1,
+      "zero_import_leaves": [
+        "lib/perfguard.aln"
+      ],
+      "dependencies": "zero-import",
+      "stdlib_imports": [],
+      "capabilities": [
+        "zero-import",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "benchmarking",
+        "ci-gate",
+        "memory-budget"
+      ]
+    },
+    {
+      "folder": "pitcore",
+      "path": "verification-dx/pitcore",
+      "package": "alien-pitcore",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "verification-dx",
+      "status": "active",
+      "role": "Pure-Alien PITest-style S-expression mutation testing engine core",
+      "leaves_count": 9,
+      "zero_import_leaves_count": 2,
+      "zero_import_leaves": [
+        "lib/pitcore/hotspot.aln",
+        "lib/pitcore/types.aln"
+      ],
+      "dependencies": "zero-import",
+      "stdlib_imports": [],
+      "capabilities": [
+        "zero-import",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "ci-gate",
+        "mutation-testing",
+        "static-analysis"
+      ]
+    },
+    {
+      "folder": "pose14",
+      "path": "graphics-media/pose14",
+      "package": "alien-pose14",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "graphics-media",
+      "status": "active",
+      "role": "Physics-constrained 14-bone procedural pose, ROM constraints, and analytic 2-bone IK solver",
+      "leaves_count": 4,
+      "zero_import_leaves_count": 3,
+      "zero_import_leaves": [
+        "lib/pose14/audit.aln",
+        "lib/pose14/geom.aln",
+        "lib/pose14/rom.aln"
+      ],
+      "dependencies": "stdlib-only",
+      "stdlib_imports": [
+        "raster_math"
+      ],
+      "capabilities": [
+        "stdlib-only",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "3d-geometry",
+        "animation",
+        "kinematics"
+      ]
+    },
+    {
+      "folder": "quality_daemon",
+      "path": "verification-dx/quality_daemon",
+      "package": "alien-quality_daemon",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "verification-dx",
+      "status": "active",
+      "role": "Pure-Alien quality sub-daemon command router, hard DoS bounds validator, and constant-time chained SHA-256 receipt verifier",
+      "leaves_count": 1,
+      "zero_import_leaves_count": 1,
+      "zero_import_leaves": [
+        "lib/quality_daemon.aln"
+      ],
+      "dependencies": "zero-import",
+      "stdlib_imports": [],
+      "capabilities": [
+        "zero-import",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "daemon-router",
+        "dos-guard",
+        "receipt-chain"
+      ]
+    },
+    {
+      "folder": "quant",
+      "path": "ai-inference/quant",
+      "package": "alien-quant",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "ai-inference",
+      "status": "active",
+      "role": "Weight quantization kernels (Q4_0/Q4_K, Q8_0, NF4/NF4-DQ)",
+      "leaves_count": 5,
+      "zero_import_leaves_count": 4,
+      "zero_import_leaves": [
+        "lib/quant/metrics.aln",
+        "lib/quant/nf4.aln",
+        "lib/quant/q4.aln",
+        "lib/quant/q8.aln"
+      ],
+      "dependencies": "zero-import",
+      "stdlib_imports": [],
+      "capabilities": [
+        "zero-import",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "int4-int8",
+        "ml-kernels",
+        "model-compression"
+      ]
+    },
+    {
+      "folder": "receiptproof",
+      "path": "security-governance/receiptproof",
+      "package": "alien-receiptproof",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "security-governance",
+      "status": "active",
+      "role": "Tamper-evident chained SHA-256/FNV receipt verifier and Core Principles v1.0 (#8033) SKY provenance envelope builder",
+      "leaves_count": 1,
+      "zero_import_leaves_count": 1,
+      "zero_import_leaves": [
+        "lib/receiptproof.aln"
+      ],
+      "dependencies": "zero-import",
+      "stdlib_imports": [],
+      "capabilities": [
+        "zero-import",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "ai-governance",
+        "provenance",
+        "receipt-chain"
+      ]
+    },
+    {
+      "folder": "redact",
+      "path": "security-governance/redact",
+      "package": "alien-redact",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "security-governance",
+      "status": "active",
+      "role": "Masks credentials, Luhn PANs, and personal data in free text",
+      "leaves_count": 8,
+      "zero_import_leaves_count": 7,
+      "zero_import_leaves": [
+        "lib/redact/entropy.aln",
+        "lib/redact/ip_text.aln",
+        "lib/redact/pan_luhn.aln",
+        "lib/redact/pii_scan.aln",
+        "lib/redact/secret_scan.aln",
+        "lib/redact/spans.aln",
+        "lib/redact/stream.aln"
+      ],
+      "dependencies": "zero-import",
+      "stdlib_imports": [],
+      "capabilities": [
+        "zero-import",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "pii",
+        "secret-scanning",
+        "text-processing"
+      ]
+    },
+    {
+      "folder": "regcheck",
+      "path": "verification-dx/regcheck",
+      "package": "alien-regcheck",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "verification-dx",
+      "status": "active",
+      "role": "Deterministic Pure-Alien leaf registry and compiler ABI compatibility validator",
+      "leaves_count": 1,
+      "zero_import_leaves_count": 1,
+      "zero_import_leaves": [
+        "lib/regcheck.aln"
+      ],
+      "dependencies": "zero-import",
+      "stdlib_imports": [],
+      "capabilities": [
+        "zero-import",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "abi-compat",
+        "ci-gate",
+        "registry"
+      ]
+    },
+    {
+      "folder": "ringbuf",
+      "path": "algorithms-math/ringbuf",
+      "package": "alien-ringbuf",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "algorithms-math",
+      "status": "active",
+      "role": "Bounded fixed-capacity circular ring buffer, 4-state backpressure classifier, and exact sliding-window stream aggregator",
+      "leaves_count": 1,
+      "zero_import_leaves_count": 1,
+      "zero_import_leaves": [
+        "lib/ringbuf.aln"
+      ],
+      "dependencies": "zero-import",
+      "stdlib_imports": [],
+      "capabilities": [
+        "zero-import",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "backpressure",
+        "data-structures",
+        "streaming"
+      ]
+    },
+    {
+      "folder": "rope",
+      "path": "ai-inference/rope",
+      "package": "alien-rope",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "ai-inference",
+      "status": "active",
+      "role": "Rotary position embedding (RoPE) cosine/sine tables for 1D text and multi-axis vision",
+      "leaves_count": 1,
+      "zero_import_leaves_count": 0,
+      "zero_import_leaves": [],
+      "dependencies": "stdlib-only",
+      "stdlib_imports": [
+        "ml.math_pure"
+      ],
+      "capabilities": [
+        "stdlib-only",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "positional-encoding",
+        "transformers",
+        "vision-llm"
+      ]
+    },
+    {
+      "folder": "safetensors",
+      "path": "ai-inference/safetensors",
+      "package": "alien-safetensors",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "ai-inference",
+      "status": "active",
+      "role": "SafeTensors header index reader, float decoder, and writer",
+      "leaves_count": 3,
+      "zero_import_leaves_count": 2,
+      "zero_import_leaves": [
+        "lib/safetensors/dtypes.aln",
+        "lib/safetensors/metadata.aln"
+      ],
+      "dependencies": "zero-import",
+      "stdlib_imports": [],
+      "capabilities": [
+        "zero-import",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "binary-format",
+        "model-weights",
+        "serialization"
+      ]
+    },
+    {
+      "folder": "sdfaccel",
+      "path": "graphics-media/sdfaccel",
+      "package": "alien-sdfaccel",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "graphics-media",
+      "status": "active",
+      "role": "Pure-Alien BVH/AABB spatial pruning, Keinert adaptive SDF sphere-tracing step controller, and FNV-1a frame receipt leaf",
+      "leaves_count": 1,
+      "zero_import_leaves_count": 1,
+      "zero_import_leaves": [
+        "lib/sdfaccel.aln"
+      ],
+      "dependencies": "zero-import",
+      "stdlib_imports": [],
+      "capabilities": [
+        "zero-import",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "bvh-pruning",
+        "rendering",
+        "sdf-tracing"
+      ]
+    },
+    {
+      "folder": "springpolicy",
+      "path": "graphics-media/springpolicy",
+      "package": "alien-springpolicy",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "graphics-media",
+      "status": "active",
+      "role": "Tiny byte-budget 16-keyframe choreography and damped spring-damper secondary-motion physics compiler",
+      "leaves_count": 1,
+      "zero_import_leaves_count": 1,
+      "zero_import_leaves": [
+        "lib/springpolicy.aln"
+      ],
+      "dependencies": "zero-import",
+      "stdlib_imports": [],
+      "capabilities": [
+        "zero-import",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "animation",
+        "keyframes",
+        "physics"
+      ]
+    },
+    {
+      "folder": "statbench",
+      "path": "algorithms-math/statbench",
+      "package": "alien-statbench",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "algorithms-math",
+      "status": "active",
+      "role": "O(n log n) heapsort, quantiles, paired bootstrap CI, and sign-flip permutation p-values",
+      "leaves_count": 4,
+      "zero_import_leaves_count": 3,
+      "zero_import_leaves": [
+        "lib/statbench/effect.aln",
+        "lib/statbench/ranks.aln",
+        "lib/statbench/welford.aln"
+      ],
+      "dependencies": "zero-import",
+      "stdlib_imports": [],
+      "capabilities": [
+        "zero-import",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "benchmarking",
+        "hypothesis-testing",
+        "statistics"
+      ]
+    },
+    {
+      "folder": "statemachine",
+      "path": "graphics-media/statemachine",
+      "package": "alien-statemachine",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "graphics-media",
+      "status": "active",
+      "role": "Rive-inspired deterministic reactive state machine and tiny byte-budget policy evaluator",
+      "leaves_count": 1,
+      "zero_import_leaves_count": 1,
+      "zero_import_leaves": [
+        "lib/statemachine.aln"
+      ],
+      "dependencies": "zero-import",
+      "stdlib_imports": [],
+      "capabilities": [
+        "zero-import",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "animation",
+        "fsm",
+        "reactive-ui"
+      ]
+    },
+    {
+      "folder": "subtitle",
+      "path": "audio-speech/subtitle",
+      "package": "alien-subtitle",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "audio-speech",
+      "status": "active",
+      "role": "SRT, WebVTT, CSV, LRC, JSON, and Vosk subtitle formatters",
+      "leaves_count": 4,
+      "zero_import_leaves_count": 3,
+      "zero_import_leaves": [
+        "lib/subtitle/ass.aln",
+        "lib/subtitle/parser.aln",
+        "lib/subtitle/sync.aln"
+      ],
+      "dependencies": "stdlib-only",
+      "stdlib_imports": [
+        "ml.math_pure",
+        "sjson"
+      ],
+      "capabilities": [
+        "stdlib-only",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "media-captions",
+        "parsers",
+        "text-processing"
+      ]
+    },
+    {
+      "folder": "temporalflicker",
+      "path": "graphics-media/temporalflicker",
+      "package": "alien-temporalflicker",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "graphics-media",
+      "status": "active",
+      "role": "Deterministic 16-frame luma flicker, block-motion optical-flow jitter, and multi-viewport stability gate",
+      "leaves_count": 1,
+      "zero_import_leaves_count": 1,
+      "zero_import_leaves": [
+        "lib/temporalflicker.aln"
+      ],
+      "dependencies": "zero-import",
+      "stdlib_imports": [],
+      "capabilities": [
+        "zero-import",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "optical-flow",
+        "testing-qa",
+        "video-qa"
+      ]
+    },
+    {
+      "folder": "think",
+      "path": "ai-inference/think",
+      "package": "alien-think",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "ai-inference",
+      "status": "active",
+      "role": "Streaming <think>...</think> reasoning splitter, effort policy, and context-window guard",
+      "leaves_count": 1,
+      "zero_import_leaves_count": 1,
+      "zero_import_leaves": [
+        "lib/think.aln"
+      ],
+      "dependencies": "zero-import",
+      "stdlib_imports": [],
+      "capabilities": [
+        "zero-import",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "context-guard",
+        "llm-streaming",
+        "reasoning"
+      ]
+    },
+    {
+      "folder": "tilelod",
+      "path": "graphics-media/tilelod",
+      "package": "alien-tilelod",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "graphics-media",
+      "status": "active",
+      "role": "Deterministic 2-tier Draft/Final Tile-LOD viewport frame scheduler",
+      "leaves_count": 1,
+      "zero_import_leaves_count": 1,
+      "zero_import_leaves": [
+        "lib/tilelod.aln"
+      ],
+      "dependencies": "zero-import",
+      "stdlib_imports": [],
+      "capabilities": [
+        "zero-import",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "lod",
+        "rendering",
+        "viewport"
+      ]
+    },
+    {
+      "folder": "tokenizer",
+      "path": "ai-inference/tokenizer",
+      "package": "alien-tokenizer",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "ai-inference",
+      "status": "active",
+      "role": "Hugging Face tokenizer.json reader and BPE codec",
+      "leaves_count": 5,
+      "zero_import_leaves_count": 3,
+      "zero_import_leaves": [
+        "lib/tokenizer/bpe.aln",
+        "lib/tokenizer/chat.aln",
+        "lib/tokenizer/trie.aln"
+      ],
+      "dependencies": "stdlib-only",
+      "stdlib_imports": [
+        "json",
+        "result",
+        "unicode_data_prop",
+        "unicode_norm",
+        "unicode_utf8"
+      ],
+      "capabilities": [
+        "stdlib-only",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "bpe",
+        "nlp",
+        "text-processing"
+      ]
+    },
+    {
+      "folder": "topk",
+      "path": "algorithms-math/topk",
+      "package": "alien-topk",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "algorithms-math",
+      "status": "active",
+      "role": "Stable O(n log k) min-heap top-k selection over f64-vec scores",
+      "leaves_count": 2,
+      "zero_import_leaves_count": 1,
+      "zero_import_leaves": [
+        "lib/topk/streaming.aln"
+      ],
+      "dependencies": "zero-import",
+      "stdlib_imports": [],
+      "capabilities": [
+        "zero-import",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "data-structures",
+        "ranking",
+        "streaming"
+      ]
+    },
+    {
+      "folder": "wcag",
+      "path": "graphics-media/wcag",
+      "package": "alien-wcag",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "graphics-media",
+      "status": "active",
+      "role": "Exact WCAG 2.1 sRGB luminance and contrast ratio via 256-entry integer LUT",
+      "leaves_count": 4,
+      "zero_import_leaves_count": 3,
+      "zero_import_leaves": [
+        "lib/wcag/alpha.aln",
+        "lib/wcag/apca.aln",
+        "lib/wcag/autofix.aln"
+      ],
+      "dependencies": "zero-import",
+      "stdlib_imports": [],
+      "capabilities": [
+        "zero-import",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "accessibility",
+        "color-science",
+        "ui-design"
+      ]
+    },
+    {
+      "folder": "weightedaxes",
+      "path": "security-governance/weightedaxes",
+      "package": "alien-weightedaxes",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "security-governance",
+      "status": "active",
+      "role": "Deterministic 30-axis (5-level x 6-axis) multi-level weighted benchmark and ICE priority scorer",
+      "leaves_count": 4,
+      "zero_import_leaves_count": 3,
+      "zero_import_leaves": [
+        "lib/weightedaxes/profiles.aln",
+        "lib/weightedaxes/ranking.aln",
+        "lib/weightedaxes/scoring.aln"
+      ],
+      "dependencies": "zero-import",
+      "stdlib_imports": [],
+      "capabilities": [
+        "zero-import",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "benchmarking",
+        "decision-math",
+        "scoring"
+      ]
+    },
+    {
+      "folder": "wer",
+      "path": "audio-speech/wer",
+      "package": "alien-wer",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "audio-speech",
+      "status": "active",
+      "role": "Exact Levenshtein S/D/I edit counts, WER, CER, RTFx, and bootstrap CI",
+      "leaves_count": 5,
+      "zero_import_leaves_count": 4,
+      "zero_import_leaves": [
+        "lib/wer/levenshtein.aln",
+        "lib/wer/normalize.aln",
+        "lib/wer/stats.aln",
+        "lib/wer/utf8.aln"
+      ],
+      "dependencies": "stdlib-only",
+      "stdlib_imports": [
+        "result"
+      ],
+      "capabilities": [
+        "stdlib-only",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "asr",
+        "benchmarking",
+        "edit-distance"
+      ]
+    },
+    {
+      "folder": "witcap",
+      "path": "security-governance/witcap",
+      "package": "alien-witcap",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "security-governance",
+      "status": "active",
+      "role": "WASI-inspired 10-bit deny-by-default capability lattice, transitive dependency propagation, and upgrade escalation auditor",
+      "leaves_count": 1,
+      "zero_import_leaves_count": 1,
+      "zero_import_leaves": [
+        "lib/witcap.aln"
+      ],
+      "dependencies": "zero-import",
+      "stdlib_imports": [],
+      "capabilities": [
+        "zero-import",
+        "caps-none"
+      ],
+      "maturity": "stable",
+      "secondary_tags": [
+        "capability-security",
+        "policy-gate",
+        "wasi"
+      ]
+    }
+  ]
+}

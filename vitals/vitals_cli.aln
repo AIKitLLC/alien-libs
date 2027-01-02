@@ -140,6 +140,13 @@
          (minv (fx/ rem 10000)))
     (fx- rem (fx* minv 10000))))
 
+;; Derive package directory from first source_files path (everything before "/lib/"), falling back to folder.
+(def- derive-pkg-dir ((folder str) (src-files str)) -> str
+  (let* ((parts (split-byte src-files 44))
+         (first (if (null parts) "" (trim-str (car parts))))
+         (hit (find-sub first "/lib/" 0 (len first) 5)))
+    (if (fx> hit 0) (sub first 0 hit) folder)))
+
 ;; Verify one lockfile row (19 tab-separated columns). Returns 0 on PASS, 1 on BLOCK.
 (def- verify-lock-row ((root str) (sim-pkg str) (cols (list str))) -> i64 (!io !fs-ro !try)
   (if (fx< (len cols) 19)
@@ -162,7 +169,8 @@
            (unv (parse-i64 (nth 16 cols)))
            (caps-none (parse-i64 (nth 17 cols)))
            (src-files (trim-str (nth 18 cols)))
-           (man-rd (safe-read (cat root "/" folder "/alien.sexp")))
+           (pkg-dir (derive-pkg-dir folder src-files))
+           (man-rd (safe-read (cat root "/" pkg-dir "/alien.sexp")))
            (src-rd (compute-source-sha256 root src-files)))
       (cond
         ((not (car man-rd))

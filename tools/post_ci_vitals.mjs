@@ -719,26 +719,30 @@ export function runBenchmarksForPackages(repoDir, modifiedPackages, { runs = 3 }
 
   try {
     let report = null;
-    const flatNames = modifiedPackages.filter((p) => p.layout === 'flat').map((p) => p.name);
-    if (flatNames.length > 0 && fs.existsSync(benchScript)) {
+    const targetNames = modifiedPackages.map((p) => p.pkgPath || p.name).filter(Boolean);
+    if (targetNames.length > 0 && fs.existsSync(benchScript)) {
       const res = spawnSync(
         process.execPath,
-        [benchScript, '--runs', String(runs), '--pkg', flatNames.join(','), '--json-out', jsonOut, '--md-out', mdOut],
+        [benchScript, '--runs', String(runs), '--pkg', targetNames.join(','), '--json-out', jsonOut, '--md-out', mdOut],
         { cwd: repoDir, encoding: 'utf8', timeout: 300000, maxBuffer: 16 * 1024 * 1024 },
       );
       if (fs.existsSync(jsonOut)) {
         report = JSON.parse(fs.readFileSync(jsonOut, 'utf8'));
-      } else {
+      } else if (modifiedPackages.every((p) => p.layout === 'flat')) {
         throw new Error(`bench_perf_mem.mjs failed without writing JSON report (exit ${res.status}): ${(res.stderr || res.stdout || '').slice(0, 400)}`);
       }
     }
 
     const packages = report?.packages ? [...report.packages] : [];
     const scaling = report?.scaling ? [...report.scaling] : [];
-    const measuredSet = new Set(packages.map((p) => p.package));
+    const measuredSet = new Set();
+    for (const p of packages) {
+      if (p.package) measuredSet.add(p.package);
+      if (p.folder) measuredSet.add(p.folder);
+    }
 
     for (const pkgInfo of modifiedPackages) {
-      if (!measuredSet.has(pkgInfo.name)) {
+      if (!measuredSet.has(pkgInfo.name) && !measuredSet.has(pkgInfo.pkgPath)) {
         packages.push(measurePackageDirectFallback(repoDir, pkgInfo, budgets, { runs }));
       }
     }
@@ -880,8 +884,16 @@ export async function executePostCiVitals({
     rssTool: measured.environment?.rssTool || measured.environment?.rss_tool || (process.platform === 'darwin' ? '/usr/bin/time -l' : '/usr/bin/time -v'),
   };
 
-  const pkgBenchByName = new Map((measured.packages || []).map((p) => [p.package, p]));
-  const scalingByName = new Map((measured.scaling || []).map((s) => [s.package, s]));
+  const pkgBenchByName = new Map();
+  for (const p of measured.packages || []) {
+    if (p.package) pkgBenchByName.set(p.package, p);
+    if (p.folder) pkgBenchByName.set(p.folder, p);
+  }
+  const scalingByName = new Map();
+  for (const s of measured.scaling || []) {
+    if (s.package) scalingByName.set(s.package, s);
+    if (s.folder) scalingByName.set(s.folder, s);
+  }
   const context = { repo, sha: effectiveSha, prNumber, refName, runId, serverUrl };
 
   const client = ghClient || (canWrite ? createGitHubClient({ repo, token }) : null);
@@ -889,8 +901,8 @@ export async function executePostCiVitals({
   const entries = [];
 
   for (const { pin } of existingPackages) {
-    const benchPkg = pkgBenchByName.get(pin.folder) || null;
-    const benchScaling = scalingByName.get(pin.folder) || null;
+    const benchPkg = pkgBenchByName.get(pin.pkgPath) || pkgBenchByName.get(pin.folder) || null;
+    const benchScaling = scalingByName.get(pin.pkgPath) || scalingByName.get(pin.folder) || null;
     const commentBody = formatPackageIssueComment({
       scope,
       pin,

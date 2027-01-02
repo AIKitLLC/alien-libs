@@ -38,5 +38,11 @@ jobs:
       - name: Verify Pure-Alien Registry & ABI Compatibility (zero Python)
         run: node registry/verify_registry.mjs
 
+      - name: Verify SSOT Infra Group Catalog & Hygiene
+        run: node tools/check_catalog.mjs
+
+      - name: Verify Pure-Alien Vitals & SHA-256 Pinning Gate
+        run: make check-vitals && rm -rf build
+
       - name: Run Cross-ADE MCP & Skills Smoke Test (incl. Zero-Compiler WASM)
         run: node ade/smoke-test.mjs

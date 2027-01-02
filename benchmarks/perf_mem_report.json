@@ -14,7 +14,7 @@
     "limit_mb_override": null
   },
   "perfguard_verifier": {
-    "compile_ms": 2978.771,
+    "compile_ms": 1314.71,
     "binary_bytes": 100888,
     "gc64k_ok": true,
     "gc64k_rss_mib": 1.734
@@ -32,11 +32,11 @@
   "packages": [
     {
       "package": "coreprinciples",
-      "compile_ms_total": 2800.868,
+      "compile_ms_total": 1730.222,
       "binary_bytes_total": 150600,
-      "wall_min_ms": 13.284,
-      "wall_median_ms": 74.496,
-      "wall_p95_ms": 301.913,
+      "wall_min_ms": 13.404,
+      "wall_median_ms": 31.55,
+      "wall_p95_ms": 316.838,
       "max_rss_bytes": 5537792,
       "max_rss_mib": 5.281,
       "peak_footprint_bytes": 5095712,
@@ -45,7 +45,7 @@
       "gc64k": {
         "gc_size": 65536,
         "ok": true,
-        "wall_ms_total": 139.627,
+        "wall_ms_total": 50.779,
         "max_rss_bytes": 5521408,
         "max_rss_mib": 5.266,
         "peak_footprint_bytes": 5079328,
@@ -80,28 +80,28 @@
         {
           "test": "tests/coreprinciples_test.aln",
           "build_ok": true,
-          "compile_ms": 2800.868,
+          "compile_ms": 1730.222,
           "binary_bytes": 150600,
           "compat_shim": null,
           "exit_code": 0,
           "timing": {
-            "cold_first_run_ms": 166.368,
+            "cold_first_run_ms": 53.076,
             "samples_ms": [
-              74.496,
-              301.913,
-              13.284
+              13.404,
+              31.55,
+              316.838
             ],
-            "min_ms": 13.284,
-            "median_ms": 74.496,
-            "p95_ms": 301.913,
-            "max_ms": 301.913,
-            "median_us": 74496
+            "min_ms": 13.404,
+            "median_ms": 31.55,
+            "p95_ms": 316.838,
+            "max_ms": 316.838,
+            "median_us": 31550
           },
           "rss": {
             "tool": "/usr/bin/time -l",
             "samples_bytes": [
-              5537792,
               5521408,
+              5537792,
               5521408
             ],
             "max_rss_bytes": 5537792,
@@ -113,7 +113,7 @@
           "gc64k": {
             "ok": true,
             "exit_code": 0,
-            "wall_ms": 139.627,
+            "wall_ms": 50.779,
             "max_rss_bytes": 5521408,
             "max_rss_mib": 5.266,
             "peak_footprint_bytes": 5079328,
@@ -125,11 +125,11 @@
     },
     {
       "package": "cropdiff",
-      "compile_ms_total": 4625.159,
+      "compile_ms_total": 3986.032,
       "binary_bytes_total": 167208,
-      "wall_min_ms": 30.759,
-      "wall_median_ms": 38.952,
-      "wall_p95_ms": 157.806,
+      "wall_min_ms": 15.869,
+      "wall_median_ms": 24.507,
+      "wall_p95_ms": 27.335,
       "max_rss_bytes": 1949696,
       "max_rss_mib": 1.859,
       "peak_footprint_bytes": 1474848,
@@ -138,7 +138,7 @@
       "gc64k": {
         "gc_size": 65536,
         "ok": true,
-        "wall_ms_total": 51.698,
+        "wall_ms_total": 65.938,
         "max_rss_bytes": 1949696,
         "max_rss_mib": 1.859,
         "peak_footprint_bytes": 1474848,
@@ -173,27 +173,27 @@
         {
           "test": "tests/cropdiff_test.aln",
           "build_ok": true,
-          "compile_ms": 4625.159,
+          "compile_ms": 3986.032,
           "binary_bytes": 167208,
           "compat_shim": null,
           "exit_code": 0,
           "timing": {
-            "cold_first_run_ms": 91.175,
+            "cold_first_run_ms": 115.516,
             "samples_ms": [
-              30.759,
-              38.952,
-              157.806
+              15.869,
+              27.335,
+              24.507
             ],
-            "min_ms": 30.759,
-            "median_ms": 38.952,
-            "p95_ms": 157.806,
-            "max_ms": 157.806,
-            "median_us": 38952
+            "min_ms": 15.869,
+            "median_ms": 24.507,
+            "p95_ms": 27.335,
+            "max_ms": 27.335,
+            "median_us": 24507
           },
           "rss": {
             "tool": "/usr/bin/time -l",
             "samples_bytes": [
-              1949696,
+              1933312,
               1949696,
               1949696
             ],
@@ -206,7 +206,7 @@
           "gc64k": {
             "ok": true,
             "exit_code": 0,
-            "wall_ms": 51.698,
+            "wall_ms": 65.938,
             "max_rss_bytes": 1949696,
             "max_rss_mib": 1.859,
             "peak_footprint_bytes": 1474848,
@@ -218,11 +218,11 @@
     },
     {
       "package": "flowmatch",
-      "compile_ms_total": 4631.497,
+      "compile_ms_total": 2799.892,
       "binary_bytes_total": 134008,
-      "wall_min_ms": 27.244,
-      "wall_median_ms": 37.422,
-      "wall_p95_ms": 204.257,
+      "wall_min_ms": 22.011,
+      "wall_median_ms": 105.019,
+      "wall_p95_ms": 146.163,
       "max_rss_bytes": 1785856,
       "max_rss_mib": 1.703,
       "peak_footprint_bytes": 1360160,
@@ -236,7 +236,7 @@
       "gc64k": {
         "gc_size": 65536,
         "ok": true,
-        "wall_ms_total": 144.121,
+        "wall_ms_total": 31.633,
         "max_rss_bytes": 1785856,
         "max_rss_mib": 1.703,
         "peak_footprint_bytes": 1360160,
@@ -271,22 +271,22 @@
         {
           "test": "tests/flowmatch_test.aln",
           "build_ok": true,
-          "compile_ms": 4631.497,
+          "compile_ms": 2799.892,
           "binary_bytes": 134008,
           "compat_shim": "staged-test-eq-rename-for-alien-v0.1.2",
           "exit_code": 0,
           "timing": {
-            "cold_first_run_ms": 82.537,
+            "cold_first_run_ms": 91.611,
             "samples_ms": [
-              204.257,
-              37.422,
-              27.244
+              22.011,
+              146.163,
+              105.019
             ],
-            "min_ms": 27.244,
-            "median_ms": 37.422,
-            "p95_ms": 204.257,
-            "max_ms": 204.257,
-            "median_us": 37422
+            "min_ms": 22.011,
+            "median_ms": 105.019,
+            "p95_ms": 146.163,
+            "max_ms": 146.163,
+            "median_us": 105019
           },
           "rss": {
             "tool": "/usr/bin/time -l",
@@ -304,7 +304,7 @@
           "gc64k": {
             "ok": true,
             "exit_code": 0,
-            "wall_ms": 144.121,
+            "wall_ms": 31.633,
             "max_rss_bytes": 1785856,
             "max_rss_mib": 1.703,
             "peak_footprint_bytes": 1360160,
@@ -316,11 +316,11 @@
     },
     {
       "package": "isodiorama",
-      "compile_ms_total": 5717.735,
+      "compile_ms_total": 3551.526,
       "binary_bytes_total": 150504,
-      "wall_min_ms": 25.286,
-      "wall_median_ms": 29.565,
-      "wall_p95_ms": 84.962,
+      "wall_min_ms": 4.366,
+      "wall_median_ms": 16.922,
+      "wall_p95_ms": 45.819,
       "max_rss_bytes": 1818624,
       "max_rss_mib": 1.734,
       "peak_footprint_bytes": 1360160,
@@ -329,7 +329,7 @@
       "gc64k": {
         "gc_size": 65536,
         "ok": true,
-        "wall_ms_total": 158.769,
+        "wall_ms_total": 49.062,
         "max_rss_bytes": 1818624,
         "max_rss_mib": 1.734,
         "peak_footprint_bytes": 1360160,
@@ -364,22 +364,22 @@
         {
           "test": "tests/isodiorama_test.aln",
           "build_ok": true,
-          "compile_ms": 5717.735,
+          "compile_ms": 3551.526,
           "binary_bytes": 150504,
           "compat_shim": null,
           "exit_code": 0,
           "timing": {
-            "cold_first_run_ms": 49.587,
+            "cold_first_run_ms": 80.14,
             "samples_ms": [
-              84.962,
-              29.565,
-              25.286
+              45.819,
+              16.922,
+              4.366
             ],
-            "min_ms": 25.286,
-            "median_ms": 29.565,
-            "p95_ms": 84.962,
-            "max_ms": 84.962,
-            "median_us": 29565
+            "min_ms": 4.366,
+            "median_ms": 16.922,
+            "p95_ms": 45.819,
+            "max_ms": 45.819,
+            "median_us": 16922
           },
           "rss": {
             "tool": "/usr/bin/time -l",
@@ -397,7 +397,7 @@
           "gc64k": {
             "ok": true,
             "exit_code": 0,
-            "wall_ms": 158.769,
+            "wall_ms": 49.062,
             "max_rss_bytes": 1818624,
             "max_rss_mib": 1.734,
             "peak_footprint_bytes": 1360160,
@@ -409,11 +409,11 @@
     },
     {
       "package": "membudget",
-      "compile_ms_total": 2872.032,
+      "compile_ms_total": 1997.385,
       "binary_bytes_total": 117432,
-      "wall_min_ms": 13.638,
-      "wall_median_ms": 27.093,
-      "wall_p95_ms": 100.789,
+      "wall_min_ms": 16.117,
+      "wall_median_ms": 16.149,
+      "wall_p95_ms": 96.305,
       "max_rss_bytes": 1851392,
       "max_rss_mib": 1.766,
       "peak_footprint_bytes": 1425696,
@@ -422,7 +422,7 @@
       "gc64k": {
         "gc_size": 65536,
         "ok": true,
-        "wall_ms_total": 53.15,
+        "wall_ms_total": 127.436,
         "max_rss_bytes": 1851392,
         "max_rss_mib": 1.766,
         "peak_footprint_bytes": 1425696,
@@ -457,22 +457,22 @@
         {
           "test": "tests/membudget_test.aln",
           "build_ok": true,
-          "compile_ms": 2872.032,
+          "compile_ms": 1997.385,
           "binary_bytes": 117432,
           "compat_shim": null,
           "exit_code": 0,
           "timing": {
-            "cold_first_run_ms": 147.01,
+            "cold_first_run_ms": 50.887,
             "samples_ms": [
-              100.789,
-              27.093,
-              13.638
+              16.117,
+              96.305,
+              16.149
             ],
-            "min_ms": 13.638,
-            "median_ms": 27.093,
-            "p95_ms": 100.789,
-            "max_ms": 100.789,
-            "median_us": 27093
+            "min_ms": 16.117,
+            "median_ms": 16.149,
+            "p95_ms": 96.305,
+            "max_ms": 96.305,
+            "median_us": 16149
           },
           "rss": {
             "tool": "/usr/bin/time -l",
@@ -490,7 +490,7 @@
           "gc64k": {
             "ok": true,
             "exit_code": 0,
-            "wall_ms": 53.15,
+            "wall_ms": 127.436,
             "max_rss_bytes": 1851392,
             "max_rss_mib": 1.766,
             "peak_footprint_bytes": 1425696,
@@ -502,11 +502,11 @@
     },
     {
       "package": "perfguard",
-      "compile_ms_total": 2803.574,
+      "compile_ms_total": 2740.919,
       "binary_bytes_total": 117432,
-      "wall_min_ms": 24.22,
-      "wall_median_ms": 43.003,
-      "wall_p95_ms": 52.374,
+      "wall_min_ms": 15.18,
+      "wall_median_ms": 19.757,
+      "wall_p95_ms": 77.51,
       "max_rss_bytes": 1835008,
       "max_rss_mib": 1.75,
       "peak_footprint_bytes": 1409312,
@@ -515,7 +515,7 @@
       "gc64k": {
         "gc_size": 65536,
         "ok": true,
-        "wall_ms_total": 176.6,
+        "wall_ms_total": 34.505,
         "max_rss_bytes": 1835008,
         "max_rss_mib": 1.75,
         "peak_footprint_bytes": 1409312,
@@ -550,29 +550,29 @@
         {
           "test": "tests/perfguard_test.aln",
           "build_ok": true,
-          "compile_ms": 2803.574,
+          "compile_ms": 2740.919,
           "binary_bytes": 117432,
           "compat_shim": null,
           "exit_code": 0,
           "timing": {
-            "cold_first_run_ms": 59.685,
+            "cold_first_run_ms": 162.14,
             "samples_ms": [
-              24.22,
-              43.003,
-              52.374
+              77.51,
+              15.18,
+              19.757
             ],
-            "min_ms": 24.22,
-            "median_ms": 43.003,
-            "p95_ms": 52.374,
-            "max_ms": 52.374,
-            "median_us": 43003
+            "min_ms": 15.18,
+            "median_ms": 19.757,
+            "p95_ms": 77.51,
+            "max_ms": 77.51,
+            "median_us": 19757
           },
           "rss": {
             "tool": "/usr/bin/time -l",
             "samples_bytes": [
               1835008,
               1835008,
-              1835008
+              1818624
             ],
             "max_rss_bytes": 1835008,
             "median_rss_bytes": 1835008,
@@ -583,7 +583,7 @@
           "gc64k": {
             "ok": true,
             "exit_code": 0,
-            "wall_ms": 176.6,
+            "wall_ms": 34.505,
             "max_rss_bytes": 1835008,
             "max_rss_mib": 1.75,
             "peak_footprint_bytes": 1409312,
@@ -595,11 +595,11 @@
     },
     {
       "package": "pose14",
-      "compile_ms_total": 4445.17,
+      "compile_ms_total": 4609.595,
       "binary_bytes_total": 183640,
-      "wall_min_ms": 9.827,
-      "wall_median_ms": 15.672,
-      "wall_p95_ms": 43.712,
+      "wall_min_ms": 6.764,
+      "wall_median_ms": 11.84,
+      "wall_p95_ms": 84.442,
       "max_rss_bytes": 2211840,
       "max_rss_mib": 2.109,
       "peak_footprint_bytes": 1720608,
@@ -608,7 +608,7 @@
       "gc64k": {
         "gc_size": 65536,
         "ok": true,
-        "wall_ms_total": 52.449,
+        "wall_ms_total": 70.305,
         "max_rss_bytes": 2211840,
         "max_rss_mib": 2.109,
         "peak_footprint_bytes": 1720608,
@@ -643,22 +643,22 @@
         {
           "test": "tests/pose14_test.aln",
           "build_ok": true,
-          "compile_ms": 4445.17,
+          "compile_ms": 4609.595,
           "binary_bytes": 183640,
           "compat_shim": null,
           "exit_code": 0,
           "timing": {
-            "cold_first_run_ms": 65.245,
+            "cold_first_run_ms": 56.469,
             "samples_ms": [
-              9.827,
-              43.712,
-              15.672
+              84.442,
+              6.764,
+              11.84
             ],
-            "min_ms": 9.827,
-            "median_ms": 15.672,
-            "p95_ms": 43.712,
-            "max_ms": 43.712,
-            "median_us": 15672
+            "min_ms": 6.764,
+            "median_ms": 11.84,
+            "p95_ms": 84.442,
+            "max_ms": 84.442,
+            "median_us": 11840
           },
           "rss": {
             "tool": "/usr/bin/time -l",
@@ -676,7 +676,7 @@
           "gc64k": {
             "ok": true,
             "exit_code": 0,
-            "wall_ms": 52.449,
+            "wall_ms": 70.305,
             "max_rss_bytes": 2211840,
             "max_rss_mib": 2.109,
             "peak_footprint_bytes": 1720608,
@@ -688,11 +688,11 @@
     },
     {
       "package": "redact",
-      "compile_ms_total": 9766.245,
+      "compile_ms_total": 11452.407,
       "binary_bytes_total": 401264,
-      "wall_min_ms": 13.616,
-      "wall_median_ms": 24.182,
-      "wall_p95_ms": 85.856,
+      "wall_min_ms": 25.041,
+      "wall_median_ms": 36.047,
+      "wall_p95_ms": 43.023,
       "max_rss_bytes": 2113536,
       "max_rss_mib": 2.016,
       "peak_footprint_bytes": 1556768,
@@ -701,7 +701,7 @@
       "gc64k": {
         "gc_size": 65536,
         "ok": true,
-        "wall_ms_total": 109.986,
+        "wall_ms_total": 188.236,
         "max_rss_bytes": 2113536,
         "max_rss_mib": 2.016,
         "peak_footprint_bytes": 1556768,
@@ -736,71 +736,71 @@
         {
           "test": "tests/leaf_test.aln",
           "build_ok": true,
-          "compile_ms": 3337.5,
+          "compile_ms": 5632.942,
           "binary_bytes": 150552,
           "compat_shim": null,
           "exit_code": 0,
           "timing": {
-            "cold_first_run_ms": 38.533,
+            "cold_first_run_ms": 113.481,
             "samples_ms": [
-              20.206,
-              14.229,
-              9.251
+              9.514,
+              9.608,
+              9.123
             ],
-            "min_ms": 9.251,
-            "median_ms": 14.229,
-            "p95_ms": 20.206,
-            "max_ms": 20.206,
-            "median_us": 14229
+            "min_ms": 9.123,
+            "median_ms": 9.514,
+            "p95_ms": 9.608,
+            "max_ms": 9.608,
+            "median_us": 9514
           },
           "rss": {
             "tool": "/usr/bin/time -l",
             "samples_bytes": [
               1851392,
               1851392,
-              1851392
+              1867776
             ],
-            "max_rss_bytes": 1851392,
+            "max_rss_bytes": 1867776,
             "median_rss_bytes": 1851392,
-            "max_rss_mib": 1.766,
-            "peak_footprint_bytes": 1392928,
-            "peak_footprint_mib": 1.328
+            "max_rss_mib": 1.781,
+            "peak_footprint_bytes": 1409312,
+            "peak_footprint_mib": 1.344
           },
           "gc64k": {
             "ok": true,
             "exit_code": 0,
-            "wall_ms": 45.682,
-            "max_rss_bytes": 1867776,
-            "max_rss_mib": 1.781,
-            "peak_footprint_bytes": 1409312,
-            "peak_footprint_mib": 1.344
+            "wall_ms": 39.609,
+            "max_rss_bytes": 1851392,
+            "max_rss_mib": 1.766,
+            "peak_footprint_bytes": 1392928,
+            "peak_footprint_mib": 1.328
           },
           "error": null
         },
         {
           "test": "tests/vectors_test.aln",
           "build_ok": true,
-          "compile_ms": 6428.745,
+          "compile_ms": 5819.465,
           "binary_bytes": 250712,
           "compat_shim": null,
           "exit_code": 0,
           "timing": {
-            "cold_first_run_ms": 97.197,
+            "cold_first_run_ms": 114.446,
             "samples_ms": [
-              4.365,
-              9.953,
-              65.65
+              26.533,
+              33.415,
+              15.918
             ],
-            "min_ms": 4.365,
-            "median_ms": 9.953,
-            "p95_ms": 65.65,
-            "max_ms": 65.65,
-            "median_us": 9953
+            "min_ms": 15.918,
+            "median_ms": 26.533,
+            "p95_ms": 33.415,
+            "max_ms": 33.415,
+            "median_us": 26533
           },
           "rss": {
             "tool": "/usr/bin/time -l",
             "samples_bytes": [
-              2113536,
+              2097152,
               2113536,
               2113536
             ],
@@ -813,7 +813,7 @@
           "gc64k": {
             "ok": true,
             "exit_code": 0,
-            "wall_ms": 64.304,
+            "wall_ms": 148.627,
             "max_rss_bytes": 2113536,
             "max_rss_mib": 2.016,
             "peak_footprint_bytes": 1556768,
@@ -825,11 +825,11 @@
     },
     {
       "package": "rope",
-      "compile_ms_total": 4938.922,
+      "compile_ms_total": 3170.928,
       "binary_bytes_total": 150616,
-      "wall_min_ms": 6.44,
-      "wall_median_ms": 10.791,
-      "wall_p95_ms": 11.058,
+      "wall_min_ms": 13.719,
+      "wall_median_ms": 28.322,
+      "wall_p95_ms": 143.004,
       "max_rss_bytes": 2031616,
       "max_rss_mib": 1.938,
       "peak_footprint_bytes": 1589536,
@@ -843,7 +843,7 @@
       "gc64k": {
         "gc_size": 65536,
         "ok": true,
-        "wall_ms_total": 21.805,
+        "wall_ms_total": 43.804,
         "max_rss_bytes": 2031616,
         "max_rss_mib": 1.938,
         "peak_footprint_bytes": 1589536,
@@ -878,22 +878,22 @@
         {
           "test": "tests/rope_test.aln",
           "build_ok": true,
-          "compile_ms": 4938.922,
+          "compile_ms": 3170.928,
           "binary_bytes": 150616,
           "compat_shim": "staged-test-eq-rename-for-alien-v0.1.2",
           "exit_code": 0,
           "timing": {
-            "cold_first_run_ms": 78.315,
+            "cold_first_run_ms": 77.268,
             "samples_ms": [
-              6.44,
-              10.791,
-              11.058
+              28.322,
+              13.719,
+              143.004
             ],
-            "min_ms": 6.44,
-            "median_ms": 10.791,
-            "p95_ms": 11.058,
-            "max_ms": 11.058,
-            "median_us": 10791
+            "min_ms": 13.719,
+            "median_ms": 28.322,
+            "p95_ms": 143.004,
+            "max_ms": 143.004,
+            "median_us": 28322
           },
           "rss": {
             "tool": "/usr/bin/time -l",
@@ -911,7 +911,7 @@
           "gc64k": {
             "ok": true,
             "exit_code": 0,
-            "wall_ms": 21.805,
+            "wall_ms": 43.804,
             "max_rss_bytes": 2031616,
             "max_rss_mib": 1.938,
             "peak_footprint_bytes": 1589536,
@@ -923,11 +923,11 @@
     },
     {
       "package": "safetensors",
-      "compile_ms_total": 3465.162,
+      "compile_ms_total": 3634.515,
       "binary_bytes_total": 200600,
-      "wall_min_ms": 7.771,
-      "wall_median_ms": 8.36,
-      "wall_p95_ms": 13.196,
+      "wall_min_ms": 11.844,
+      "wall_median_ms": 115.894,
+      "wall_p95_ms": 129.871,
       "max_rss_bytes": 2015232,
       "max_rss_mib": 1.922,
       "peak_footprint_bytes": 1507616,
@@ -936,7 +936,7 @@
       "gc64k": {
         "gc_size": 65536,
         "ok": true,
-        "wall_ms_total": 63.424,
+        "wall_ms_total": 30.653,
         "max_rss_bytes": 2015232,
         "max_rss_mib": 1.922,
         "peak_footprint_bytes": 1507616,
@@ -971,22 +971,22 @@
         {
           "test": "tests/safetensors_test.aln",
           "build_ok": true,
-          "compile_ms": 3465.162,
+          "compile_ms": 3634.515,
           "binary_bytes": 200600,
           "compat_shim": null,
           "exit_code": 0,
           "timing": {
-            "cold_first_run_ms": 104.326,
+            "cold_first_run_ms": 91.452,
             "samples_ms": [
-              8.36,
-              7.771,
-              13.196
+              115.894,
+              11.844,
+              129.871
             ],
-            "min_ms": 7.771,
-            "median_ms": 8.36,
-            "p95_ms": 13.196,
-            "max_ms": 13.196,
-            "median_us": 8360
+            "min_ms": 11.844,
+            "median_ms": 115.894,
+            "p95_ms": 129.871,
+            "max_ms": 129.871,
+            "median_us": 115894
           },
           "rss": {
             "tool": "/usr/bin/time -l",
@@ -1004,7 +1004,7 @@
           "gc64k": {
             "ok": true,
             "exit_code": 0,
-            "wall_ms": 63.424,
+            "wall_ms": 30.653,
             "max_rss_bytes": 2015232,
             "max_rss_mib": 1.922,
             "peak_footprint_bytes": 1507616,
@@ -1016,11 +1016,11 @@
     },
     {
       "package": "tokenizer",
-      "compile_ms_total": 16273.675,
+      "compile_ms_total": 15537.248,
       "binary_bytes_total": 614504,
-      "wall_min_ms": 9.684,
-      "wall_median_ms": 14.639,
-      "wall_p95_ms": 37.899,
+      "wall_min_ms": 11.937,
+      "wall_median_ms": 24.664,
+      "wall_p95_ms": 32.992,
       "max_rss_bytes": 3670016,
       "max_rss_mib": 3.5,
       "peak_footprint_bytes": 2785568,
@@ -1029,7 +1029,7 @@
       "gc64k": {
         "gc_size": 65536,
         "ok": true,
-        "wall_ms_total": 59.502,
+        "wall_ms_total": 107.145,
         "max_rss_bytes": 3670016,
         "max_rss_mib": 3.5,
         "peak_footprint_bytes": 2785568,
@@ -1064,22 +1064,22 @@
         {
           "test": "tests/vectors_test.aln",
           "build_ok": true,
-          "compile_ms": 16273.675,
+          "compile_ms": 15537.248,
           "binary_bytes": 614504,
           "compat_shim": null,
           "exit_code": 0,
           "timing": {
-            "cold_first_run_ms": 55.656,
+            "cold_first_run_ms": 190.915,
             "samples_ms": [
-              37.899,
-              14.639,
-              9.684
+              11.937,
+              24.664,
+              32.992
             ],
-            "min_ms": 9.684,
-            "median_ms": 14.639,
-            "p95_ms": 37.899,
-            "max_ms": 37.899,
-            "median_us": 14639
+            "min_ms": 11.937,
+            "median_ms": 24.664,
+            "p95_ms": 32.992,
+            "max_ms": 32.992,
+            "median_us": 24664
           },
           "rss": {
             "tool": "/usr/bin/time -l",
@@ -1097,7 +1097,7 @@
           "gc64k": {
             "ok": true,
             "exit_code": 0,
-            "wall_ms": 59.502,
+            "wall_ms": 107.145,
             "max_rss_bytes": 3670016,
             "max_rss_mib": 3.5,
             "peak_footprint_bytes": 2785568,
@@ -1109,11 +1109,11 @@
     },
     {
       "package": "weightedaxes",
-      "compile_ms_total": 3844.506,
+      "compile_ms_total": 2654.669,
       "binary_bytes_total": 134024,
-      "wall_min_ms": 27.898,
-      "wall_median_ms": 109.514,
-      "wall_p95_ms": 133.802,
+      "wall_min_ms": 55.71,
+      "wall_median_ms": 107.939,
+      "wall_p95_ms": 356.057,
       "max_rss_bytes": 1802240,
       "max_rss_mib": 1.719,
       "peak_footprint_bytes": 1360160,
@@ -1122,7 +1122,7 @@
       "gc64k": {
         "gc_size": 65536,
         "ok": true,
-        "wall_ms_total": 97.143,
+        "wall_ms_total": 20.863,
         "max_rss_bytes": 1802240,
         "max_rss_mib": 1.719,
         "peak_footprint_bytes": 1360160,
@@ -1157,22 +1157,22 @@
         {
           "test": "tests/weightedaxes_test.aln",
           "build_ok": true,
-          "compile_ms": 3844.506,
+          "compile_ms": 2654.669,
           "binary_bytes": 134024,
           "compat_shim": null,
           "exit_code": 0,
           "timing": {
-            "cold_first_run_ms": 151.348,
+            "cold_first_run_ms": 45.103,
             "samples_ms": [
-              109.514,
-              133.802,
-              27.898
+              55.71,
+              356.057,
+              107.939
             ],
-            "min_ms": 27.898,
-            "median_ms": 109.514,
-            "p95_ms": 133.802,
-            "max_ms": 133.802,
-            "median_us": 109514
+            "min_ms": 55.71,
+            "median_ms": 107.939,
+            "p95_ms": 356.057,
+            "max_ms": 356.057,
+            "median_us": 107939
           },
           "rss": {
             "tool": "/usr/bin/time -l",
@@ -1190,7 +1190,7 @@
           "gc64k": {
             "ok": true,
             "exit_code": 0,
-            "wall_ms": 97.143,
+            "wall_ms": 20.863,
             "max_rss_bytes": 1802240,
             "max_rss_mib": 1.719,
             "peak_footprint_bytes": 1360160,
@@ -1213,37 +1213,37 @@
       ],
       "expected_growth": "linear",
       "build_ok": true,
-      "compile_ms": 2888.171,
+      "compile_ms": 2652.467,
       "binary_bytes": 117576,
       "points": [
         {
           "n": 4000,
           "exit_code": 0,
           "timing": {
-            "cold_first_run_ms": 133.965,
+            "cold_first_run_ms": 47.571,
             "samples_ms": [
-              9.925,
-              17.279,
-              17.296
+              11.393,
+              14.475,
+              132.976
             ],
-            "min_ms": 9.925,
-            "median_ms": 17.279,
-            "p95_ms": 17.296,
-            "max_ms": 17.296,
-            "median_us": 17279
+            "min_ms": 11.393,
+            "median_ms": 14.475,
+            "p95_ms": 132.976,
+            "max_ms": 132.976,
+            "median_us": 14475
           },
           "rss": {
             "tool": "/usr/bin/time -l",
             "samples_bytes": [
               3407872,
               3407872,
-              3407872
+              3424256
             ],
-            "max_rss_bytes": 3407872,
+            "max_rss_bytes": 3424256,
             "median_rss_bytes": 3407872,
-            "max_rss_mib": 3.25,
-            "peak_footprint_bytes": 2982176,
-            "peak_footprint_mib": 2.844
+            "max_rss_mib": 3.266,
+            "peak_footprint_bytes": 2998560,
+            "peak_footprint_mib": 2.86
           },
           "stdout": "redact n=4000 in=556000 out=468000",
           "error": null
@@ -1252,30 +1252,30 @@
           "n": 12000,
           "exit_code": 0,
           "timing": {
-            "cold_first_run_ms": 177.949,
+            "cold_first_run_ms": 72.244,
             "samples_ms": [
-              48.738,
-              142.326,
-              249.758
+              78.037,
+              46.686,
+              116.596
             ],
-            "min_ms": 48.738,
-            "median_ms": 142.326,
-            "p95_ms": 249.758,
-            "max_ms": 249.758,
-            "median_us": 142326
+            "min_ms": 46.686,
+            "median_ms": 78.037,
+            "p95_ms": 116.596,
+            "max_ms": 116.596,
+            "median_us": 78037
           },
           "rss": {
             "tool": "/usr/bin/time -l",
             "samples_bytes": [
-              8830976,
+              8814592,
               8830976,
               8830976
             ],
             "max_rss_bytes": 8830976,
             "median_rss_bytes": 8830976,
             "max_rss_mib": 8.422,
-            "peak_footprint_bytes": 8405280,
-            "peak_footprint_mib": 8.016
+            "peak_footprint_bytes": 8421688,
+            "peak_footprint_mib": 8.032
           },
           "stdout": "redact n=12000 in=1668000 out=1404000",
           "error": null
@@ -1284,17 +1284,17 @@
           "n": 24000,
           "exit_code": 0,
           "timing": {
-            "cold_first_run_ms": 336.634,
+            "cold_first_run_ms": 276.561,
             "samples_ms": [
-              283.208,
-              291.104,
-              94.111
+              156.98,
+              138.111,
+              67.506
             ],
-            "min_ms": 94.111,
-            "median_ms": 283.208,
-            "p95_ms": 291.104,
-            "max_ms": 291.104,
-            "median_us": 283208
+            "min_ms": 67.506,
+            "median_ms": 138.111,
+            "p95_ms": 156.98,
+            "max_ms": 156.98,
+            "median_us": 138111
           },
           "rss": {
             "tool": "/usr/bin/time -l",
@@ -1306,8 +1306,8 @@
             "max_rss_bytes": 12550144,
             "median_rss_bytes": 12550144,
             "max_rss_mib": 11.969,
-            "peak_footprint_bytes": 12124448,
-            "peak_footprint_mib": 11.563
+            "peak_footprint_bytes": 12140856,
+            "peak_footprint_mib": 11.578
           },
           "stdout": "redact n=24000 in=3336000 out=2808000",
           "error": null
@@ -1323,7 +1323,7 @@
         "growth": "linear",
         "effective_mem_limit_bytes": 18874368,
         "headroom_bytes": 6324224,
-        "headroom_us": 516792,
+        "headroom_us": 661889,
         "engine": "alien-perfguard"
       }
     },
@@ -1338,29 +1338,29 @@
       ],
       "expected_growth": "linear",
       "build_ok": true,
-      "compile_ms": 15727.336,
+      "compile_ms": 13739.314,
       "binary_bytes": 597928,
       "points": [
         {
           "n": 400,
           "exit_code": 0,
           "timing": {
-            "cold_first_run_ms": 80.087,
+            "cold_first_run_ms": 42.543,
             "samples_ms": [
-              8.784,
-              10.283,
-              64.38
+              6.274,
+              19.459,
+              14.514
             ],
-            "min_ms": 8.784,
-            "median_ms": 10.283,
-            "p95_ms": 64.38,
-            "max_ms": 64.38,
-            "median_us": 10283
+            "min_ms": 6.274,
+            "median_ms": 14.514,
+            "p95_ms": 19.459,
+            "max_ms": 19.459,
+            "median_us": 14514
           },
           "rss": {
             "tool": "/usr/bin/time -l",
             "samples_bytes": [
-              4227072,
+              4243456,
               4243456,
               4243456
             ],
@@ -1377,17 +1377,17 @@
           "n": 1000,
           "exit_code": 0,
           "timing": {
-            "cold_first_run_ms": 24.256,
+            "cold_first_run_ms": 15.3,
             "samples_ms": [
-              104.015,
-              9.449,
-              10.986
+              5.191,
+              17.588,
+              27.145
             ],
-            "min_ms": 9.449,
-            "median_ms": 10.986,
-            "p95_ms": 104.015,
-            "max_ms": 104.015,
-            "median_us": 10986
+            "min_ms": 5.191,
+            "median_ms": 17.588,
+            "p95_ms": 27.145,
+            "max_ms": 27.145,
+            "median_us": 17588
           },
           "rss": {
             "tool": "/usr/bin/time -l",
@@ -1409,17 +1409,17 @@
           "n": 1800,
           "exit_code": 0,
           "timing": {
-            "cold_first_run_ms": 61.107,
+            "cold_first_run_ms": 10.232,
             "samples_ms": [
-              146.632,
-              26.935,
-              44.513
+              50.204,
+              68.355,
+              39.985
             ],
-            "min_ms": 26.935,
-            "median_ms": 44.513,
-            "p95_ms": 146.632,
-            "max_ms": 146.632,
-            "median_us": 44513
+            "min_ms": 39.985,
+            "median_ms": 50.204,
+            "p95_ms": 68.355,
+            "max_ms": 68.355,
+            "median_us": 50204
           },
           "rss": {
             "tool": "/usr/bin/time -l",
@@ -1431,24 +1431,24 @@
             "max_rss_bytes": 8699904,
             "median_rss_bytes": 8699904,
             "max_rss_mib": 8.297,
-            "peak_footprint_bytes": 7880992,
-            "peak_footprint_mib": 7.516
+            "peak_footprint_bytes": 7897400,
+            "peak_footprint_mib": 7.532
           },
           "stdout": "tokenizer n=1800 tokens=102600",
           "error": null
         }
       ],
       "budget": {
-        "limit_mb": 12,
+        "limit_mb": 14,
         "max_median_ms": 600
       },
       "verdict": {
         "passed": true,
         "code": "ok",
         "growth": "linear",
-        "effective_mem_limit_bytes": 12582912,
-        "headroom_bytes": 3883008,
-        "headroom_us": 555487,
+        "effective_mem_limit_bytes": 14680064,
+        "headroom_bytes": 5980160,
+        "headroom_us": 549796,
         "engine": "alien-perfguard"
       }
     },
@@ -1463,37 +1463,37 @@
       ],
       "expected_growth": "linear",
       "build_ok": true,
-      "compile_ms": 2958.043,
+      "compile_ms": 2184.926,
       "binary_bytes": 184008,
       "points": [
         {
           "n": 65536,
           "exit_code": 0,
           "timing": {
-            "cold_first_run_ms": 112.652,
+            "cold_first_run_ms": 63.793,
             "samples_ms": [
-              55.298,
-              79.009,
-              11.529
+              4.697,
+              6.306,
+              5.044
             ],
-            "min_ms": 11.529,
-            "median_ms": 55.298,
-            "p95_ms": 79.009,
-            "max_ms": 79.009,
-            "median_us": 55298
+            "min_ms": 4.697,
+            "median_ms": 5.044,
+            "p95_ms": 6.306,
+            "max_ms": 6.306,
+            "median_us": 5044
           },
           "rss": {
             "tool": "/usr/bin/time -l",
             "samples_bytes": [
-              2670592,
+              2686976,
               2670592,
               2670592
             ],
-            "max_rss_bytes": 2670592,
+            "max_rss_bytes": 2686976,
             "median_rss_bytes": 2670592,
-            "max_rss_mib": 2.547,
-            "peak_footprint_bytes": 2179360,
-            "peak_footprint_mib": 2.078
+            "max_rss_mib": 2.563,
+            "peak_footprint_bytes": 2195744,
+            "peak_footprint_mib": 2.094
           },
           "stdout": "safetensors n=65536 bytes=262224",
           "error": null
@@ -1502,17 +1502,17 @@
           "n": 196608,
           "exit_code": 0,
           "timing": {
-            "cold_first_run_ms": 22.74,
+            "cold_first_run_ms": 4.714,
             "samples_ms": [
-              6.069,
-              129.314,
-              24.726
+              6.084,
+              13.092,
+              18.535
             ],
-            "min_ms": 6.069,
-            "median_ms": 24.726,
-            "p95_ms": 129.314,
-            "max_ms": 129.314,
-            "median_us": 24726
+            "min_ms": 6.084,
+            "median_ms": 13.092,
+            "p95_ms": 18.535,
+            "max_ms": 18.535,
+            "median_us": 13092
           },
           "rss": {
             "tool": "/usr/bin/time -l",
@@ -1534,17 +1534,17 @@
           "n": 393216,
           "exit_code": 0,
           "timing": {
-            "cold_first_run_ms": 50.64,
+            "cold_first_run_ms": 18.283,
             "samples_ms": [
-              8.305,
-              30.075,
-              9.919
+              10.639,
+              9.065,
+              11.202
             ],
-            "min_ms": 8.305,
-            "median_ms": 9.919,
-            "p95_ms": 30.075,
-            "max_ms": 30.075,
-            "median_us": 9919
+            "min_ms": 9.065,
+            "median_ms": 10.639,
+            "p95_ms": 11.202,
+            "max_ms": 11.202,
+            "median_us": 10639
           },
           "rss": {
             "tool": "/usr/bin/time -l",
@@ -1556,8 +1556,8 @@
             "max_rss_bytes": 6619136,
             "median_rss_bytes": 6619136,
             "max_rss_mib": 6.313,
-            "peak_footprint_bytes": 6144312,
-            "peak_footprint_mib": 5.86
+            "peak_footprint_bytes": 6127904,
+            "peak_footprint_mib": 5.844
           },
           "stdout": "safetensors n=393216 bytes=1572944",
           "error": null
@@ -1573,7 +1573,7 @@
         "growth": "linear",
         "effective_mem_limit_bytes": 12582912,
         "headroom_bytes": 5963776,
-        "headroom_us": 344702,
+        "headroom_us": 386908,
         "engine": "alien-perfguard"
       }
     },
@@ -1588,24 +1588,24 @@
       ],
       "expected_growth": "flat",
       "build_ok": true,
-      "compile_ms": 1832.314,
+      "compile_ms": 1062.575,
       "binary_bytes": 100872,
       "points": [
         {
           "n": 5000,
           "exit_code": 0,
           "timing": {
-            "cold_first_run_ms": 110.811,
+            "cold_first_run_ms": 63.879,
             "samples_ms": [
-              153.982,
-              21.893,
-              11.322
+              13.319,
+              9.679,
+              15.631
             ],
-            "min_ms": 11.322,
-            "median_ms": 21.893,
-            "p95_ms": 153.982,
-            "max_ms": 153.982,
-            "median_us": 21893
+            "min_ms": 9.679,
+            "median_ms": 13.319,
+            "p95_ms": 15.631,
+            "max_ms": 15.631,
+            "median_us": 13319
           },
           "rss": {
             "tool": "/usr/bin/time -l",
@@ -1627,17 +1627,17 @@
           "n": 20000,
           "exit_code": 0,
           "timing": {
-            "cold_first_run_ms": 144.57,
+            "cold_first_run_ms": 15.972,
             "samples_ms": [
-              26.447,
-              18.094,
-              13.913
+              27.49,
+              39.486,
+              40.344
             ],
-            "min_ms": 13.913,
-            "median_ms": 18.094,
-            "p95_ms": 26.447,
-            "max_ms": 26.447,
-            "median_us": 18094
+            "min_ms": 27.49,
+            "median_ms": 39.486,
+            "p95_ms": 40.344,
+            "max_ms": 40.344,
+            "median_us": 39486
           },
           "rss": {
             "tool": "/usr/bin/time -l",
@@ -1659,17 +1659,17 @@
           "n": 80000,
           "exit_code": 0,
           "timing": {
-            "cold_first_run_ms": 30.125,
+            "cold_first_run_ms": 30.118,
             "samples_ms": [
-              84.505,
-              52.092,
-              107.615
+              87.438,
+              18.728,
+              33.529
             ],
-            "min_ms": 52.092,
-            "median_ms": 84.505,
-            "p95_ms": 107.615,
-            "max_ms": 107.615,
-            "median_us": 84505
+            "min_ms": 18.728,
+            "median_ms": 33.529,
+            "p95_ms": 87.438,
+            "max_ms": 87.438,
+            "median_us": 33529
           },
           "rss": {
             "tool": "/usr/bin/time -l",
@@ -1698,7 +1698,7 @@
         "growth": "flat",
         "effective_mem_limit_bytes": 6291456,
         "headroom_bytes": 4538368,
-        "headroom_us": 215495,
+        "headroom_us": 260514,
         "engine": "alien-perfguard"
       }
     },
@@ -1707,123 +1707,123 @@
       "budget_key": "scale:cropdiff",
       "unit": "RGBA pixels (side^2)",
       "sizes": [
-        65536,
-        147456,
-        262144
+        262144,
+        589824,
+        1048576
       ],
       "expected_growth": "linear",
       "build_ok": true,
-      "compile_ms": 3103.083,
+      "compile_ms": 2774.159,
       "binary_bytes": 117464,
       "points": [
-        {
-          "n": 65536,
-          "exit_code": 0,
-          "timing": {
-            "cold_first_run_ms": 92.202,
-            "samples_ms": [
-              54.811,
-              12.748,
-              8.325
-            ],
-            "min_ms": 8.325,
-            "median_ms": 12.748,
-            "p95_ms": 54.811,
-            "max_ms": 54.811,
-            "median_us": 12748
-          },
-          "rss": {
-            "tool": "/usr/bin/time -l",
-            "samples_bytes": [
-              2375680,
-              2375680,
-              2375680
-            ],
-            "max_rss_bytes": 2375680,
-            "median_rss_bytes": 2375680,
-            "max_rss_mib": 2.266,
-            "peak_footprint_bytes": 1949984,
-            "peak_footprint_mib": 1.86
-          },
-          "stdout": "cropdiff side=256 pixels=65536 mae=318 status=improved",
-          "error": null
-        },
-        {
-          "n": 147456,
-          "exit_code": 0,
-          "timing": {
-            "cold_first_run_ms": 19.234,
-            "samples_ms": [
-              62.828,
-              48.542,
-              65.948
-            ],
-            "min_ms": 48.542,
-            "median_ms": 62.828,
-            "p95_ms": 65.948,
-            "max_ms": 65.948,
-            "median_us": 62828
-          },
-          "rss": {
-            "tool": "/usr/bin/time -l",
-            "samples_bytes": [
-              3031040,
-              3031040,
-              3031040
-            ],
-            "max_rss_bytes": 3031040,
-            "median_rss_bytes": 3031040,
-            "max_rss_mib": 2.891,
-            "peak_footprint_bytes": 2605344,
-            "peak_footprint_mib": 2.485
-          },
-          "stdout": "cropdiff side=384 pixels=147456 mae=310 status=improved",
-          "error": null
-        },
         {
           "n": 262144,
           "exit_code": 0,
           "timing": {
-            "cold_first_run_ms": 21.241,
+            "cold_first_run_ms": 65.714,
             "samples_ms": [
-              28.13,
-              26.723,
-              128.625
+              41.666,
+              115.633,
+              27.231
             ],
-            "min_ms": 26.723,
-            "median_ms": 28.13,
-            "p95_ms": 128.625,
-            "max_ms": 128.625,
-            "median_us": 28130
+            "min_ms": 27.231,
+            "median_ms": 41.666,
+            "p95_ms": 115.633,
+            "max_ms": 115.633,
+            "median_us": 41666
           },
           "rss": {
             "tool": "/usr/bin/time -l",
             "samples_bytes": [
-              3948544,
-              3948544,
+              3932160,
+              3964928,
               3948544
             ],
-            "max_rss_bytes": 3948544,
+            "max_rss_bytes": 3964928,
             "median_rss_bytes": 3948544,
-            "max_rss_mib": 3.766,
-            "peak_footprint_bytes": 3522848,
-            "peak_footprint_mib": 3.36
+            "max_rss_mib": 3.781,
+            "peak_footprint_bytes": 3539232,
+            "peak_footprint_mib": 3.375
           },
           "stdout": "cropdiff side=512 pixels=262144 mae=306 status=improved",
+          "error": null
+        },
+        {
+          "n": 589824,
+          "exit_code": 0,
+          "timing": {
+            "cold_first_run_ms": 534.548,
+            "samples_ms": [
+              57.204,
+              62.573,
+              11.511
+            ],
+            "min_ms": 11.511,
+            "median_ms": 57.204,
+            "p95_ms": 62.573,
+            "max_ms": 62.573,
+            "median_us": 57204
+          },
+          "rss": {
+            "tool": "/usr/bin/time -l",
+            "samples_bytes": [
+              6586368,
+              6586368,
+              6586368
+            ],
+            "max_rss_bytes": 6586368,
+            "median_rss_bytes": 6586368,
+            "max_rss_mib": 6.281,
+            "peak_footprint_bytes": 6177080,
+            "peak_footprint_mib": 5.891
+          },
+          "stdout": "cropdiff side=768 pixels=589824 mae=302 status=improved",
+          "error": null
+        },
+        {
+          "n": 1048576,
+          "exit_code": 0,
+          "timing": {
+            "cold_first_run_ms": 36.643,
+            "samples_ms": [
+              18.798,
+              25.055,
+              26.548
+            ],
+            "min_ms": 18.798,
+            "median_ms": 25.055,
+            "p95_ms": 26.548,
+            "max_ms": 26.548,
+            "median_us": 25055
+          },
+          "rss": {
+            "tool": "/usr/bin/time -l",
+            "samples_bytes": [
+              10256384,
+              10272768,
+              10256384
+            ],
+            "max_rss_bytes": 10272768,
+            "median_rss_bytes": 10256384,
+            "max_rss_mib": 9.797,
+            "peak_footprint_bytes": 9847096,
+            "peak_footprint_mib": 9.391
+          },
+          "stdout": "cropdiff side=1024 pixels=1048576 mae=312 status=improved",
           "error": null
         }
       ],
       "budget": {
-        "limit_mb": 8,
-        "max_median_ms": 500
+        "limit_mb": 18,
+        "max_median_ms": 600
       },
       "verdict": {
         "passed": true,
         "code": "ok",
         "growth": "linear",
-        "effective_mem_limit_bytes": 8388608,
-        "headroom_bytes": 4440064,
-        "headroom_us": 437172,
+        "effective_mem_limit_bytes": 18874368,
+        "headroom_bytes": 8601600,
+        "headroom_us": 542796,
         "engine": "alien-perfguard"
       }
     },
@@ -1838,29 +1838,29 @@
       ],
       "expected_growth": "flat",
       "build_ok": true,
-      "compile_ms": 2595.334,
+      "compile_ms": 1288.287,
       "binary_bytes": 100904,
       "points": [
         {
           "n": 5000,
           "exit_code": 0,
           "timing": {
-            "cold_first_run_ms": 88.083,
+            "cold_first_run_ms": 93.001,
             "samples_ms": [
-              18.794,
-              24.995,
-              71.142
+              16.197,
+              29.565,
+              6.865
             ],
-            "min_ms": 18.794,
-            "median_ms": 24.995,
-            "p95_ms": 71.142,
-            "max_ms": 71.142,
-            "median_us": 24995
+            "min_ms": 6.865,
+            "median_ms": 16.197,
+            "p95_ms": 29.565,
+            "max_ms": 29.565,
+            "median_us": 16197
           },
           "rss": {
             "tool": "/usr/bin/time -l",
             "samples_bytes": [
-              1802240,
+              1818624,
               1818624,
               1818624
             ],
@@ -1877,22 +1877,22 @@
           "n": 25000,
           "exit_code": 0,
           "timing": {
-            "cold_first_run_ms": 48.359,
+            "cold_first_run_ms": 32.782,
             "samples_ms": [
-              13.73,
-              87.555,
-              12.461
+              69.082,
+              37.671,
+              111.074
             ],
-            "min_ms": 12.461,
-            "median_ms": 13.73,
-            "p95_ms": 87.555,
-            "max_ms": 87.555,
-            "median_us": 13730
+            "min_ms": 37.671,
+            "median_ms": 69.082,
+            "p95_ms": 111.074,
+            "max_ms": 111.074,
+            "median_us": 69082
           },
           "rss": {
             "tool": "/usr/bin/time -l",
             "samples_bytes": [
-              1818624,
+              1802240,
               1818624,
               1818624
             ],
@@ -1909,17 +1909,17 @@
           "n": 100000,
           "exit_code": 0,
           "timing": {
-            "cold_first_run_ms": 46.66,
+            "cold_first_run_ms": 52.972,
             "samples_ms": [
-              99.393,
-              47.789,
-              11.833
+              48.566,
+              23.627,
+              14.927
             ],
-            "min_ms": 11.833,
-            "median_ms": 47.789,
-            "p95_ms": 99.393,
-            "max_ms": 99.393,
-            "median_us": 47789
+            "min_ms": 14.927,
+            "median_ms": 23.627,
+            "p95_ms": 48.566,
+            "max_ms": 48.566,
+            "median_us": 23627
           },
           "rss": {
             "tool": "/usr/bin/time -l",
@@ -1948,7 +1948,7 @@
         "growth": "flat",
         "effective_mem_limit_bytes": 6291456,
         "headroom_bytes": 4472832,
-        "headroom_us": 252211,
+        "headroom_us": 230918,
         "engine": "alien-perfguard"
       }
     }

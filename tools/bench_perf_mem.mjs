@@ -699,10 +699,10 @@ ${ARG_HELPERS}
     pkg: 'cropdiff',
     budgetKey: 'scale:cropdiff',
     unit: 'RGBA pixels (side^2)',
-    defaultSizes: [65536, 147456, 262144],
+    defaultSizes: [262144, 589824, 1048576],
     defaultExpectedGrowth: 'linear',
     needsStdlib: false,
-    src: `;;; 3-size scaling probe for alien-cropdiff (n = side*side pixels; side in {256, 384, 512})
+    src: `;;; 3-size scaling probe for alien-cropdiff (n = side*side pixels; side in {512, 768, 1024})
 (import cropdiff :as cd)
 ${ARG_HELPERS}
 (def- isqrt-side ((n i64) (lo i64) (hi i64) (ans i64)) -> i64

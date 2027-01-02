@@ -1,0 +1,162 @@
+;;; tests/regcheck_test.aln -- Mutation-killing boundary, ABI, PIT, digest & DoS-cap tests for regcheck.
+(import regcheck :as rc)
+
+(def- eqi ((what str) (got i64) (want i64)) -> i64 !io
+  (if (fx= got want)
+    0
+    (progn (print (cat "[FAIL] " what " got=" (str got) " want=" (str want))) 1)))
+
+(def- yes ((what str) (ok bool)) -> i64 !io
+  (if ok 0 (progn (print (cat "[FAIL] " what)) 1)))
+
+(def- sum ((xs (list i64)) (a i64)) -> i64
+  (if (null xs) a (sum (cdr xs) (fx+ a (car xs)))))
+
+(def- valid-sha () -> str
+  "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+
+(def- mk-ok ((nm str) (pit i64)) -> rc/PackageMeta
+  (rc/make-PackageMeta nm "0.1.0" "0.1.1" "0.2.0" t pit 0 (valid-sha)))
+
+(def- make-n-pkgs ((k i64) (acc (list rc/PackageMeta))) -> (list rc/PackageMeta)
+  (if (fx<= k 0)
+    acc
+    (make-n-pkgs (fx- k 1)
+                 (cons (mk-ok (cat "pkg_" (str k)) (fx+ 9000 (fxand k 511))) acc))))
+
+(def- test-names-and-semver () -> i64 !io
+  (sum (list
+    ;; Constants
+    (eqi "min pit" (rc/RC-MIN-PIT-BPS) 9000)
+    (eqi "max pit" (rc/RC-MAX-PIT-BPS) 10000)
+    (eqi "max pkgs" (rc/RC-MAX-PACKAGES) 64)
+    ;; Package names: boundaries & character classes
+    (yes "name 1 char a" (rc/rc-valid-pkg-name? "a"))
+    (yes "name 1 char z" (rc/rc-valid-pkg-name? "z"))
+    (yes "name full charset" (rc/rc-valid-pkg-name? "a09_z-1"))
+    (yes "name exact 32 chars" (rc/rc-valid-pkg-name? "a1234567890123456789012345678901"))
+    (yes "name empty invalid" (not (rc/rc-valid-pkg-name? "")))
+    (yes "name 33 chars invalid" (not (rc/rc-valid-pkg-name? "a12345678901234567890123456789012")))
+    (yes "name starts digit invalid" (not (rc/rc-valid-pkg-name? "0abc")))
+    (yes "name starts upper invalid" (not (rc/rc-valid-pkg-name? "Abc")))
+    (yes "name starts below a invalid" (not (rc/rc-valid-pkg-name? "`abc")))
+    (yes "name starts above z invalid" (not (rc/rc-valid-pkg-name? "{abc")))
+    (yes "name rest has upper invalid" (not (rc/rc-valid-pkg-name? "aBc")))
+    (yes "name rest has slash invalid" (not (rc/rc-valid-pkg-name? "a/b")))
+    (yes "name rest has dot invalid" (not (rc/rc-valid-pkg-name? "a.b")))
+    (yes "name rest has colon invalid" (not (rc/rc-valid-pkg-name? "a:b")))
+    ;; Semver parsing & exact packing
+    (eqi "semver 0.0.0" (rc/rc-parse-semver-packed "0.0.0") 0)
+    (eqi "semver 0.1.1" (rc/rc-parse-semver-packed "0.1.1") 10001)
+    (eqi "semver 1.2.3" (rc/rc-parse-semver-packed "1.2.3") 100020003)
+    (eqi "semver max 14 chars" (rc/rc-parse-semver-packed "9999.9999.9999") 999999999999)
+    (eqi "semver 4-digit patch" (rc/rc-parse-semver-packed "12.345.6789") 1203456789)
+    (eqi "semver short len 4" (rc/rc-parse-semver-packed "0.1.") -1)
+    (eqi "semver len 15 too long" (rc/rc-parse-semver-packed "10000.0.0.00000") -1)
+    (eqi "semver 5-digit major" (rc/rc-parse-semver-packed "10000.0.0") -1)
+    (eqi "semver 5-digit minor" (rc/rc-parse-semver-packed "0.10000.0") -1)
+    (eqi "semver 5-digit patch" (rc/rc-parse-semver-packed "0.0.10000") -1)
+    (eqi "semver leading zero maj" (rc/rc-parse-semver-packed "01.2.3") -1)
+    (eqi "semver leading zero min" (rc/rc-parse-semver-packed "1.02.3") -1)
+    (eqi "semver leading zero pat" (rc/rc-parse-semver-packed "1.2.03") -1)
+    (eqi "semver empty comp1" (rc/rc-parse-semver-packed ".12.3") -1)
+    (eqi "semver empty comp2" (rc/rc-parse-semver-packed "12..3") -1)
+    (eqi "semver empty comp3" (rc/rc-parse-semver-packed "12.3.") -1)
+    (eqi "semver trailing no dot" (rc/rc-parse-semver-packed "12.34") -1)
+    (eqi "semver non-digit" (rc/rc-parse-semver-packed "1.2.a") -1)
+    (eqi "semver extra dot" (rc/rc-parse-semver-packed "1.2.3.4") -1)
+    (eqi "semver no dot" (rc/rc-parse-semver-packed "12345") -1)
+    (yes "valid-semver 0.0.0 ok" (rc/rc-valid-semver? "0.0.0"))
+    (yes "valid-semver ok" (rc/rc-valid-semver? "0.1.2"))
+    (yes "valid-semver bad" (not (rc/rc-valid-semver? "0.1")))
+    ;; ABI half-open [min, max) compatibility
+    (yes "abi zero min ok" (rc/rc-abi-compatible? "0.0.0" "0.0.0" "0.0.1"))
+    (yes "abi zero hi fail" (not (rc/rc-abi-compatible? "0.0.0" "0.0.0" "0.0.0")))
+    (yes "abi exact min ok" (rc/rc-abi-compatible? "0.1.1" "0.1.1" "0.2.0"))
+    (yes "abi mid ok" (rc/rc-abi-compatible? "0.1.2" "0.1.1" "0.2.0"))
+    (yes "abi below min fail" (not (rc/rc-abi-compatible? "0.1.0" "0.1.1" "0.2.0")))
+    (yes "abi exact max fail" (not (rc/rc-abi-compatible? "0.2.0" "0.1.1" "0.2.0")))
+    (yes "abi above max fail" (not (rc/rc-abi-compatible? "0.2.1" "0.1.1" "0.2.0")))
+    (yes "abi min==max fail" (not (rc/rc-abi-compatible? "0.1.1" "0.1.1" "0.1.1")))
+    (yes "abi min>max fail" (not (rc/rc-abi-compatible? "0.1.5" "0.2.0" "0.1.1")))
+    (yes "abi bad compiler fail" (not (rc/rc-abi-compatible? "bad" "0.1.1" "0.2.0")))
+    (yes "abi bad min fail" (not (rc/rc-abi-compatible? "0.1.1" "bad" "0.2.0")))
+    (yes "abi bad max fail" (not (rc/rc-abi-compatible? "0.1.1" "0.1.1" "bad")))
+    ;; SHA-256 hex validator
+    (yes "sha valid" (rc/rc-valid-sha256? (valid-sha)))
+    (yes "sha short 63" (not (rc/rc-valid-sha256? "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde")))
+    (yes "sha long 65" (not (rc/rc-valid-sha256? (cat (valid-sha) "0"))))
+    (yes "sha upper fail" (not (rc/rc-valid-sha256? "0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef")))
+    (yes "sha char g fail" (not (rc/rc-valid-sha256? "0123456789abcdeg0123456789abcdef0123456789abcdef0123456789abcdef")))
+    (yes "sha char ` fail" (not (rc/rc-valid-sha256? "0123456789abcde`0123456789abcdef0123456789abcdef0123456789abcdef")))) 0))
+
+(def- test-package-and-registry () -> i64 !io
+  (let* ((p-ok (mk-ok "coreprinciples" 9885))
+         (p-min-pit (mk-ok "edge_lo" 9000))
+         (p-max-pit (mk-ok "edge_hi" 10000))
+         (p-bad-name (rc/make-PackageMeta "BadName" "0.1.0" "0.1.1" "0.2.0" t 9500 0 (valid-sha)))
+         (p-bad-ver (rc/make-PackageMeta "good" "0.1" "0.1.1" "0.2.0" t 9500 0 (valid-sha)))
+         (p-bad-abi (rc/make-PackageMeta "good_abi" "0.1.0" "0.1.2" "0.2.0" t 9500 0 (valid-sha)))
+         (p-bad-caps (rc/make-PackageMeta "good_caps" "0.1.0" "0.1.1" "0.2.0" nil 9500 0 (valid-sha)))
+         (p-low-pit (rc/make-PackageMeta "good" "0.1.0" "0.1.1" "0.2.0" t 8999 0 (valid-sha)))
+         (p-hi-pit (rc/make-PackageMeta "good" "0.1.0" "0.1.1" "0.2.0" t 10001 0 (valid-sha)))
+         (p-unv (rc/make-PackageMeta "good" "0.1.0" "0.1.1" "0.2.0" t 9500 1 (valid-sha)))
+         (p-bad-sha (rc/make-PackageMeta "good" "0.1.0" "0.1.1" "0.2.0" t 9500 0 "deadbeef"))
+         (p-all-bad (rc/make-PackageMeta "!" "x" "0.2.0" "0.1.0" nil 5000 2 "bad"))
+         (aud-ok (rc/rc-validate-registry (list p-ok p-min-pit p-max-pit) "0.1.1"))
+         (aud-empty (rc/rc-validate-registry nil "0.1.1"))
+         (aud-dup (rc/rc-validate-registry (list p-ok (mk-ok "coreprinciples" 9700)) "0.1.1"))
+         (aud-mixed (rc/rc-validate-registry (list p-ok p-bad-abi p-bad-caps) "0.1.1"))
+         (aud-64 (rc/rc-validate-registry (make-n-pkgs 64 nil) "0.1.1"))
+         (aud-65 (rc/rc-validate-registry (make-n-pkgs 65 nil) "0.1.1"))
+         (abis (list "0.1.0" "0.1.1" "0.1.2" "0.2.0")))
+    (sum (list
+      ;; Single-package gates (each flag isolated)
+      (eqi "pkg ok" (rc/rc-validate-package p-ok "0.1.1") (rc/RC-OK))
+      (eqi "pkg pit=9000 ok" (rc/rc-validate-package p-min-pit "0.1.1") (rc/RC-OK))
+      (eqi "pkg pit=10000 ok" (rc/rc-validate-package p-max-pit "0.1.1") (rc/RC-OK))
+      (eqi "pkg bad name" (rc/rc-validate-package p-bad-name "0.1.1") (rc/RC-FAIL-NAME))
+      (eqi "pkg bad ver" (rc/rc-validate-package p-bad-ver "0.1.1") (rc/RC-FAIL-SEMVER))
+      (eqi "pkg bad abi" (rc/rc-validate-package p-bad-abi "0.1.1") (rc/RC-FAIL-ABI))
+      (eqi "pkg bad caps" (rc/rc-validate-package p-bad-caps "0.1.1") (rc/RC-FAIL-CAPS))
+      (eqi "pkg pit=8999" (rc/rc-validate-package p-low-pit "0.1.1") (rc/RC-FAIL-PIT))
+      (eqi "pkg pit=10001" (rc/rc-validate-package p-hi-pit "0.1.1") (rc/RC-FAIL-PIT))
+      (eqi "pkg unviable=1" (rc/rc-validate-package p-unv "0.1.1") (rc/RC-FAIL-UNVIABLE))
+      (eqi "pkg bad sha" (rc/rc-validate-package p-bad-sha "0.1.1") (rc/RC-FAIL-DIGEST))
+      (eqi "pkg all 7 flags" (rc/rc-validate-package p-all-bad "0.1.1") 127)
+      ;; Registry-level validation
+      (yes "aud-ok passed" (rc/RegistryAudit-passed aud-ok))
+      (eqi "aud-ok flags 0" (rc/RegistryAudit-flags aud-ok) 0)
+      (eqi "aud-ok count 3" (rc/RegistryAudit-package-count aud-ok) 3)
+      (eqi "aud-ok valid 3" (rc/RegistryAudit-valid-count aud-ok) 3)
+      (eqi "aud-ok min pit 9000" (rc/RegistryAudit-min-pit-bps aud-ok) 9000)
+      (eqi "aud-ok abi compat 3" (rc/RegistryAudit-abi-compatible-count aud-ok) 3)
+      ;; Empty registry fails closed
+      (yes "aud-empty failed" (not (rc/RegistryAudit-passed aud-empty)))
+      (eqi "aud-empty bounds" (rc/RegistryAudit-flags aud-empty) (rc/RC-FAIL-BOUNDS))
+      (eqi "aud-empty count 0" (rc/RegistryAudit-package-count aud-empty) 0)
+      ;; Duplicate name detection
+      (yes "aud-dup failed" (not (rc/RegistryAudit-passed aud-dup)))
+      (eqi "aud-dup flag" (rc/RegistryAudit-flags aud-dup) (rc/RC-FAIL-DUPLICATE))
+      (eqi "aud-dup valid 1" (rc/RegistryAudit-valid-count aud-dup) 1)
+      (eqi "aud-dup min pit 9700" (rc/RegistryAudit-min-pit-bps aud-dup) 9700)
+      ;; Mixed failures preserve exact counts
+      (yes "aud-mixed failed" (not (rc/RegistryAudit-passed aud-mixed)))
+      (eqi "aud-mixed flags 12" (rc/RegistryAudit-flags aud-mixed) 12)
+      (eqi "aud-mixed valid 1" (rc/RegistryAudit-valid-count aud-mixed) 1)
+      (eqi "aud-mixed abi compat 2" (rc/RegistryAudit-abi-compatible-count aud-mixed) 2)
+      ;; 64-package boundary vs 65-package DoS cap
+      (yes "aud-64 passed" (rc/RegistryAudit-passed aud-64))
+      (eqi "aud-64 count 64" (rc/RegistryAudit-package-count aud-64) 64)
+      (yes "aud-65 failed" (not (rc/RegistryAudit-passed aud-65)))
+      (eqi "aud-65 bounds flag" (rc/RegistryAudit-flags aud-65) (rc/RC-FAIL-BOUNDS))
+      ;; ABI matrix count
+      (eqi "matrix empty 0" (rc/rc-abi-matrix-compatible? nil abis) 0)
+      (eqi "matrix ok 2 (0.1.1 & 0.1.2)" (rc/rc-abi-matrix-compatible? (list p-ok p-min-pit) abis) 2)
+      (eqi "matrix restricted 1 (only 0.1.2)" (rc/rc-abi-matrix-compatible? (list p-ok p-bad-abi) abis) 1)) 0)))
+
+(def xa-cli-main () -> i64 !io
+  (let ((bad (fx+ (test-names-and-semver) (test-package-and-registry))))
+    (if (fx= bad 0)
+      (progn (print "[PASS] regcheck") 0)
+      (error "regcheck: tests failed" bad))))

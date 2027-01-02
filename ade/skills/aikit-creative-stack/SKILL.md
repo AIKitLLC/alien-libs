@@ -30,13 +30,19 @@ Drop the matching config from `ade/configs/` into your ADE:
 | Package | Role | Isolation |
 |---|---|---|
 | `coreprinciples` | Core Principles v1.0 (`#8033`) SKY/WHY gate, `I*C/E` math, `studio://principles/core` envelope | `--caps none` |
+| `regcheck` | Pure-Alien leaf registry & compiler ABI (`v0.1.1`/`v0.1.2`) compatibility validator | `--caps none` |
 | `pose14` | Physics-constrained 14-bone procedural pose & IK solver (`aikit-world-si`) | `--caps none` |
 | `isodiorama` | Isometric 3D dollhouse / cutaway geometry & hotspot kernel (`aikit-comic-pages`) | `--caps none` |
 | `cropdiff` | Deterministic 5-crop diagnostic diff & visual QA refiner (`aikit-world-si-desktop`) | `--caps none` |
 | `weightedaxes` | 30 multi-level weighted axes deterministic benchmark scorer | `--caps none` |
+| `statemachine` | Deterministic reactive state machine & tiny byte-budget policy (`aikit-comic-pages`) | `--caps none` |
+| `tilelod` | 2-tier Draft/Final tile-LOD viewport scheduler (`aikit-comic-pages`) | `--caps none` |
+| `springpolicy` | 16-keyframe choreography & damped spring-damper secondary motion (`aikit-world-si`) | `--caps none` |
+| `hybridbridge` | Fail-closed external-asset SHA-256 / SSRF / leak verifier (`aikit-world-si`) | `--caps none` |
+| `temporalflicker` | 16-frame luma flicker, optical-flow jitter & multi-viewport stability gate (`aikit-world-si-desktop`) | `--caps none` |
 
-## 1-Command Smoke Test
+## 1-Command Bootstrap & Smoke Test
 
 ```bash
-make -j test && node ade/smoke-test.mjs
+node ade/bootstrap.mjs --client all && node registry/verify_registry.mjs && node ade/smoke-test.mjs
 ```

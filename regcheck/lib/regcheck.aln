@@ -1,0 +1,219 @@
+;;; lib/regcheck.aln -- Deterministic Pure-Alien Leaf Registry & Compiler ABI Validator (--caps none)
+;;;
+;;; Standalone zero-import pure-Alien leaf (--caps none --strict-types).
+;;; Validates package registry metadata and Alien compiler ABI pins fail-closed:
+;;;   - Package name: ^[a-z][a-z0-9_-]{0,31}$
+;;;   - Semver: strict MAJOR.MINOR.PATCH (0..9999 per component, no leading zeros)
+;;;   - Compiler ABI compatibility: abi_min <= compiler_ver < abi_max (strict half-open)
+;;;   - Quality gates: caps_none == true, alien_pit_bps in [9000, 10000], unviable == 0
+;;;   - Integrity: canonical 64-char lowercase SHA-256 hex digest + duplicate & cap (<= 64) checks
+
+(module regcheck
+  (export RC-MIN-PIT-BPS RC-MAX-PIT-BPS RC-MAX-PACKAGES
+          RC-OK RC-FAIL-NAME RC-FAIL-SEMVER RC-FAIL-ABI RC-FAIL-CAPS
+          RC-FAIL-PIT RC-FAIL-UNVIABLE RC-FAIL-DIGEST
+          RC-FAIL-DUPLICATE RC-FAIL-BOUNDS
+          PackageMeta make-PackageMeta
+          PackageMeta-name PackageMeta-version
+          PackageMeta-abi-min PackageMeta-abi-max
+          PackageMeta-caps-none PackageMeta-pit-bps
+          PackageMeta-unviable PackageMeta-manifest-sha256
+          RegistryAudit make-RegistryAudit
+          RegistryAudit-passed RegistryAudit-flags
+          RegistryAudit-package-count RegistryAudit-valid-count
+          RegistryAudit-min-pit-bps RegistryAudit-abi-compatible-count
+          rc-valid-pkg-name? rc-parse-semver-packed rc-valid-semver?
+          rc-abi-compatible? rc-valid-sha256?
+          rc-validate-package rc-validate-registry rc-abi-matrix-compatible?)
+
+  ;; ---- Policy & Failure Bitmask Constants ----
+
+  (def RC-MIN-PIT-BPS () -> i64 9000)
+  (def RC-MAX-PIT-BPS () -> i64 10000)
+  (def RC-MAX-PACKAGES () -> i64 64)
+
+  (def RC-OK () -> i64 0)
+  (def RC-FAIL-NAME () -> i64 1)
+  (def RC-FAIL-SEMVER () -> i64 2)
+  (def RC-FAIL-ABI () -> i64 4)
+  (def RC-FAIL-CAPS () -> i64 8)
+  (def RC-FAIL-PIT () -> i64 16)
+  (def RC-FAIL-UNVIABLE () -> i64 32)
+  (def RC-FAIL-DIGEST () -> i64 64)
+  (def RC-FAIL-DUPLICATE () -> i64 128)
+  (def RC-FAIL-BOUNDS () -> i64 256)
+
+  ;; ---- Data Structures ----
+
+  (struct PackageMeta
+    (name str)
+    (version str)
+    (abi-min str)
+    (abi-max str)
+    (caps-none bool)
+    (pit-bps i64)
+    (unviable i64)
+    (manifest-sha256 str))
+
+  (struct RegistryAudit
+    (passed bool)
+    (flags i64)
+    (package-count i64)
+    (valid-count i64)
+    (min-pit-bps i64)
+    (abi-compatible-count i64))
+
+  ;; ---- Character & Identifier Validators ----
+
+  (def- lower-alpha? ((b i64)) -> bool (and (fx>= b 97) (fx<= b 122)))
+  (def- digit? ((b i64)) -> bool (and (fx>= b 48) (fx<= b 57)))
+  (def- name-rest? ((b i64)) -> bool
+    (or (lower-alpha? b) (digit? b) (fx= b 45) (fx= b 95)))
+
+  (def- name-rest-loop ((s str) (i i64) (n i64)) -> bool
+    (cond
+      ((fx>= i n) t)
+      ((name-rest? (byte s i)) (name-rest-loop s (fx+ i 1) n))
+      (t nil)))
+
+  ;; Valid package folder/module name: ^[a-z][a-z0-9_-]{0,31}$
+  (def rc-valid-pkg-name? ((s str)) -> bool
+    (let ((n (len s)))
+      (and (fx>= n 1)
+           (fx<= n 32)
+           (lower-alpha? (byte s 0))
+           (name-rest-loop s 1 n))))
+
+  ;; ---- Strict Semver Parser (MAJOR.MINOR.PATCH, 0..9999 each) ----
+
+  ;; Parses 1..4 digits ending at stop-byte (46='.' or -1=EOF). Returns (val * 64 + next_idx) or -1.
+  (def- parse-comp-loop ((s str) (i i64) (n i64) (stop i64) (digits i64) (acc i64)) -> i64
+    (if (fx>= i n)
+      (if (and (fx= stop -1) (fx>= digits 1))
+        (fx+ (fxshl acc 6) i)
+        -1)
+      (let ((b (byte s i)))
+        (cond
+          ((fx= b stop)
+           (if (fx>= digits 1) (fx+ (fxshl acc 6) (fx+ i 1)) -1))
+          ((and (digit? b) (fx< digits 4))
+           (if (and (fx= digits 1) (fx= acc 0))
+             -1
+             (parse-comp-loop s (fx+ i 1) n stop (fx+ digits 1) (fx+ (fx* acc 10) (fx- b 48)))))
+          (t -1)))))
+
+  ;; Packs valid MAJOR.MINOR.PATCH into major*100000000 + minor*10000 + patch, or -1 if invalid.
+  ;; Each component parses at most 4 digits, so next_idx <= 14 < 64 (fits cleanly in 6-bit index field).
+  (def rc-parse-semver-packed ((s str)) -> i64
+    (let* ((n (len s))
+           (r1 (parse-comp-loop s 0 n 46 0 0)))
+      (if (fx= r1 -1)
+        -1
+        (let* ((maj (fxshr r1 6))
+               (i1 (fxand r1 63))
+               (r2 (parse-comp-loop s i1 n 46 0 0)))
+          (if (fx= r2 -1)
+            -1
+            (let* ((minv (fxshr r2 6))
+                   (i2 (fxand r2 63))
+                   (r3 (parse-comp-loop s i2 n -1 0 0)))
+              (if (fx= r3 -1)
+                -1
+                (let ((pat (fxshr r3 6)))
+                  (fx+ (fx* maj 100000000) (fx+ (fx* minv 10000) pat))))))))))
+
+  (def rc-valid-semver? ((s str)) -> bool
+    (fx>= (rc-parse-semver-packed s) 0))
+
+  ;; True iff all three are valid semvers, abi-min < abi-max, and abi-min <= compiler-ver < abi-max.
+  (def rc-abi-compatible? ((compiler-ver str) (abi-min str) (abi-max str)) -> bool
+    (let ((cv (rc-parse-semver-packed compiler-ver))
+          (lo (rc-parse-semver-packed abi-min))
+          (hi (rc-parse-semver-packed abi-max)))
+      (and (fx>= cv 0)
+           (fx>= lo 0)
+           (fx>= hi 0)
+           (fx< lo hi)
+           (fx>= cv lo)
+           (fx< cv hi))))
+
+  ;; ---- SHA-256 Digest Validator ----
+
+  (def- hex-lower? ((b i64)) -> bool
+    (or (digit? b) (and (fx>= b 97) (fx<= b 102))))
+
+  (def- hex-loop ((s str) (i i64) (n i64)) -> bool
+    (cond
+      ((fx>= i n) t)
+      ((hex-lower? (byte s i)) (hex-loop s (fx+ i 1) n))
+      (t nil)))
+
+  ;; True iff s is a canonical 64-char lowercase hexadecimal SHA-256 digest.
+  (def rc-valid-sha256? ((s str)) -> bool
+    (and (fx= (len s) 64) (hex-loop s 0 64)))
+
+  ;; ---- Package & Registry Validators ----
+
+  ;; Validates one PackageMeta against compiler-ver; returns RC-OK (0) or bitwise OR of RC-FAIL-*.
+  (def rc-validate-package ((pkg PackageMeta) (compiler-ver str)) -> i64
+    (let* ((f0 (if (rc-valid-pkg-name? (PackageMeta-name pkg)) 0 (RC-FAIL-NAME)))
+           (f1 (if (rc-valid-semver? (PackageMeta-version pkg)) f0 (fxor f0 (RC-FAIL-SEMVER))))
+           (f2 (if (rc-abi-compatible? compiler-ver (PackageMeta-abi-min pkg) (PackageMeta-abi-max pkg))
+                 f1
+                 (fxor f1 (RC-FAIL-ABI))))
+           (f3 (if (PackageMeta-caps-none pkg) f2 (fxor f2 (RC-FAIL-CAPS))))
+           (pit (PackageMeta-pit-bps pkg))
+           (f4 (if (and (fx>= pit (RC-MIN-PIT-BPS)) (fx<= pit (RC-MAX-PIT-BPS)))
+                 f3
+                 (fxor f3 (RC-FAIL-PIT))))
+           (f5 (if (fx= (PackageMeta-unviable pkg) 0) f4 (fxor f4 (RC-FAIL-UNVIABLE))))
+           (f6 (if (rc-valid-sha256? (PackageMeta-manifest-sha256 pkg)) f5 (fxor f5 (RC-FAIL-DIGEST)))))
+      f6))
+
+  (def- str-in-list? ((x str) (xs (list str))) -> bool
+    (cond
+      ((null xs) nil)
+      ((equal x (car xs)) t)
+      (t (str-in-list? x (cdr xs)))))
+
+  (def- audit-loop ((pkgs (list PackageMeta)) (cver str) (seen (list str))
+                    (cnt i64) (v-cnt i64) (abi-cnt i64) (min-pit i64) (flags i64)) -> RegistryAudit
+    (cond
+      ((fx> cnt (RC-MAX-PACKAGES))
+       (make-RegistryAudit nil (fxor flags (RC-FAIL-BOUNDS)) cnt v-cnt min-pit abi-cnt))
+      ((null pkgs)
+       (if (fx= cnt 0)
+         (make-RegistryAudit nil (RC-FAIL-BOUNDS) 0 0 0 0)
+         (make-RegistryAudit (fx= flags 0) flags cnt v-cnt min-pit abi-cnt)))
+      (t
+       (let* ((p (car pkgs))
+              (nm (PackageMeta-name p))
+              (pf (rc-validate-package p cver))
+              (dup (if (str-in-list? nm seen) (RC-FAIL-DUPLICATE) 0))
+              (nf (fxor flags (fxor pf dup)))
+              (nv (if (fx= (fxor pf dup) 0) (fx+ v-cnt 1) v-cnt))
+              (na (if (fx= (fxand pf (RC-FAIL-ABI)) 0) (fx+ abi-cnt 1) abi-cnt))
+              (pit (PackageMeta-pit-bps p))
+              (nmin (if (or (fx= cnt 0) (fx< pit min-pit)) pit min-pit)))
+         (audit-loop (cdr pkgs) cver (cons nm seen) (fx+ cnt 1) nv na nmin nf)))))
+
+  ;; Validates a full registry manifest list against compiler-ver (bounded at 64 packages).
+  (def rc-validate-registry ((pkgs (list PackageMeta)) (compiler-ver str)) -> RegistryAudit
+    (audit-loop pkgs compiler-ver nil 0 0 0 0 0))
+
+  (def- all-abi-ok? ((pkgs (list PackageMeta)) (cver str)) -> bool
+    (cond
+      ((null pkgs) t)
+      ((rc-abi-compatible? cver (PackageMeta-abi-min (car pkgs)) (PackageMeta-abi-max (car pkgs)))
+       (all-abi-ok? (cdr pkgs) cver))
+      (t nil)))
+
+  (def- abi-matrix-loop ((pkgs (list PackageMeta)) (abis (list str)) (acc i64)) -> i64
+    (if (null abis)
+      acc
+      (abi-matrix-loop pkgs (cdr abis)
+                       (if (all-abi-ok? pkgs (car abis)) (fx+ acc 1) acc))))
+
+  ;; Returns count of compiler versions in supported-abis compatible with EVERY package in pkgs.
+  (def rc-abi-matrix-compatible? ((pkgs (list PackageMeta)) (supported-abis (list str))) -> i64
+    (if (null pkgs) 0 (abi-matrix-loop pkgs supported-abis 0))))

@@ -1,7 +1,7 @@
 # Pure-Alien Speed, Compile, Binary Size, Memory Footprint & Constrained-GC Benchmark
 
 - **Generated**: 2027-01-02T09:56:39.801Z
-- **Git Ref**: `working-tree@04ad6eb`
+- **Git Ref**: `merged@cd4da11` (historical pre-squash snapshot merged in PR #6)
 - **Toolchain**: `alien v0.1.2` | Platform: `darwin-arm64` | Runs: 7 (GC stress: 3)
 - **Packages Passed**: **24/24** | GC-64K PASS: **24/24** | GC-16K PASS: **24/24**
 - **Baseline Gate**: compared=24, regressions=**0** (thresholds: latency <= +5%, peak memory <= +5%)

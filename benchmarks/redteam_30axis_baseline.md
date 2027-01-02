@@ -1,6 +1,6 @@
 # AIKitLLC/alien-libs — Brutal Red-Team 30-Axis / 7-AXIS Scorecard (BASELINE)
 
-> **Doctrine Anchor:** Strictly obeys [Core Principles v1.0/v1.1 (AIKitLLC/lumilink-be#8033)](https://github.com/AIKitLLC/lumilink-be/issues/8033) — **Root WHY First · SKY (Sống thật · Không tô màu · Yên tâm khi sự thật lên tiếng) · First Principle · Multi-Options · Score = I × C ÷ E**.
+> **Doctrine Anchor:** Strictly obeys Core Principles v1.0/v1.1 — **Root WHY First · SKY (Sống thật · Không tô màu · Yên tâm khi sự thật lên tiếng) · First Principle · Multi-Options · Score = I × C ÷ E**.
 
 - **Evidence:** All 24 Pure-Alien packages & 10 serious real-world competitors executed live (`/usr/bin/time -l` RSS & Peak Memory Footprint, Triple-GC, independent oracle checks); 30-axis weights & ranks verified with `0 bps` mismatch by compiling and running `weightedaxes/lib/weightedaxes.aln`.
 - **WHY:** Replace the earlier inflated JS-only `98.57 / 100` score with a brutally honest Core Principles `#8033` SKY assessment.

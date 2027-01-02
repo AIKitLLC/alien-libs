@@ -1,7 +1,7 @@
 # AIKitLLC/alien-libs — 19-Package × 10-Competitor × 30-Axis / 7-AXIS Benchmark Scorecard (BASELINE)
 
 - **Timestamp:** `2027-01-02T04:25:56.950Z`
-- **Repository / SHA:** `AIKitLLC/alien-libs` @ `bb8f5a315af9`
+- **Repository / SHA:** `AIKitLLC/alien-libs` @ `cd4da11` (historical pre-squash snapshot merged in PR #6)
 - **Toolchains & Host:** `alien v0.1.2` (`-O2 --strict-types`, `--caps none`) vs Node `v26.15.1` (bare Node boot = `72.738 ms`, bare RSS = `50.83 MB`) on `darwin 27.3.0 arm64` (Apple M5 Pro, 18 cores, 48 GiB RAM)
 - **Rubric:** **6 Levels × 5 Axes = 30 Axes** (`0–100` pts/axis, `3,000` raw max, weights strictly summing to `10,000 bps = 1.0000` → `100.00` composite), mapped to **AIKitLLC 7-AXIS** (`WHY`, `GOALS`, `RULES`, `GATES`, `ARCH`, `SEC`, `PERF`).
 - **Live Suite Mean:** AIKitLLC/alien-libs (19 pkgs) = **`96 / 100`** (10 head-to-head paired pkgs = **`96.14 / 100`**) vs 10 live npm competitors mean = **`73.03 / 100`** (**`+22.97 pts`** overall, **`+23.11 pts`** on paired domains).
@@ -125,7 +125,7 @@
 
 ## 5. Per-Package Empirical Accuracy, Performance & GC Audit (All 19 Alien Packages)
 
-### `bitwriter` (PR #2, owner `@alien-opt-b`) — **94.40 / 100** (Grade S, Rank #17/29)
+### `bitwriter` (PR #2, owner `pkg-maintainer`) — **94.40 / 100** (Grade S, Rank #17/29)
 
 - **Footprint & Gates:** `64` lib LOC, `130` test LOC, `9.47 KB` gzip tarball, `98.54 KB` `-O2` bin, `alien-fmt`: `clean`, pragmas: `0`, PIT: `91.52% (54/59, surv=5, unv=0)`
 - **Perf & GC:** cold `3.507 ms` (p95 `3.687 ms`), hot `0.0824 us/op` (`12,128,563 ops/s`), RSS `1.7 MB`, `--gc-size 65536`: `PASS` (`1.7 MB`, **`94.7%`** throughput retention), 10x RSS delta `+0.02 MB`.
@@ -134,7 +134,7 @@
   - [Edge] bits-reset clears stale S-NBYTES: stale S-NBYTES=5
   - [Negative] put-ue negative v guard: bit-len infinite-loops on negative v (arithmetic fxshr never reaches 0)
 
-### `easing` (PR #2, owner `@alien-opt-b`) — **95.45 / 100** (Grade S, Rank #13/29)
+### `easing` (PR #2, owner `pkg-maintainer`) — **95.45 / 100** (Grade S, Rank #13/29)
 
 - **Footprint & Gates:** `31` lib LOC, `37` test LOC, `7.29 KB` gzip tarball, `82.37 KB` `-O2` bin, `alien-fmt`: `clean`, pragmas: `2`, PIT: `100.00% (27/30, surv=0, unv=3)`
 - **Perf & GC:** cold `3.804 ms` (p95 `4.003 ms`), hot `0.0008 us/op` (`1,302,083,333 ops/s`), RSS `1.69 MB`, `--gc-size 65536`: `PASS` (`1.69 MB`, **`99.5%`** throughput retention), 10x RSS delta `+0 MB`.
@@ -143,7 +143,7 @@
   - [Primary] monotonicity over 1025 pts
   - [Negative] ease clamps out-of-range x to [0,65536] endpoints: ease(-1000)=159 ease(70000)=65531
 
-### `fbank` (PR #2, owner `@alien-opt-b`) — **95.09 / 100** (Grade S, Rank #16/29)
+### `fbank` (PR #2, owner `pkg-maintainer`) — **95.09 / 100** (Grade S, Rank #16/29)
 
 - **Footprint & Gates:** `1148` lib LOC, `477` test LOC, `26.81 KB` gzip tarball, `114.77 KB` `-O2` bin, `alien-fmt`: `clean`, pragmas: `0`, PIT: `82.09% (894/1089, surv=195, unv=0)`
 - **Perf & GC:** cold `4.001 ms` (p95 `4.194 ms`), hot `3.309 us/op` (`302,206 ops/s`), RSS `5.77 MB`, `--gc-size 65536`: `PASS` (`5.77 MB`, **`99.3%`** throughput retention), 10x RSS delta `+0.03 MB`.
@@ -152,7 +152,7 @@
   - [Negative] reject f-lo >= f-hi: accepted inverted f-lo>=f-hi
   - [Negative] reject f-lo < 0: accepted negative f-lo
 
-### `flowmatch` (main, owner `@alien-opt-a`) — **89.75 / 100** (Grade A+, Rank #19/29)
+### `flowmatch` (main, owner `pkg-maintainer`) — **89.75 / 100** (Grade A+, Rank #19/29)
 
 - **Footprint & Gates:** `69` lib LOC, `31` test LOC, `8.11 KB` gzip tarball, `114.8 KB` `-O2` bin, `alien-fmt`: `clean`, pragmas: `0`, PIT: `89.06% (57/67, surv=7, unv=3)`
 - **Perf & GC:** cold `3.869 ms` (p95 `4.181 ms`), hot `0.5565 us/op` (`1,796,945 ops/s`), RSS `5.73 MB`, `--gc-size 65536`: `PASS` (`5.73 MB`, **`100%`** throughput retention), 10x RSS delta `+0.02 MB`.
@@ -161,42 +161,42 @@
   - [Edge] shift(mu=800, 0.5) finite == 1.0 (no exp Inf/Inf NaN): got=nan
   - [Hostile] shift(1.0, NaN) IEEE-754 NaN or error: silently returned finite 0.0 for NaN
 
-### `gaussian` (PR #2, owner `@alien-opt-b`) — **97.48 / 100** (Grade S, Rank #5/29)
+### `gaussian` (PR #2, owner `pkg-maintainer`) — **97.48 / 100** (Grade S, Rank #5/29)
 
 - **Footprint & Gates:** `44` lib LOC, `50` test LOC, `7.39 KB` gzip tarball, `130.98 KB` `-O2` bin, `alien-fmt`: `clean`, pragmas: `0`, PIT: `45.45% (25/55, surv=30, unv=0)`
 - **Perf & GC:** cold `4.277 ms` (p95 `4.449 ms`), hot `25.21 us/op` (`39,667 ops/s`), RSS `5 MB`, `--gc-size 65536`: `PASS` (`5 MB`, **`100%`** throughput retention), 10x RSS delta `+0.8 MB`.
 - **Oracle Accuracy:** Primary `100%`, Edge `100%`, Negative `100%`, Hostile `100%`.
 - **Accuracy misses:** `0` (100% across all live oracle buckets).
 
-### `goap` (PR #4, owner `@alien-opt-b`) — **98.27 / 100** (Grade S, Rank #2/29)
+### `goap` (PR #4, owner `pkg-maintainer`) — **98.27 / 100** (Grade S, Rank #2/29)
 
 - **Footprint & Gates:** `582` lib LOC, `530` test LOC, `19.05 KB` gzip tarball, `147.18 KB` `-O2` bin, `alien-fmt`: `clean`, pragmas: `0`, PIT: `80.57% (253/314, surv=61, unv=0)`
 - **Perf & GC:** cold `4.154 ms` (p95 `4.463 ms`), hot `3.168 us/op` (`315,657 ops/s`), RSS `5.83 MB`, `--gc-size 65536`: `PASS` (`5.83 MB`, **`100%`** throughput retention), 10x RSS delta `+0.02 MB`.
 - **Oracle Accuracy:** Primary `100%`, Edge `100%`, Negative `100%`, Hostile `100%`.
 - **Accuracy misses:** `0` (100% across all live oracle buckets).
 
-### `membudget` (main, owner `@alien-opt-a`) — **97.09 / 100** (Grade S, Rank #6/29)
+### `membudget` (main, owner `pkg-maintainer`) — **97.09 / 100** (Grade S, Rank #6/29)
 
 - **Footprint & Gates:** `318` lib LOC, `36` test LOC, `10.66 KB` gzip tarball, `98.59 KB` `-O2` bin, `alien-fmt`: `clean`, pragmas: `0`, PIT: `57.73% (97/168, surv=71, unv=0)`
 - **Perf & GC:** cold `3.839 ms` (p95 `4.42 ms`), hot `0.0391 us/op` (`25,601,639 ops/s`), RSS `5.78 MB`, `--gc-size 65536`: `PASS` (`5.78 MB`, **`100%`** throughput retention), 10x RSS delta `+0.02 MB`.
 - **Oracle Accuracy:** Primary `100%`, Edge `100%`, Negative `100%`, Hostile `100%`.
 - **Accuracy misses:** `0` (100% across all live oracle buckets).
 
-### `pitcore` (PR #3, owner `@alien-opt-c`) — **96.82 / 100** (Grade S, Rank #7/29)
+### `pitcore` (PR #3, owner `pkg-maintainer`) — **96.82 / 100** (Grade S, Rank #7/29)
 
 - **Footprint & Gates:** `5943` lib LOC, `2291` test LOC, `92 KB` gzip tarball, `195.7 KB` `-O2` bin, `alien-fmt`: `clean`, pragmas: `0`, PIT: `69.13% (2847/4118, surv=1271, unv=0)`
 - **Perf & GC:** cold `3.983 ms` (p95 `4.364 ms`), hot `10.275 us/op` (`97,324 ops/s`), RSS `6 MB`, `--gc-size 65536`: `PASS` (`6 MB`, **`98.5%`** throughput retention), 10x RSS delta `+0.83 MB`.
 - **Oracle Accuracy:** Primary `100%`, Edge `100%`, Negative `100%`, Hostile `100%`.
 - **Accuracy misses:** `0` (100% across all live oracle buckets).
 
-### `quant` (PR #2, owner `@alien-opt-b`) — **98.21 / 100** (Grade S, Rank #4/29)
+### `quant` (PR #2, owner `pkg-maintainer`) — **98.21 / 100** (Grade S, Rank #4/29)
 
 - **Footprint & Gates:** `2113` lib LOC, `1906` test LOC, `47.84 KB` gzip tarball, `163.27 KB` `-O2` bin, `alien-fmt`: `clean`, pragmas: `0`, PIT: `94.56% (1550/1639, surv=89, unv=0)`
 - **Perf & GC:** cold `3.783 ms` (p95 `3.922 ms`), hot `6.545 us/op` (`152,788 ops/s`), RSS `2.86 MB`, `--gc-size 65536`: `PASS` (`2.86 MB`, **`100%`** throughput retention), 10x RSS delta `+2.98 MB`.
 - **Oracle Accuracy:** Primary `100%`, Edge `100%`, Negative `100%`, Hostile `100%`.
 - **Accuracy misses:** `0` (100% across all live oracle buckets).
 
-### `redact` (main, owner `@alien-opt-a`) — **96.52 / 100** (Grade S, Rank #8/29)
+### `redact` (main, owner `pkg-maintainer`) — **96.52 / 100** (Grade S, Rank #8/29)
 
 - **Footprint & Gates:** `640` lib LOC, `377` test LOC, `21.92 KB` gzip tarball, `114.82 KB` `-O2` bin, `alien-fmt`: `DIRTY`, pragmas: `0`, PIT: `91.18% (683/749, surv=66, unv=0)`
 - **Perf & GC:** cold `3.577 ms` (p95 `4.024 ms`), hot `2.3315 us/op` (`428,908 ops/s`), RSS `3.47 MB`, `--gc-size 65536`: `PASS` (`3.47 MB`, **`100%`** throughput retention), 10x RSS delta `+2.27 MB`.
@@ -204,14 +204,14 @@
 - **Accuracy misses (1):**
   - [Edge] AWS STS ASIA key check: missed AWS ASIA temp key
 
-### `rope` (main, owner `@alien-opt-a`) — **95.25 / 100** (Grade S, Rank #15/29)
+### `rope` (main, owner `pkg-maintainer`) — **95.25 / 100** (Grade S, Rank #15/29)
 
 - **Footprint & Gates:** `82` lib LOC, `30` test LOC, `8.29 KB` gzip tarball, `130.98 KB` `-O2` bin, `alien-fmt`: `clean`, pragmas: `0`, PIT: `89.04% (65/73, surv=8, unv=0)`
 - **Perf & GC:** cold `4.811 ms` (p95 `5.067 ms`), hot `63.67 us/op` (`15,706 ops/s`), RSS `5.91 MB`, `--gc-size 65536`: `PASS` (`5.91 MB`, **`100%`** throughput retention), 10x RSS delta `+1.2 MB`.
 - **Oracle Accuracy:** Primary `100%`, Edge `100%`, Negative `100%`, Hostile `100%`.
 - **Accuracy misses:** `0` (100% across all live oracle buckets).
 
-### `safetensors` (main, owner `@alien-opt-a`) — **95.57 / 100** (Grade S, Rank #12/29)
+### `safetensors` (main, owner `pkg-maintainer`) — **95.57 / 100** (Grade S, Rank #12/29)
 
 - **Footprint & Gates:** `275` lib LOC, `63` test LOC, `11.54 KB` gzip tarball, `179.74 KB` `-O2` bin, `alien-fmt`: `clean`, pragmas: `0`, PIT: `82.00% (164/200, surv=36, unv=0)`
 - **Perf & GC:** cold `3.97 ms` (p95 `4.382 ms`), hot `0.4712 us/op` (`2,122,241 ops/s`), RSS `5.84 MB`, `--gc-size 65536`: `PASS` (`5.84 MB`, **`100%`** throughput retention), 10x RSS delta `+0 MB`.
@@ -220,14 +220,14 @@
   - [Negative] reject duplicate __metadata__: accepted duplicate __metadata__
   - [Negative] encode-f32 rejects __metadata__ name: accepted __metadata__ as tensor name
 
-### `statbench` (PR #2, owner `@alien-opt-c`) — **98.32 / 100** (Grade S, Rank #1/29)
+### `statbench` (PR #2, owner `pkg-maintainer`) — **98.32 / 100** (Grade S, Rank #1/29)
 
 - **Footprint & Gates:** `263` lib LOC, `128` test LOC, `10.43 KB` gzip tarball, `114.77 KB` `-O2` bin, `alien-fmt`: `clean`, pragmas: `0`, PIT: `90.55% (115/127, surv=12, unv=0)`
 - **Perf & GC:** cold `4.124 ms` (p95 `4.427 ms`), hot `1.9584 us/op` (`510,621 ops/s`), RSS `5.77 MB`, `--gc-size 65536`: `PASS` (`5.77 MB`, **`100%`** throughput retention), 10x RSS delta `+0 MB`.
 - **Oracle Accuracy:** Primary `100%`, Edge `100%`, Negative `100%`, Hostile `100%`.
 - **Accuracy misses:** `0` (100% across all live oracle buckets).
 
-### `subtitle` (PR #2, owner `@alien-opt-c`) — **96.20 / 100** (Grade S, Rank #9/29)
+### `subtitle` (PR #2, owner `pkg-maintainer`) — **96.20 / 100** (Grade S, Rank #9/29)
 
 - **Footprint & Gates:** `330` lib LOC, `89` test LOC, `10.66 KB` gzip tarball, `114.84 KB` `-O2` bin, `alien-fmt`: `clean`, pragmas: `0`, PIT: `81.38% (153/188, surv=35, unv=0)`
 - **Perf & GC:** cold `4.232 ms` (p95 `4.584 ms`), hot `1.0126 us/op` (`987,557 ops/s`), RSS `5.8 MB`, `--gc-size 65536`: `PASS` (`5.8 MB`, **`100%`** throughput retention), 10x RSS delta `+0.03 MB`.
@@ -236,7 +236,7 @@
   - [Edge] WebVTT escapes --> in cue payload: unescaped --> in WebVTT cue body
   - [Edge] SRT sanitizes blank line inside cue: raw blank line splits SRT cue
 
-### `think` (PR #2, owner `@alien-opt-c`) — **94.10 / 100** (Grade S, Rank #18/29)
+### `think` (PR #2, owner `pkg-maintainer`) — **94.10 / 100** (Grade S, Rank #18/29)
 
 - **Footprint & Gates:** `172` lib LOC, `113` test LOC, `9.44 KB` gzip tarball, `98.59 KB` `-O2` bin, `alien-fmt`: `clean`, pragmas: `0`, PIT: `89.79% (44/49, surv=5, unv=0)`
 - **Perf & GC:** cold `3.458 ms` (p95 `3.703 ms`), hot `0.127 us/op` (`7,874,016 ops/s`), RSS `4.58 MB`, `--gc-size 65536`: `PASS` (`4.58 MB`, **`99.4%`** throughput retention), 10x RSS delta `+1.2 MB`.
@@ -244,14 +244,14 @@
 - **Accuracy misses (1):**
   - [Hostile] tp-check-context 61-bit overflow no negative wrap: total wrapped to -305843009213693952
 
-### `tokenizer` (main, owner `@alien-opt-a`) — **95.70 / 100** (Grade S, Rank #11/29)
+### `tokenizer` (main, owner `pkg-maintainer`) — **95.70 / 100** (Grade S, Rank #11/29)
 
 - **Footprint & Gates:** `1464` lib LOC, `47` test LOC, `38.71 KB` gzip tarball, `583.96 KB` `-O2` bin, `alien-fmt`: `clean`, pragmas: `0`, PIT: `48.03% (452/941, surv=489, unv=0)`
 - **Perf & GC:** cold `4.589 ms` (p95 `4.731 ms`), hot `1.312 us/op` (`762,195 ops/s`), RSS `4.64 MB`, `--gc-size 65536`: `PASS` (`4.64 MB`, **`100%`** throughput retention), 10x RSS delta `+1.67 MB`.
 - **Oracle Accuracy:** Primary `100%`, Edge `100%`, Negative `100%`, Hostile `100%`.
 - **Accuracy misses:** `0` (100% across all live oracle buckets).
 
-### `topk` (PR #2, owner `@alien-opt-b`) — **95.30 / 100** (Grade S, Rank #14/29)
+### `topk` (PR #2, owner `pkg-maintainer`) — **95.30 / 100** (Grade S, Rank #14/29)
 
 - **Footprint & Gates:** `61` lib LOC, `40` test LOC, `7.26 KB` gzip tarball, `98.57 KB` `-O2` bin, `alien-fmt`: `clean`, pragmas: `0`, PIT: `92.00% (46/50, surv=4, unv=0)`
 - **Perf & GC:** cold `4.132 ms` (p95 `4.344 ms`), hot `4.2315 us/op` (`236,323 ops/s`), RSS `2 MB`, `--gc-size 65536`: `PASS` (`2 MB`, **`100%`** throughput retention), 10x RSS delta `+2.48 MB`.
@@ -259,14 +259,14 @@
 - **Accuracy misses (1):**
   - [Negative] NaN at idx 0 does not poison top-2: got=1,0 (NaN poisoned heap!)
 
-### `wcag` (PR #2, owner `@alien-opt-c`) — **98.26 / 100** (Grade S, Rank #3/29)
+### `wcag` (PR #2, owner `pkg-maintainer`) — **98.26 / 100** (Grade S, Rank #3/29)
 
 - **Footprint & Gates:** `121` lib LOC, `46` test LOC, `9.14 KB` gzip tarball, `82.37 KB` `-O2` bin, `alien-fmt`: `clean`, pragmas: `0`, PIT: `78.84% (123/156, surv=33, unv=0)`
 - **Perf & GC:** cold `3.67 ms` (p95 `3.947 ms`), hot `0.0245 us/op` (`40,883,074 ops/s`), RSS `1.67 MB`, `--gc-size 65536`: `PASS` (`1.67 MB`, **`98.6%`** throughput retention), 10x RSS delta `+0.03 MB`.
 - **Oracle Accuracy:** Primary `100%`, Edge `100%`, Negative `100%`, Hostile `100%`.
 - **Accuracy misses:** `0` (100% across all live oracle buckets).
 
-### `wer` (PR #2, owner `@alien-opt-c`) — **96.19 / 100** (Grade S, Rank #10/29)
+### `wer` (PR #2, owner `pkg-maintainer`) — **96.19 / 100** (Grade S, Rank #10/29)
 
 - **Footprint & Gates:** `523` lib LOC, `110` test LOC, `12.83 KB` gzip tarball, `114.88 KB` `-O2` bin, `alien-fmt`: `clean`, pragmas: `0`, PIT: `70.00% (266/380, surv=114, unv=0)`
 - **Perf & GC:** cold `3.688 ms` (p95 `3.936 ms`), hot `0.7192 us/op` (`1,390,434 ops/s`), RSS `5.78 MB`, `--gc-size 65536`: `PASS` (`5.78 MB`, **`100%`** throughput retention), 10x RSS delta `+0.02 MB`.

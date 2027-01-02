@@ -1,7 +1,7 @@
 # AIKitLLC/alien-libs — Official K=2 100.00% Alien-PIT Verification Summary
 
 - **Generated**: 2027-01-02T04:21:55.503Z
-- **Base Ref**: `HEAD (bb8f5a3)`
+- **Base Ref**: `merged (cd4da11)` (historical pre-squash snapshot merged in PR #6)
 - **Toolchain**: `alien v0.1.1/v0.1.2` | `alien-pit v0.3.0` (`--kinds all`, `--min-score 10000`, `K=2` independent runs per module, non-schemata parallel-stage)
 - **Packages Verified**: **19/19** PASS (**30/30** `.aln` library modules)
 - **Baseline -> Final Mutation Score**: **7915/10452 (75.77%, 7577 bps, 2531 survived, 6 unviable)** -> **8166/8166 (100.00%, 10,000 bps, 0 survived, 0 unviable, 0 flaky — `KILLED_CONFIRMED`)** (**+24.23% / +2423 bps**, **2531** survivors & **6** unviable mutants eliminated)

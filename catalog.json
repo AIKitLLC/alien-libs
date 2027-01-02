@@ -549,7 +549,7 @@
       "folder": "membudget",
       "path": "ai-inference/membudget",
       "package": "alien-membudget",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "caps": "none",
       "infra_group": "ai-inference",
       "status": "active",

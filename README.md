@@ -133,6 +133,19 @@ make -C cabi test && make -C cabi clean
 - Library PRs automatically measure real CI Vitals and upsert comments onto target `[Vitals][<pkg>]` issues via `.github/workflows/vitals-auto-comment.yml`.
 - One namespace per package (`<pkg>` or `<pkg>.*`), zero cross-package imports, `--caps none --strict-types`, MIT OR Apache-2.0 dual-licensed.
 
+## Automated CI Gates
+
+GitHub Actions workflows run automatically on `push` to `main` and every `pull_request` (all with `permissions: contents: read` and SHA-256-verified toolchains):
+
+| Workflow | File | What it enforces |
+|---|---|---|
+| **CI** | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | Runs `make -j test` across all 41 packages under SHA-256-verified Alien `v0.1.1` |
+| **Registry & ADE DX Gate** | [`.github/workflows/registry-abi.yml`](.github/workflows/registry-abi.yml) | Catalog SSOT, C99 C-ABI header contract (`cabi/`), `registry/verify_registry.mjs`, and Cross-ADE MCP + zero-import WASM smoke tests |
+| **Perf & Memory Footprint Gate** | [`.github/workflows/perf-mem-gate.yml`](.github/workflows/perf-mem-gate.yml) | Native `-O2` speed, OS peak RSS, `--gc-size 65536`, and 3-size scaling ceilings (`ade-budgets.json` + `perfguard`) |
+| **Hygiene, SKY & Static Contract Gate** | [`.github/workflows/hygiene-static-gate.yml`](.github/workflows/hygiene-static-gate.yml) | Public hygiene & secret scanner, benchmark commit SHA / package SKY integrity, `alien-fmt --check`, isolated zero-import `--caps none --strict-types`, strict new-package & `pit_gated` ratchet, and Alien `v0.1.2` forward-ABI check (`tools/check_hygiene_static.mjs`) |
+| **PIT Diff Mutation Gate** | [`.github/workflows/pit-diff-gate.yml`](.github/workflows/pit-diff-gate.yml) | Real K=2 `alien-pit v2.0.0` mutation testing (`>= 9000 bps`, 0 unviable, 0 flaky, anti-inflation vs `registry/registry.json`) on PR-changed lib/test/Makefile/registry targets and `perfguard` self-check on `main` (`tools/check_pit_diff.mjs`) |
+| **Perf & O(n^2) Regression Gate** | [`.github/workflows/perf-regression-gate.yml`](.github/workflows/perf-regression-gate.yml) | Native `-O2` `O(n^2)` DoS & hot-path probes (`tokenizer`, `membudget`, `redact`, `statbench`) plus 5-round interleaved base-vs-head latency and OS peak RSS regression checks (`tools/check_perf_regression.mjs`) |
+
 ## Releases
 
 Tags name the package: `<folder>-v<version>`, for example `redact-v0.1.0`. A published tag never moves.

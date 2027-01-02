@@ -1,6 +1,6 @@
 # AIKitLLC/alien-libs — Top-30 Competitor Gems & Wave-1 / Wave-2 Add-Ons Roadmap
 
-> **Doctrine Anchor:** Strictly obeys [Core Principles v1.0/v1.1 (`AIKitLLC/lumilink-be#8033`)](https://github.com/AIKitLLC/lumilink-be/issues/8033) — **Root WHY First · SKY (Evidence-Only, Zero Color-Washing) · First Principle · Multi-Options · Decision Doctrine `Score = Impact (1–5) × Confidence (1–5) ÷ Effort (1–5)`** (Security always prioritized first; all 30 ICE scores cross-verified with `weightedaxes/lib/weightedaxes.aln` and audited with `coreprinciples/lib/coreprinciples.aln`).
+> **Doctrine Anchor:** Strictly obeys Core Principles v1.0/v1.1 — **Root WHY First · SKY (Evidence-Only, Zero Color-Washing) · First Principle · Multi-Options · Decision Doctrine `Score = Impact (1–5) × Confidence (1–5) ÷ Effort (1–5)`** (Security always prioritized first; all 30 ICE scores cross-verified with `weightedaxes/lib/weightedaxes.aln` and audited with `coreprinciples/lib/coreprinciples.aln`).
 
 ---
 

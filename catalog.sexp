@@ -302,7 +302,7 @@
       (folder "membudget")
       (path "ai-inference/membudget")
       (name "alien-membudget")
-      (version "0.1.0")
+      (version "0.1.1")
       (caps "none")
       (infra-group "ai-inference")
       (status "active")

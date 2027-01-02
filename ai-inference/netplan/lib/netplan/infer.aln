@@ -1,0 +1,102 @@
+;;; lib/netplan/infer.aln -- Gives every operation of a network its type and shape (--caps none --strict-types).
+;;;
+;;; A result has the type of its first value, `embed` gives bf16,
+;;; `f32` and `bf16` change the declared type. A declared type says nothing about storage: see netplan.lower.
+
+(module netplan.infer
+  (import result)
+  (import netplan.shape :as g)
+  (import netplan.text :as x)
+  (import netplan.rules :as r)
+  (import netplan.node :as n)
+  (import netplan.env :as e)
+  (import netplan.layers :as y)
+  (export op-node)
+
+  (def- type-of ((a n/Tensor)) -> (Result str str)
+    (let ((d (n/Tensor-dtype a)))
+      (cond ((equal d "F32") (Ok "f32")) ((equal d "BF16") (Ok "bf16")) ((equal d "I32") (Ok "i32"))
+            (t (Err (cat (n/Tensor-name a) " is " d ", which no operation takes as a value"))))))
+
+  (def- outside ((op str) (from n/Table) (name str)) -> e/Made
+    (x/let-ok ((a (n/table-get from name)) (ty (type-of a)))
+      (Ok (e/node op nil (list a) nil nil ty (n/Tensor-dims a)))))
+
+  (def- shapes ((vs (list n/Node))) -> (list g/Dims) (if (null vs) nil (cons (n/Node-dims (car vs)) (shapes (cdr vs)))))
+
+  (def- one-type ((vs (list n/Node)) (ty str)) -> bool
+    (or (null vs) (and (equal (n/Node-ty (car vs)) ty) (one-type (cdr vs) ty))))
+
+  (def- join ((c e/Env) (a (list str))) -> e/Made
+    (x/let-ok ((i (x/int-of (car a))) (v (e/reals c (cdr a))) (axis (r/axis-of i (n/Node-dims (car v))))
+               (d (r/cat-dims axis (n/Node-dims (car v)) (shapes (cdr v)))))
+      (if (one-type v (n/Node-ty (car v))) (Ok (e/node "cat" v nil (list axis) nil (n/Node-ty (car v)) d))
+        (Err "cat of different types"))))
+
+  (def- slice ((v n/Node) (a (list str))) -> e/Made
+    (x/let-ok ((i (x/int-of (nth 1 a))) (start (x/int-of (nth 2 a))) (n (x/int-of (nth 3 a)))
+               (axis (r/axis-of i (n/Node-dims v))) (d (r/slice-dims (n/Node-dims v) axis start n)))
+      (Ok (e/like "slice" v nil (list axis start) nil d))))
+
+  (def- reshape ((c e/Env) (a (list str))) -> e/Made
+    (x/let-ok ((v (e/value c (car a))) (to (x/dims-of (nth 1 a))) (d (r/reshape-dims (n/Node-dims v) to)))
+      (Ok (e/like "reshape" v nil nil nil d))))
+
+  ;; perm and spread
+  (def- rearrange ((op str) (v n/Node) (a (list str))) -> e/Made
+    (x/let-ok ((p (x/dims-of (nth 1 a)))
+               (d (if (equal op "perm") (r/perm-dims (n/Node-dims v) p) (r/spread-dims (n/Node-dims v) p))))
+      (Ok (e/like op v nil p nil d))))
+
+  (def- binary ((c e/Env) (op str) (a (list str))) -> e/Made
+    (x/let-ok ((v (e/real c (car a))) (w (e/real c (nth 1 a))) (d (r/bin-dims (n/Node-dims v) (n/Node-dims w))))
+      (Ok (e/node op (list v w) nil nil nil (n/Node-ty v) d))))
+
+  (def- resize ((v n/Node) (a (list str))) -> e/Made
+    (x/let-ok ((oh (x/int-of (nth 1 a))) (ow (x/int-of (nth 2 a))) (d (r/resize-dims (n/Node-dims v) oh ow)))
+      (Ok (e/like "resize" v nil nil nil d))))
+
+  (def- warp ((c e/Env) (a (list str))) -> e/Made
+    (x/let-ok ((v (e/real c (car a))) (f (e/real c (nth 1 a))) (d (r/warp-dims (n/Node-dims v) (n/Node-dims f))))
+      (Ok (e/node "warp" (list v f) nil nil nil (n/Node-ty v) d))))
+
+  ;; ln, scale, shift and lrelu: one constant.
+  (def- constant ((op str) (v n/Node) (a (list str))) -> e/Made
+    (x/let-ok ((k (x/float-of (nth 1 a)))) (Ok (e/like op v nil nil (list k) (n/Node-dims v)))))
+
+  ;; Operations on one value of real numbers.
+  (def- unary ((c e/Env) (op str) (a (list str))) -> e/Made
+    (x/let-ok ((v (e/real c (car a))))
+      (cond
+        ((equal op "slice") (slice v a))
+        ((equal op "resize") (resize v a))
+        ((or (equal op "perm") (equal op "spread")) (rearrange op v a))
+        ((or (or (equal op "ln") (equal op "lrelu")) (or (equal op "scale") (equal op "shift"))) (constant op v a))
+        ((equal op "up2") (x/let-ok ((d (r/up2-dims (n/Node-dims v)))) (Ok (e/like op v nil nil nil d))))
+        ((or (equal op "f32") (equal op "bf16")) (Ok (e/node op (list v) nil nil nil op (n/Node-dims v))))
+        (t (Ok (e/like op v nil nil nil (n/Node-dims v)))))))
+
+  (def- by-op ((c e/Env) (op str) (a (list str))) -> e/Made
+    (cond
+      ((equal op "in") (outside op (e/Env-inputs c) (car a)))
+      ((equal op "w") (outside op (e/Env-weights c) (car a)))
+      ((equal op "lin") (y/lin c a))
+      ((equal op "embed") (y/embed c a))
+      ((equal op "rms") (y/rms c a))
+      ((equal op "gn") (y/gn c a))
+      ((equal op "conv") (y/conv c a))
+      ((equal op "convt") (y/convt c a))
+      ((equal op "warp") (warp c a))
+      ((equal op "attend") (y/attend c a))
+      ((equal op "cat") (join c a))
+      ((equal op "reshape") (reshape c a))
+      ((or (equal op "add") (equal op "sub") (equal op "mul") (equal op "div"))
+       (binary c op a))
+      (t (unary c op a))))
+
+  ;; The operation `s` of line number `id`. Element numbers must fit the kernels' i32.
+  (def op-node ((c e/Env) (id i64) (line str) (s x/Stmt)) -> e/Made
+    (x/let-ok ((v (by-op c (x/Stmt-op s) (x/Stmt-args s))))
+      (let ((d (n/Node-dims v)))
+        (if (not (g/fits d)) (Err (cat "shape " (g/dims-text d) " is empty or too large"))
+          (Ok (n/make-Node id (n/Node-op v) (n/Node-xs v) (n/Node-ws v) (n/Node-ns v) (n/Node-fs v) (n/Node-ty v) d line)))))))

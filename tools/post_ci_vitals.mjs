@@ -266,7 +266,7 @@ export function formatPackageIssueComment({
     `${pin.folder} ${pin.folder}-v${pin.version} ${pin.sourceSha256} ${pin.pinSpec}`,
     '```',
     '',
-    '_Generated automatically by `.github/workflows/vitals-auto-comment.yml` (`tools/post_ci_vitals.mjs`) under `AIKitLLC/lumilink-be#8033` SKY (Real Measured Evidence Only)._',
+    '_Generated automatically by `.github/workflows/vitals-auto-comment.yml` (`tools/post_ci_vitals.mjs`) from real measurements._',
   ];
 
   const body = `${lines.join('\n')}\n`;

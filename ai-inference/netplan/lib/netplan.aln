@@ -1,0 +1,97 @@
+;;; lib/netplan.aln -- Network text to a list of kernel launches and a memory plan (--caps none --strict-types).
+;;;
+;;;   (net-plan text inputs weights) -> (Ok plan) or (Err "reason in \"line\"")
+;;;
+;;; inputs and weights are Tensors named as in the text: weight names without the prefix, so one plan runs every layer
+;;; of the same shape. Inputs are held as f32 (i32 for ids) whatever their declared type; weights as on disk.
+;;; The grid of a launch is not here: it belongs to the caller's kernels.
+
+(module netplan
+  (import result)
+  (import netplan.shape :as g)
+  (import netplan.text :as x)
+  (import netplan.node :as n)
+  (import netplan.env :as e)
+  (import netplan.infer :as i)
+  (import netplan.copy :as c)
+  (import netplan.work :as w)
+  (import netplan.lower :as l)
+  (import netplan.mem :as m)
+  (import netplan.use :as u)
+  (export Port Port-name Port-buf Port-ty Port-dims
+          Plan Plan-runs Plan-bufs Plan-values Plan-outs Plan-slots Plan-peak Plan-busiest plan-with-runs net-plan)
+
+  ;; A named value: its buffer, declared type (f32, bf16, i32) and shape.
+  (struct Port (name str) (buf i64) (ty str) (dims g/Dims))
+
+  ;; runs: launches in order. bufs: the buffers they name. values: one Port per line of text, in order; the buffer of
+  ;; a value no result needs is not in bufs. outs: results, each in a buffer of its own of kind "out".
+  ;; slots: place of every "tmp" buffer in one block of `peak` bytes. busiest: the lowest peak any placement could have.
+  (struct Plan (runs (list w/Launch)) (bufs (list w/Buf)) (values (list Port)) (outs (list Port))
+               (slots (list m/Slot)) (peak i64) (busiest i64))
+
+  (type Named (pair str n/Node))
+
+  ;; State between lines; outs and values newest first.
+  (struct St (env e/Env) (work w/Work) (outs (list Named)) (values (list Port)))
+
+  (def- port ((name str) (k w/Work) (v n/Node)) -> Port (make-Port name (w/value-buf k v) (n/Node-ty v) (n/Node-dims v)))
+
+  (def- without ((name str) (outs (list Named))) -> (list Named)
+    (cond ((null outs) nil) ((equal (car (car outs)) name) (cdr outs)) (t (cons (car outs) (without name (cdr outs))))))
+
+  ;; A result declared twice keeps the later value.
+  (def- result-line ((s St) (name str) (value str)) -> (Result St str)
+    (x/let-ok ((v (e/real (St-env s) value)))
+      (Ok (make-St (St-env s) (St-work s) (cons (cons name v) (without name (St-outs s))) (St-values s)))))
+
+  (def- op-line ((s St) (line str) (p x/Stmt)) -> (Result St str)
+    (let ((a (St-env s)))
+      (x/let-ok ((v (i/op-node a (len (St-values s)) line p)) (k (l/lower (St-work s) v)))
+        (Ok (make-St (e/make-Env (put (e/Env-vals a) (x/Stmt-name p) v) (e/Env-inputs a) (e/Env-weights a)) k (St-outs s)
+                     (cons (port (x/Stmt-name p) k v) (St-values s)))))))
+
+  (def- step ((s St) (line str)) -> (Result St str)
+    (x/let-ok ((p (x/parse-line line)))
+      (if (equal (x/Stmt-op p) "out") (result-line s (x/Stmt-name p) (car (x/Stmt-args p))) (op-line s line p))))
+
+  (def- steps ((s St) (ls (list str))) -> (Result St str)
+    (if (null ls) (Ok s)
+      (match (step s (car ls))
+        ((Err why) (Err (cat why " in \"" (car ls) "\"")))
+        ((Ok v) (steps v (cdr ls))))))
+
+  ;; Gives every result a buffer of its own, which outlives the run: its temporary buffer, or a copy when the value is
+  ;; an input, a weight or already another result.
+  (def- finish ((k w/Work) (outs (list Named)) (ports (list Port))) -> (Result (pair w/Work (list Port)) str)
+    (if (null outs) (Ok (cons k (reverse ports)))
+      (let* ((name (car (car outs))) (v (cdr (car outs))) (d (n/Node-dims v)) (n (g/elems d)) (b (w/value-buf k v)))
+        (if (equal (w/Buf-kind (w/buf-at k b)) "tmp")
+          (finish (w/as-out k b name) (cdr outs) (cons (make-Port name b (n/Node-ty v) d) ports))
+          (let* ((a (w/add-buf (w/at-line k (cat "out " name)) "out" name n "F32")) (id (w/Work-top a)))
+            (x/let-ok ((z (l/copy-to a b id (c/spread-copy d d))))
+              (finish z (cdr outs) (cons (make-Port name id (n/Node-ty v) d) ports))))))))
+
+  (def- out-ids ((ps (list Port))) -> (list i64) (if (null ps) nil (cons (Port-buf (car ps)) (out-ids (cdr ps)))))
+
+  (def- assemble ((k w/Work) (outs (list Port)) (values (list Port))) -> Plan
+    (let* ((runs (u/needed (w/Work-runs k) (out-ids outs))) (bufs (u/used-bufs (w/buf-list k) runs))
+           (slots (m/place (u/lives bufs runs))))
+      (make-Plan runs bufs values outs slots (m/peak slots) (m/busiest slots (len runs)))))
+
+  ;; k when every launch writes fewer than `limit` numbers. Scratch buffers can be larger than any value.
+  (def- bounded ((k w/Work) (runs (list w/Launch))) -> (Result w/Work str)
+    (if (null runs) (Ok k)
+      (let* ((r (car runs)) (n (w/Buf-elems (w/buf-at k (w/launch-out r)))))
+        (if (fx< n (g/limit)) (bounded k (cdr runs))
+          (Err (cat (w/Launch-kernel r) " would write " (str n) " numbers in \"" (w/Launch-line r) "\""))))))
+
+  ;; The plan with other launches on the same buffers, and places for these launches.
+  (def plan-with-runs ((a Plan) (runs (list w/Launch))) -> Plan
+    (let* ((bufs (u/used-bufs (Plan-bufs a) runs)) (slots (m/place (u/lives bufs runs))))
+      (make-Plan runs bufs (Plan-values a) (Plan-outs a) slots (m/peak slots) (m/busiest slots (len runs)))))
+
+  (def net-plan ((text str) (inputs (list n/Tensor)) (weights (list n/Tensor))) -> (Result Plan str)
+    (x/let-ok ((s (steps (make-St (e/make-Env (map) (n/table inputs) (n/table weights)) (w/work-new) nil nil) (x/net-lines text)))
+               (p (if (null (St-outs s)) (Err "no results") (finish (St-work s) (reverse (St-outs s)) nil))))
+      (x/let-ok ((k (bounded (car p) (w/Work-runs (car p))))) (Ok (assemble k (cdr p) (reverse (St-values s))))))))

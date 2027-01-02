@@ -1,0 +1,60 @@
+;;; lib/netplan/node.aln -- Tensors given from outside, and typed operations between them (--caps none --strict-types).
+
+(module netplan.node
+  (import result)
+  (import netplan.shape :as g)
+  (import netplan.text :as x)
+  (import netplan.rules :as r)
+  (export Tensor make-Tensor Tensor-name Tensor-dtype Tensor-dims
+          Node make-Node Node-id Node-op Node-xs Node-ws Node-ns Node-fs Node-ty Node-dims Node-line
+          Table table table-get real matrix group-size sized)
+
+  ;; A named tensor as stored on disk or passed in. dtype is F32, BF16, I32, U8 or U32 (bytes packed in fours).
+  (struct Tensor (name str) (dtype str) (dims g/Dims))
+
+  ;; One operation: values xs, weights ws, whole numbers ns, constants fs, and the declared type and shape of its result.
+  (struct Node (id i64) (op str) (xs (list Node)) (ws (list Tensor)) (ns (list i64)) (fs (list f64))
+               (ty str) (dims g/Dims) (line str))
+
+  (type Table (map str Tensor))
+
+  ;; Packed bytes count as U8 with four times the length.
+  (def- as-bytes ((a Tensor)) -> Tensor
+    (if (or (not (equal (Tensor-dtype a) "U32")) (not (g/fits (Tensor-dims a)))) a
+      (let* ((d (Tensor-dims a)) (i (fx- (len d) 1)))
+        (make-Tensor (Tensor-name a) "U8" (g/set-dim d i (fx* 4 (nth i d)))))))
+
+  (def- add-all ((ts (list Tensor)) (m Table)) -> Table
+    (if (null ts) m (add-all (cdr ts) (put m (Tensor-name (car ts)) (as-bytes (car ts))))))
+
+  (def table ((ts (list Tensor))) -> Table (add-all ts (map)))
+
+  (def table-get ((m Table) (name str)) -> (Result Tensor str)
+    (let ((a (get m name))) (cond
+        ((null a) (Err (cat "no tensor " name)))
+        ((not (g/fits (Tensor-dims a))) (Err (cat "shape " (g/dims-text (Tensor-dims a)) " of " name " is empty or too large")))
+        (t (Ok a)))))
+
+  ;; A weight of real numbers.
+  (def real ((m Table) (name str)) -> (Result Tensor str)
+    (x/let-ok ((a (table-get m name)))
+      (if (or (equal (Tensor-dtype a) "F32") (equal (Tensor-dtype a) "BF16")) (Ok a)
+        (Err (cat name " is " (Tensor-dtype a) ", not F32 or BF16")))))
+
+  ;; A weight of n real numbers.
+  (def sized ((m Table) (name str) (n i64)) -> (Result Tensor str)
+    (x/let-ok ((a (real m name)))
+      (if (fx= (g/elems (Tensor-dims a)) n) (Ok a)
+        (Err (cat name " has shape " (g/dims-text (Tensor-dims a)) ", not " (str n))))))
+
+  ;; (weight), or (weight scales biases) when the matrix is stored in MLX 8-bit groups.
+  (def matrix ((m Table) (p str)) -> (Result (list Tensor) str)
+    (if (null (get m (cat p ".scales")))
+      (x/let-ok ((w (real m (cat p ".weight")))) (Ok (list w)))
+      (x/let-ok ((w (table-get m (cat p ".weight"))) (s (real m (cat p ".scales"))) (b (real m (cat p ".biases"))))
+        (if (not (equal (Tensor-dtype w) "U8")) (Err (cat p ".weight is " (Tensor-dtype w) ", not 8-bit"))
+          (x/let-ok ((_gs (r/row-groups (Tensor-dims w) (Tensor-dims s) (Tensor-dims b)))) (Ok (list w s b)))))))
+
+  ;; Weights per scale of a checked 8-bit matrix.
+  (def group-size ((w Tensor) (s Tensor)) -> i64
+    (fx/ (g/last-dim (Tensor-dims w)) (g/last-dim (Tensor-dims s)))))

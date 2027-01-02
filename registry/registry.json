@@ -281,6 +281,25 @@
       "pin_spec": "alien-membudget@0.1.1#sha256:c707548b7a93bff6d83b55f3662c244feafd9c45c3971983d07bc7612b8263f1"
     },
     {
+      "folder": "netplan",
+      "infra_group": "ai-inference",
+      "path": "ai-inference/netplan",
+      "name": "alien-netplan",
+      "version": "0.1.0",
+      "alien_abi_min": "0.1.1",
+      "alien_abi_max": "0.2.0",
+      "caps": "none",
+      "pit_gated": true,
+      "alien_pit_bps": 9565,
+      "unviable": 0,
+      "source_repo": "AIKitLLC/alien-libs",
+      "summary": "Network text to typed GPU kernel launches and a memory plan, with no GPU calls",
+      "manifest_sha256": "f96e394b71286fbf149f98ab69191063d9c3766606ce0d1fc5cc70cfe8790c1e",
+      "source_files": "ai-inference/netplan/lib/netplan.aln,ai-inference/netplan/lib/netplan/copy.aln,ai-inference/netplan/lib/netplan/env.aln,ai-inference/netplan/lib/netplan/infer.aln,ai-inference/netplan/lib/netplan/layers.aln,ai-inference/netplan/lib/netplan/lower.aln,ai-inference/netplan/lib/netplan/mem.aln,ai-inference/netplan/lib/netplan/node.aln,ai-inference/netplan/lib/netplan/rules.aln,ai-inference/netplan/lib/netplan/shape.aln,ai-inference/netplan/lib/netplan/text.aln,ai-inference/netplan/lib/netplan/use.aln,ai-inference/netplan/lib/netplan/work.aln",
+      "source_sha256": "efca5862d0488d234467dd1f81cd58ced9b2000829eeb2bfe391aa4a6c55be94",
+      "pin_spec": "alien-netplan@0.1.0#sha256:efca5862d0488d234467dd1f81cd58ced9b2000829eeb2bfe391aa4a6c55be94"
+    },
+    {
       "folder": "perfguard",
       "infra_group": "verification-dx",
       "path": "verification-dx/perfguard",

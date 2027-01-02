@@ -1,0 +1,73 @@
+;;; lib/netplan/shape.aln -- Arithmetic on shapes, row-major (--caps none --strict-types). Shapes are lists, outermost axis first.
+
+(module netplan.shape
+  (export Dims limit elems fits dims-text lead last-dim set-dim has-dim strides fill pad-ones
+          broadcast spreads-to tail-target perm-ok pick)
+
+  (type Dims (list i64))
+
+  ;; No tensor or buffer may hold this many numbers: the kernels count in i32.
+  (def limit () -> i64 2147483648)
+
+  (def- count ((d Dims) (n i64)) -> i64
+    (cond
+      ((null d) n)
+      ((fx< (car d) 1) 0)
+      ((fx> (car d) (fx/ (fx- (limit) 1) n)) (limit))
+      (t (count (cdr d) (fx* n (car d))))))
+
+  ;; Number of elements; 0 when an axis is below 1, and never more than `limit`, so that it cannot overflow.
+  (def elems ((d Dims)) -> i64 (count d 1))
+
+  ;; True for at least one axis, every axis at least 1, and fewer than `limit` elements.
+  (def fits ((d Dims)) -> bool (and (not (null d)) (fx> (elems d) 0) (fx< (elems d) (limit))))
+
+  ;; "1,2,3"
+  (def dims-text ((d Dims)) -> str
+    (cond ((null d) "") ((null (cdr d)) (str (car d))) (t (cat (str (car d)) "," (dims-text (cdr d))))))
+
+  (def last-dim ((d Dims)) -> i64 (if (null (cdr d)) (car d) (last-dim (cdr d))))
+
+  ;; Number of rows along the last axis.
+  (def lead ((d Dims)) -> i64 (if (null (cdr d)) 1 (fx* (car d) (lead (cdr d)))))
+
+  ;; d with axis i set to v.
+  (def set-dim ((d Dims) (i i64) (v i64)) -> Dims
+    (if (fx= i 0) (cons v (cdr d)) (cons (car d) (set-dim (cdr d) (fx- i 1) v))))
+
+  (def has-dim ((d Dims) (v i64)) -> bool
+    (cond ((null d) nil) ((fx= (car d) v) t) (t (has-dim (cdr d) v))))
+
+  ;; Elements between neighbours on each axis.
+  (def strides ((d Dims)) -> Dims (if (null d) nil (cons (elems (cdr d)) (strides (cdr d)))))
+
+  ;; n copies of v.
+  (def fill ((n i64) (v i64)) -> Dims (if (fx<= n 0) nil (cons v (fill (fx- n 1) v))))
+
+  ;; d with ones in front, so that it has at least r axes.
+  (def pad-ones ((d Dims) (r i64)) -> Dims (append (fill (fx- r (len d)) 1) d))
+
+  ;; Per axis of two shapes of one rank; 0 where they do not fit.
+  (def- join ((a Dims) (b Dims)) -> Dims
+    (if (null a) nil
+      (let ((x (car a)) (y (car b)))
+        (cons (cond ((fx= x y) x) ((fx= x 1) y) ((fx= y 1) x) (t 0)) (join (cdr a) (cdr b))))))
+
+  ;; Shape of a op b; an axis is 0 where the two do not fit.
+  (def broadcast ((a Dims) (b Dims)) -> Dims (join (pad-ones a (len b)) (pad-ones b (len a))))
+
+  ;; True when repeating axes of length 1 turns a into d.
+  (def spreads-to ((a Dims) (d Dims)) -> bool (equal (broadcast a d) d))
+
+  ;; Shape a must be copied to before y[i] = a[i mod na] is right for a result of shape d: a itself behind its
+  ;; leading ones, d for the other axes. a and d have the same rank.
+  (def tail-target ((a Dims) (d Dims)) -> Dims
+    (cond ((null a) nil) ((fx= (car a) 1) (cons 1 (tail-target (cdr a) (cdr d)))) (t d)))
+
+  (def- all-in ((i i64) (p Dims)) -> bool (or (fx< i 0) (and (has-dim p i) (all-in (fx- i 1) p))))
+
+  ;; True when p holds 0 .. r-1 once each.
+  (def perm-ok ((p Dims) (r i64)) -> bool (and (fx= (len p) r) (all-in (fx- r 1) p)))
+
+  ;; d[p[0]], d[p[1]], ...
+  (def pick ((d Dims) (p Dims)) -> Dims (if (null p) nil (cons (nth (car p) d) (pick d (cdr p))))))

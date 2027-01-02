@@ -1,0 +1,43 @@
+;;; lib/netplan/use.aln -- Which launches and buffers the results need, and when (--caps none --strict-types).
+
+(module netplan.use
+  (import netplan.work :as w)
+  (import netplan.mem :as m)
+  (export needed used-bufs lives)
+
+  (type Marks (map i64 i64))
+
+  (def- mark ((ids (list i64)) (v i64) (s Marks)) -> Marks (if (null ids) s (mark (cdr ids) v (put s (car ids) v))))
+  (def- marked ((s Marks) (id i64)) -> bool (not (null (get s id))))
+
+  (def- back ((runs (list w/Launch)) (s Marks) (kept (list w/Launch))) -> (list w/Launch)
+    (cond
+      ((null runs) kept)
+      ((marked s (w/launch-out (car runs))) (back (cdr runs) (mark (w/Launch-bufs (car runs)) 1 s) (cons (car runs) kept)))
+      (t (back (cdr runs) s kept))))
+
+  ;; From launches given newest first, those the buffers `outs` depend on, oldest first.
+  (def needed ((runs (list w/Launch)) (outs (list i64))) -> (list w/Launch) (back runs (mark outs 1 (map)) nil))
+
+  (def- last-use ((runs (list w/Launch)) (i i64) (s Marks)) -> Marks
+    (if (null runs) s (last-use (cdr runs) (fx+ i 1) (mark (w/Launch-bufs (car runs)) i s))))
+
+  (def- first-use ((runs (list w/Launch)) (i i64)) -> Marks
+    (if (null runs) (map) (mark (w/Launch-bufs (car runs)) i (first-use (cdr runs) (fx+ i 1)))))
+
+  (def- keep ((bufs (list w/Buf)) (s Marks)) -> (list w/Buf)
+    (cond ((null bufs) nil) ((marked s (w/Buf-id (car bufs))) (cons (car bufs) (keep (cdr bufs) s))) (t (keep (cdr bufs) s))))
+
+  ;; The buffers that the launches name.
+  (def used-bufs ((bufs (list w/Buf)) (runs (list w/Launch))) -> (list w/Buf) (keep bufs (last-use runs 0 (map))))
+
+  (def- lives-loop ((bufs (list w/Buf)) (a Marks) (b Marks)) -> (list m/Life)
+    (cond
+      ((null bufs) nil)
+      ((not (equal (w/Buf-kind (car bufs)) "tmp")) (lives-loop (cdr bufs) a b))
+      (t (let ((id (w/Buf-id (car bufs))))
+           (cons (m/make-Life id (w/buf-bytes (car bufs)) (map-get a id) (map-get b id)) (lives-loop (cdr bufs) a b))))))
+
+  ;; Lifetimes of the temporary ones among used buffers.
+  (def lives ((bufs (list w/Buf)) (runs (list w/Launch))) -> (list m/Life)
+    (lives-loop bufs (first-use runs 0) (last-use runs 0 (map)))))

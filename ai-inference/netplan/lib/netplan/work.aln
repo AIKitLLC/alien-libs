@@ -1,0 +1,93 @@
+;;; lib/netplan/work.aln -- The growing list of buffers and kernel launches while a network is lowered (--caps none --strict-types).
+;;;
+;;; Nothing is overwritten: each function returns a new state whose `top` is the buffer it made or found.
+
+(module netplan.work
+  (import netplan.shape :as g)
+  (import netplan.node :as n)
+  (export Buf make-Buf Buf-id Buf-kind Buf-name Buf-elems Buf-dtype buf-bytes
+          Launch make-Launch Launch-kernel Launch-bufs Launch-ints Launch-floats Launch-line launch-out
+          Work Work-bufs Work-runs Work-top work-new add-buf buf-at buf-list as-out reuse emit emit-into source weight weights
+          at-line bind-value value-buf)
+
+  ;; kind is "in" (input), "w" (weight), "tmp" or "out" (result). dtype is how the elements are stored: F32, I32, and
+  ;; for weights also BF16 and U8.
+  (struct Buf (id i64) (kind str) (name str) (elems i64) (dtype str))
+
+  (def buf-bytes ((b Buf)) -> i64
+    (let ((d (Buf-dtype b)))
+      (fx* (Buf-elems b) (cond ((equal d "U8") 1) ((equal d "BF16") 2) (t 4)))))
+
+  ;; One launch of the kernel named `kernel`: buffer ids, then whole numbers, then constants, in the order of the
+  ;; kernel table in README.md. The last buffer is the one written. `line` is the text it came from.
+  (struct Launch (kernel str) (bufs (list i64)) (ints (list i64)) (floats (list f64)) (line str))
+
+  (def- last-of ((xs (list i64))) -> i64 (if (null (cdr xs)) (car xs) (last-of (cdr xs))))
+  (def launch-out ((r Launch)) -> i64 (last-of (Launch-bufs r)))
+
+  ;; bufs by id; runs newest first; keys: buffer of each tensor and value already at hand.
+  (struct Work (bufs (map i64 Buf)) (runs (list Launch)) (keys (map str i64)) (line str) (top i64))
+
+  (def work-new () -> Work (make-Work (map) nil (map) "" -1))
+
+  ;; Later launches come from this line.
+  (def at-line ((w Work) (line str)) -> Work (make-Work (Work-bufs w) (Work-runs w) (Work-keys w) line (Work-top w)))
+
+  ;; An existing buffer as the top one.
+  (def reuse ((w Work) (id i64)) -> Work (make-Work (Work-bufs w) (Work-runs w) (Work-keys w) (Work-line w) id))
+
+  (def buf-at ((w Work) (id i64)) -> Buf
+    (let ((b (get (Work-bufs w) id))) (if (null b) (error "netplan.work: no such buffer") b)))
+
+  (def add-buf ((w Work) (kind str) (name str) (elems i64) (dtype str)) -> Work
+    (let ((id (map-len (Work-bufs w))))
+      (make-Work (put (Work-bufs w) id (make-Buf id kind name elems dtype)) (Work-runs w) (Work-keys w) (Work-line w) id)))
+
+  (def- buf-loop ((w Work) (i i64) (acc (list Buf))) -> (list Buf) (if (fx< i 0) acc (buf-loop w (fx- i 1) (cons (buf-at w i) acc))))
+  ;; All buffers by rising id.
+  (def buf-list ((w Work)) -> (list Buf) (buf-loop w (fx- (map-len (Work-bufs w)) 1) nil))
+
+  ;; Turns temporary buffer `id` into the result `name`.
+  (def as-out ((w Work) (id i64) (name str)) -> Work
+    (let ((b (buf-at w id)))
+      (make-Work (put (Work-bufs w) id (make-Buf id "out" name (Buf-elems b) (Buf-dtype b))) (Work-runs w) (Work-keys w) (Work-line w) id)))
+
+  ;; Launch that writes the buffer `out` after reading `ins`.
+  (def emit-into ((w Work) (kernel str) (ins (list i64)) (out i64) (ints (list i64)) (floats (list f64))) -> Work
+    (make-Work (Work-bufs w) (cons (make-Launch kernel (append ins (list out)) ints floats (Work-line w)) (Work-runs w))
+               (Work-keys w) (Work-line w) out))
+
+  ;; Launch that writes a new buffer of `elems` numbers.
+  (def emit ((w Work) (kernel str) (ins (list i64)) (elems i64) (ints (list i64)) (floats (list f64))) -> Work
+    (let ((v (add-buf w "tmp" "" elems "F32"))) (emit-into v kernel ins (Work-top v) ints floats)))
+
+  (def- remember ((w Work) (key str)) -> Work
+    (make-Work (Work-bufs w) (Work-runs w) (put (Work-keys w) key (Work-top w)) (Work-line w) (Work-top w)))
+
+  ;; The buffer of an outside tensor as it is stored.
+  (def source ((w Work) (kind str) (a n/Tensor) (dtype str)) -> Work
+    (let* ((key (cat kind ":" (n/Tensor-name a))) (id (get (Work-keys w) key)))
+      (if (null id) (remember (add-buf w kind (n/Tensor-name a) (g/elems (n/Tensor-dims a)) dtype) key)
+        (reuse w id))))
+
+  ;; The buffer of a weight as the kernels read it: BF16 is expanded to f32 once per run of the network.
+  (def weight ((w Work) (a n/Tensor)) -> Work
+    (let* ((key (cat "f32:" (n/Tensor-name a))) (id (get (Work-keys w) key)))
+      (cond
+        ((not (equal (n/Tensor-dtype a) "BF16")) (source w "w" a (n/Tensor-dtype a)))
+        ((null id) (let* ((v (source w "w" a "BF16")) (e (g/elems (n/Tensor-dims a))))
+                     (remember (emit v "bf16-to-f32" (list (Work-top v)) e (list e) nil) key)))
+        (t (reuse w id)))))
+
+  (def- weights-loop ((w Work) (ts (list n/Tensor)) (ids (list i64))) -> (pair Work (list i64))
+    (if (null ts) (cons w (reverse ids))
+      (let ((v (weight w (car ts)))) (weights-loop v (cdr ts) (cons (Work-top v) ids)))))
+
+  ;; The buffers of several weights.
+  (def weights ((w Work) (ts (list n/Tensor))) -> (pair Work (list i64)) (weights-loop w ts nil))
+
+  ;; Names the top buffer as the result of operation `id`.
+  (def bind-value ((w Work) (id i64)) -> Work (remember w (cat "value:" (str id))))
+
+  (def value-buf ((w Work) (v n/Node)) -> i64
+    (let ((id (get (Work-keys w) (cat "value:" (str (n/Node-id v)))))) (if (null id) (error "netplan.work: value not made yet") id))))

@@ -1,0 +1,64 @@
+;;; lib/netplan/layers.aln -- Types and shapes of the operations that use weights, and of attention (--caps none --strict-types).
+
+(module netplan.layers
+  (import result)
+  (import netplan.shape :as g)
+  (import netplan.text :as x)
+  (import netplan.rules :as r)
+  (import netplan.node :as n)
+  (import netplan.env :as e)
+  (export lin embed rms gn conv convt attend)
+
+  ;; The bias tensor p.bias of m numbers as a list, empty when there is none.
+  (def- bias ((c e/Env) (p str) (m i64)) -> (Result (list n/Tensor) str)
+    (if (null (get (e/Env-weights c) (cat p ".bias"))) (Ok nil)
+      (x/let-ok ((b (n/sized (e/Env-weights c) (cat p ".bias") m))) (Ok (list b)))))
+
+  (def lin ((c e/Env) (a (list str))) -> e/Made
+    (x/let-ok ((v (e/real c (car a))) (ws (n/matrix (e/Env-weights c) (nth 1 a)))
+               (d (r/lin-dims (n/Node-dims v) (n/Tensor-dims (car ws)))) (b (bias c (nth 1 a) (g/last-dim d))))
+      (Ok (e/like (if (null (cdr ws)) "lin" "lin-q8") v (append ws b) nil nil d))))
+
+  (def embed ((c e/Env) (a (list str))) -> e/Made
+    (x/let-ok ((v (e/value c (car a))) (ws (n/matrix (e/Env-weights c) (nth 1 a))))
+      (let ((w (n/Tensor-dims (car ws))))
+        (cond
+          ((not (equal (n/Node-ty v) "i32")) (Err (cat (car a) " is " (n/Node-ty v) "; rows are chosen by i32")))
+          ((not (fx= (len w) 2)) (Err (cat "not a table: " (g/dims-text w))))
+          (t (Ok (e/node (if (null (cdr ws)) "embed" "embed-q8") (list v) ws nil nil "bf16"
+                       (append (n/Node-dims v) (cdr w)))))))))
+
+  (def rms ((c e/Env) (a (list str))) -> e/Made
+    (x/let-ok ((v (e/real c (car a))) (eps (x/float-of (nth 2 a)))
+               (w (n/sized (e/Env-weights c) (cat (nth 1 a) ".weight") (g/last-dim (n/Node-dims v)))))
+      (Ok (e/like "rms" v (list w) nil (list eps) (n/Node-dims v)))))
+
+  (def gn ((c e/Env) (a (list str))) -> e/Made
+    (x/let-ok ((v (e/real c (car a))) (groups (x/int-of (nth 2 a))) (eps (x/float-of (nth 3 a)))
+               (d (r/gn-dims (n/Node-dims v) groups))
+               (w (n/sized (e/Env-weights c) (cat (nth 1 a) ".weight") (g/last-dim d)))
+               (b (n/sized (e/Env-weights c) (cat (nth 1 a) ".bias") (g/last-dim d))))
+      (Ok (e/like "gn" v (list w b) (list groups) (list eps) d))))
+
+  (def conv ((c e/Env) (a (list str))) -> e/Made
+    (x/let-ok ((v (e/real c (car a))) (w (n/real (e/Env-weights c) (cat (nth 1 a) ".weight")))
+               (stride (x/int-of (nth 2 a))) (p0 (x/int-of (nth 3 a))) (p1 (x/int-of (nth 4 a)))
+               (d (r/conv-dims (n/Node-dims v) (n/Tensor-dims w) stride p0 p1))
+               (b (n/sized (e/Env-weights c) (cat (nth 1 a) ".bias") (g/last-dim d))))
+      (Ok (e/like "conv" v (list w b) (list stride p0) nil d))))
+
+  (def convt ((c e/Env) (a (list str))) -> e/Made
+    (x/let-ok ((v (e/real c (car a))) (w (n/real (e/Env-weights c) (cat (nth 1 a) ".weight")))
+               (d (r/convt-dims (n/Node-dims v) (n/Tensor-dims w)))
+               (b (n/sized (e/Env-weights c) (cat (nth 1 a) ".bias") (g/last-dim d))))
+      (Ok (e/like "convt" v (list w b) nil nil d))))
+
+  ;; The first n words, or all when there are fewer.
+  (def- upto ((a (list str)) (n i64)) -> (list str)
+    (if (or (null a) (fx= n 0)) nil (cons (car a) (upto (cdr a) (fx- n 1)))))
+
+  (def attend ((c e/Env) (a (list str))) -> e/Made
+    (x/let-ok ((v (e/reals c (upto a 4)))
+               (d (r/attend-dims (n/Node-dims (car v)) (n/Node-dims (nth 1 v)) (n/Node-dims (nth 2 v))
+                                 (if (fx> (len v) 3) (n/Node-dims (nth 3 v)) nil))))
+      (Ok (e/node "attend" v nil nil nil (n/Node-ty (car v)) d)))))

@@ -1,0 +1,82 @@
+;;; lib/netplan/text.aln -- Reads network text one line at a time (--caps none --strict-types).
+;;;
+;;; Words are separated by single spaces, empty lines are skipped, extra arguments are ignored, and four words
+;;; starting with "out" always declare a result. A word that is not a number is an error.
+
+(module netplan.text
+  (import result)
+  (import raster_math :as rm)
+  (export let-ok Stmt Stmt-name Stmt-op Stmt-args net-lines parse-line int-of dims-of float-of)
+
+  ;; name = op args. For "out name = value" op is "out" and args holds the value.
+  (struct Stmt (name str) (op str) (args (list str)))
+
+  ;; Binds Ok values in order and returns the first Err. The user must import `result`.
+  (defmacro let-ok (bnds body)
+    (if (null bnds) body
+      (list 'match (car (cdr (car bnds)))
+        (list (list 'Err '__e) (list 'Err '__e))
+        (list (list 'Ok (car (car bnds))) (list 'let-ok (cdr bnds) body)))))
+
+  ;; The parts of x between the bytes c; an empty part between neighbours and at the ends.
+  (def- split-loop ((x str) (c i64) (i i64) (end i64) (acc (list str))) -> (list str)
+    (cond
+      ((fx< i 0) (cons (sub x 0 end) acc))
+      ((fx= (byte x i) c) (split-loop x c (fx- i 1) i (cons (sub x (fx+ i 1) end) acc)))
+      (t (split-loop x c (fx- i 1) end acc))))
+  (def- split ((x str) (c i64)) -> (list str) (split-loop x c (fx- (len x) 1) (len x) nil))
+
+  (def- keep-full ((xs (list str))) -> (list str)
+    (cond ((null xs) nil) ((equal (car xs) "") (keep-full (cdr xs))) (t (cons (car xs) (keep-full (cdr xs))))))
+
+  ;; Lines that are not empty.
+  (def net-lines ((text str)) -> (list str) (keep-full (split text 10)))
+
+  (def- among ((x str) (xs (list str))) -> bool
+    (cond ((null xs) nil) ((equal x (car xs)) t) (t (among x (cdr xs)))))
+
+  ;; Least number of arguments, 0 for an unknown operation.
+  (def- need ((op str)) -> i64
+    (cond
+      ((among op (list "in" "w" "up2" "silu" "sigmoid" "sqrt" "f32" "bf16")) 1)
+      ((among op (list "lin" "embed" "ln" "cat" "reshape" "perm" "spread" "scale" "shift" "lrelu" "convt" "warp" "add" "sub" "mul" "div")) 2)
+      ((among op (list "rms" "attend" "resize")) 3)
+      ((among op (list "gn" "slice")) 4)
+      ((equal op "conv") 5)
+      (t 0)))
+
+  (def- operation ((name str) (op str) (args (list str))) -> (Result Stmt str)
+    (let ((k (need op)))
+      (if (or (fx= k 0) (fx< (len args) k))
+        (Err (cat op " with " (str (len args)) " arguments"))
+        (Ok (make-Stmt name op args)))))
+
+  (def parse-line ((line str)) -> (Result Stmt str)
+    (let* ((p (split line 32)) (n (len p)))
+      (cond
+        ((fx< n 4) (Err "not a statement"))
+        ((and (fx= n 4) (equal (car p) "out")) (Ok (make-Stmt (nth 1 p) "out" (list (nth 3 p)))))
+        ((not (equal (nth 1 p) "=")) (Err "not a statement"))
+        (t (operation (car p) (nth 2 p) (cdr (cdr (cdr p))))))))
+
+  ;; The digits of w from i on, or -1 when one is not a digit.
+  (def- digits ((w str) (i i64) (v i64)) -> i64
+    (if (fx= i (len w)) v
+      (let ((d (fx- (byte w i) 48))) (if (or (fx< d 0) (fx> d 9)) -1 (digits w (fx+ i 1) (fx+ (fx* v 10) d))))))
+
+  ;; A whole number of at most 15 characters.
+  (def int-of ((w str)) -> (Result i64 str)
+    (let* ((n (len w)) (neg (and (fx> n 0) (fx= (byte w 0) 45))) (i (if neg 1 0)) (v (if (or (fx= n i) (fx> n 15)) -1 (digits w i 0))))
+      (if (fx< v 0) (Err (cat "not a whole number: " w)) (Ok (if neg (fx- 0 v) v)))))
+
+  (def- ints ((ws (list str))) -> (Result (list i64) str)
+    (if (null ws) (Ok nil)
+      (let-ok ((v (int-of (car ws))) (r (ints (cdr ws)))) (Ok (cons v r)))))
+
+  ;; "1,2,3"; an empty word is the shape of one value.
+  (def dims-of ((w str)) -> (Result (list i64) str)
+    (if (equal w "") (Ok (list 1)) (ints (split w 44))))
+
+  (def float-of ((w str)) -> (Result f64 str)
+    (bind (good v fin) (rm/parse-f64-scan w 0 (len w))
+      (if (and good (fx= fin (len w))) (Ok v) (Err (cat "not a number: " w))))))

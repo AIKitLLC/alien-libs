@@ -1,0 +1,187 @@
+;;; lib/tokenizer/trie.aln -- Compressed Byte-Radix Trie for O(max_tok_len) special-token matching.
+;;; Standalone leaf (--caps none --strict-types, zero imports).
+
+(module tokenizer.trie
+  (export SpecialTrie make-SpecialTrie
+          SpecialTrie-has-any SpecialTrie-first-mask SpecialTrie-edge-strs
+          SpecialTrie-tok-ids SpecialTrie-child-slots SpecialTrie-trans
+          special-trie-build special-trie-match special-trie-step scan-to-special-first)
+
+  ;; Compressed Byte-Radix Trie for O(max_tok_len) longest-match special-token scanning.
+  ;; Node 0 is root. Transition from node u on byte b uses `trans[(child-slots[u] << 8) | b]`.
+  (struct SpecialTrie
+    (has-any bool)
+    (first-mask u8-vec)
+    (edge-strs (vec str))
+    (tok-ids i64-vec)
+    (child-slots i32-vec)
+    (trans i32-vec))
+
+  ;; Build-time arena node for constructing a compressed byte-radix trie without mutual recursion.
+  (struct TrieBuildNode
+    (edge str)
+    (tid i64)
+    (kids (map i64 i64)))
+
+  (def- empty-i64-map () -> (map i64 i64)
+    (let (((m (!map i64 i64)) (map))) m))
+
+  ;; Longest common prefix length between s[sp..sn) and e[0..en).
+  (def- common-prefix-len ((s str) (sp i64) (sn i64) (e str) (en i64) (acc i64)) -> i64
+    (cond
+      ((or (fx>= sp sn) (fx>= acc en)) acc)
+      ((fx= (byte s sp) (byte e acc))
+       (common-prefix-len s (fx+ sp 1) sn e en (fx+ acc 1)))
+      (t acc)))
+
+  ;; Splits child edge `ce` at mismatch offset `lcp` and attaches new token suffix if non-empty.
+  (def- trie-split-edge ((nodes (vec TrieBuildNode)) (parent-idx i64) (edge-byte i64) (child-idx i64)
+                         (s str) (s-rem-start i64) (slen i64) (tid i64) (lcp i64)) -> (vec TrieBuildNode)
+    (let* ((pnode (at nodes parent-idx))
+           (cnode (at nodes child-idx))
+           (ce (TrieBuildNode-edge cnode))
+           (celen (len ce))
+           (split-idx (len nodes))
+           (s-after (fx+ s-rem-start lcp))
+           (ce-b (byte ce lcp))
+           (c-short (make-TrieBuildNode (sub ce (fx+ lcp 1) celen) (TrieBuildNode-tid cnode) (TrieBuildNode-kids cnode)))
+           (nodes1 (vec-set nodes child-idx c-short))
+           (pkids1 (put (TrieBuildNode-kids pnode) edge-byte split-idx))
+           (nodes2 (vec-set nodes1 parent-idx (make-TrieBuildNode (TrieBuildNode-edge pnode) (TrieBuildNode-tid pnode) pkids1)))
+           (skids0 (put (empty-i64-map) ce-b child-idx)))
+      (if (fx= s-after slen)
+        (vec-push nodes2 (make-TrieBuildNode (sub ce 0 lcp) tid skids0))
+        (let* ((leaf-idx (fx+ split-idx 1))
+               (s-b (byte s s-after))
+               (skids1 (put skids0 s-b leaf-idx))
+               (split-node (make-TrieBuildNode (sub ce 0 lcp) -1 skids1))
+               (leaf-node (make-TrieBuildNode (sub s (fx+ s-after 1) slen) tid (empty-i64-map))))
+          (vec-push (vec-push nodes2 split-node) leaf-node)))))
+
+  ;; Attaches a new leaf under parent-idx for unseen dispatch byte `b`.
+  (def- trie-attach-leaf ((nodes (vec TrieBuildNode)) (parent-idx i64) (b i64)
+                          (s str) (pos1 i64) (slen i64) (tid i64)) -> (vec TrieBuildNode)
+    (let* ((pnode (at nodes parent-idx))
+           (new-idx (len nodes))
+           (pkids1 (put (TrieBuildNode-kids pnode) b new-idx))
+           (nodes1 (vec-set nodes parent-idx (make-TrieBuildNode (TrieBuildNode-edge pnode) (TrieBuildNode-tid pnode) pkids1))))
+      (vec-push nodes1 (make-TrieBuildNode (sub s pos1 slen) tid (empty-i64-map)))))
+
+  ;; Tail-recursive insertion of one special token string `s` (id `tid`) into the radix arena.
+  (def- trie-insert-loop ((nodes (vec TrieBuildNode)) (node-idx i64) (s str) (pos i64) (slen i64) (tid i64))
+    -> (vec TrieBuildNode)
+    (if (fx>= pos slen)
+      (let ((nd (at nodes node-idx)))
+        (vec-set nodes node-idx (make-TrieBuildNode (TrieBuildNode-edge nd) tid (TrieBuildNode-kids nd))))
+      (let* ((nd (at nodes node-idx))
+             (b (byte s pos))
+             (child-idx (map-get-or (TrieBuildNode-kids nd) b -1))
+             (pos1 (fx+ pos 1)))
+        (if (fx= child-idx -1)
+          (trie-attach-leaf nodes node-idx b s pos1 slen tid)
+          (let* ((ce (TrieBuildNode-edge (at nodes child-idx)))
+                 (celen (len ce))
+                 (lcp (common-prefix-len s pos1 slen ce celen 0)))
+            (if (fx= lcp celen)
+              (trie-insert-loop nodes child-idx s (fx+ pos1 celen) slen tid)
+              (trie-split-edge nodes node-idx b child-idx s pos1 slen tid lcp)))))))
+
+  (def- trie-insert-all ((items (list (pair str i64))) (nodes (vec TrieBuildNode))) -> (vec TrieBuildNode)
+    (if (null items)
+      nodes
+      (let* ((p (car items))
+             (s (car p)))
+        (trie-insert-all (cdr items) (trie-insert-loop nodes 0 s 0 (len s) (cdr p))))))
+
+  (def- flatten-nodes-meta ((nodes (vec TrieBuildNode)) (i i64) (n i64) (next-slot i64)
+                            (edges (!vec str)) (tids !i64-vec) (slots !i32-vec))
+    -> (tuple (vec str) i64-vec i32-vec i64)
+    (if (fx>= i n)
+      (vec edges tids slots next-slot)
+      (let* ((nd (at nodes i))
+             (has-kids (not (null (map-keys (TrieBuildNode-kids nd)))))
+             (slot (if has-kids next-slot -1))
+             ((edges1 (!vec str)) (vec-set edges i (TrieBuildNode-edge nd)))
+             ((tids1 !i64-vec) (i64-vec-set tids i (TrieBuildNode-tid nd)))
+             ((slots1 !i32-vec) (i32-vec-set slots i slot)))
+        (flatten-nodes-meta nodes (fx+ i 1) n (if has-kids (fx+ next-slot 1) next-slot) edges1 tids1 slots1))))
+
+  (def- fill-node-trans-keys ((kids (map i64 i64)) (ks (list i64)) (base i64) (trans !i32-vec)) -> !i32-vec
+    (if (null ks)
+      trans
+      (let* ((b (car ks))
+             (ch (map-get-or kids b -1)))
+        (fill-node-trans-keys kids (cdr ks) base (i32-vec-set trans (fx+ base b) ch)))))
+
+  (def- flatten-all-trans ((nodes (vec TrieBuildNode)) (slots i32-vec) (i i64) (n i64) (trans !i32-vec)) -> i32-vec
+    (if (fx>= i n)
+      trans
+      (let ((kids (TrieBuildNode-kids (at nodes i))))
+        (flatten-all-trans nodes slots (fx+ i 1) n
+                           (fill-node-trans-keys kids (map-keys kids) (fxshl (i32-vec-ref slots i) 8) trans)))))
+
+  (def- fill-first-mask ((ks (list i64)) (mask !u8-vec)) -> u8-vec
+    (if (null ks)
+      mask
+      (fill-first-mask (cdr ks) (u8-vec-set mask (car ks) 1))))
+
+  ;; Builds an immutable flat Compressed Byte-Radix Trie from `(token-str . token-id)` pairs.
+  (def special-trie-build ((items (list (pair str i64)))) -> SpecialTrie
+    (let* ((root (make-TrieBuildNode "" -1 (empty-i64-map)))
+           (nodes (trie-insert-all items (vec root)))
+           (nn (len nodes))
+           (root-keys (map-keys (TrieBuildNode-kids (at nodes 0))))
+           (has-any (not (null root-keys)))
+           (fmask (fill-first-mask root-keys (u8-vec-make 256 0)))
+           (meta (flatten-nodes-meta nodes 0 nn 0 (vec-make nn "") (i64-vec-make nn -1) (i32-vec-make nn -1)))
+           (edges (at meta 0))
+           (tids (at meta 1))
+           (slots (at meta 2))
+           (nslots (at meta 3))
+           (trans (flatten-all-trans nodes slots 0 nn (i32-vec-make (fx* nslots 256) -1))))
+      (make-SpecialTrie has-any fmask edges tids slots trans)))
+
+  (def- trie-next-child ((trie SpecialTrie) (node i64) (text str) (pos i64) (n i64)) -> i64
+    (if (fx>= pos n)
+      -1
+      (let ((slot (i32-vec-ref (SpecialTrie-child-slots trie) node)))
+        (if (fx= slot -1)
+          -1
+          (i32-vec-ref (SpecialTrie-trans trie) (fx+ (fxshl slot 8) (byte text pos)))))))
+
+  (def- edge-matches? ((text str) (pos1 i64) (n i64) (edge str)) -> bool
+    (let ((elen (len edge)))
+      (or (fx= elen 0)
+          (and (fx<= (fx+ pos1 elen) n)
+               (string-eq-at text pos1 edge)))))
+
+  ;; Walks radix edges from `child`, returning packed `(match-len << 30) | token-id` or `best`.
+  (def special-trie-step ((trie SpecialTrie) (text str) (start i64) (pos i64) (n i64) (child i64) (best i64)) -> i64
+    (let* ((edge (at (SpecialTrie-edge-strs trie) child))
+           (pos1 (fx+ pos 1)))
+      (if (not (edge-matches? text pos1 n edge))
+        best
+        (let* ((next-pos (fx+ pos1 (len edge)))
+               (tid (i64-vec-ref (SpecialTrie-tok-ids trie) child))
+               (nbest (if (fx>= tid 0) (fxor (fxshl (fx- next-pos start) 30) tid) best))
+               (nchild (trie-next-child trie child text next-pos n)))
+          (if (fx= nchild -1)
+            nbest
+            (special-trie-step trie text start next-pos n nchild nbest))))))
+
+  ;; Tight 4-arg scan advancing `i` to the next candidate special-token first byte (or `n`).
+  (def scan-to-special-first ((text str) (i i64) (n i64) (first-mask u8-vec)) -> i64
+    (if (or (fx>= i n) (not (fx= (u8-vec-ref first-mask (byte text i)) 0)))
+      i
+      (scan-to-special-first text (fx+ i 1) n first-mask)))
+
+  ;; Finds the longest special token matching `text` at byte offset `i` in O(max_tok_len).
+  ;; Returns `(match-len . token-id)`, or `(0 . -1)` when no special token matches.
+  (def special-trie-match ((trie SpecialTrie) (text str) (i i64) (n i64)) -> (pair i64 i64)
+    (if (or (fx< i 0) (fx>= i n) (fx= (u8-vec-ref (SpecialTrie-first-mask trie) (byte text i)) 0))
+      (cons 0 -1)
+      (let* ((child (i32-vec-ref (SpecialTrie-trans trie) (byte text i)))
+             (res (special-trie-step trie text i i n child 0)))
+        (if (fx= res 0)
+          (cons 0 -1)
+          (cons (fxshr res 30) (fxand res 1073741823)))))))

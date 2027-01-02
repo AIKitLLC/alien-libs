@@ -1,0 +1,159 @@
+;;; lib/redact/entropy.aln -- Shannon entropy scorer and gitleaks-style high-entropy secret detector.
+;;; Zero-import pure-Alien leaf (--caps none --strict-types).
+;;; Uses a single 256-entry !i64-vec byte histogram + branchless pure IEEE-754 log2 (zero heap alloc per byte).
+
+(module redact.entropy
+  (export shannon-entropy-slice-x1000
+          shannon-entropy-x1000
+          entropy-charset-kind
+          entropy-allowlisted?
+          entropy-secret-end
+          high-entropy-secret?)
+
+  (def- fx-max ((a i64) (b i64)) -> i64
+    (let ((d (fx- a b)))
+      (fx- a (fxand d (fxshr d 60)))))
+
+  (def- fx-min ((a i64) (b i64)) -> i64
+    (let ((d (fx- a b)))
+      (fx+ b (fxand d (fxshr d 60)))))
+
+  ;; Branchless pure IEEE-754 log2(x) for finite positive normal x (and finite -1023 at x=0.0 so 0*log2(0)=0).
+  (def- log2-pos ((x f64)) -> f64
+    (let* ((xb (f64->bits x))
+           (exp-i (u64->i64 (u64-shr xb 52)))
+           (k (fx- (if (fixnump exp-i) exp-i 0) 1023))
+           (mant (u64-and xb (u64 4503599627370495)))
+           (m (bits->f64 (u64-or mant (u64 4607182418800017408))))
+           (u (f64/ (f64- m 1.0) (f64+ m 1.0)))
+           (u2 (f64* u u))
+           (p (f64-fma u2
+                (f64-fma u2
+                  (f64-fma u2
+                    (f64-fma u2 (f64-fma u2 0.09090909090909091 0.1111111111111111)
+                             0.14285714285714285)
+                    0.2)
+                  0.3333333333333333)
+                1.0))
+           (ln-m (f64* (f64* 2.0 u) p)))
+      (f64+ (f64 k) (f64* ln-m 1.4426950408889634))))
+
+  (def- hist-fill ((s str) (i i64) (end i64) (counts !i64-vec)) -> !i64-vec
+    (if (fx>= i end)
+      counts
+      (let ((b (byte s i)))
+        (hist-fill s (fx+ i 1) end (i64-vec-set counts b (fx+ (i64-vec-ref counts b) 1))))))
+
+  (def- entropy-sum ((counts &i64-vec) (b i64) (inv-n f64) (acc f64)) -> f64
+    (if (fx= b 256)
+      acc
+      (let ((prob (f64* (f64 (i64-vec-ref counts b)) inv-n)))
+        (entropy-sum counts (fx+ b 1) inv-n (f64- acc (f64* prob (log2-pos prob)))))))
+
+  ;; Computes Shannon entropy of byte slice s[start..end) scaled by 1000 (rounded integer in [0..8000]).
+  (def shannon-entropy-slice-x1000 ((s str) (start i64) (end i64)) -> i64
+    (let* ((n (len s))
+           (a (fx-min n (fx-max 0 start)))
+           (e (fx-max a (fx-min n end)))
+           (m (fx- e a)))
+      (if (fx= m 0)
+        0
+        (let* ((counts (hist-fill s a e (i64-vec-make 256 0)))
+               (h (entropy-sum counts 0 (f64/ 1.0 (f64 m)) 0.0)))
+          (f64->int (f64+ (f64* h 1000.0) 0.5))))))
+
+  ;; Computes Shannon entropy of entire string s scaled by 1000.
+  (def shannon-entropy-x1000 ((s str)) -> i64
+    (shannon-entropy-slice-x1000 s 0 (len s)))
+
+  (def- digit? ((b i64)) -> bool (and (fx>= b 48) (fx<= b 57)))
+  (def- upper? ((b i64)) -> bool (and (fx>= b 65) (fx<= b 90)))
+  (def- lower? ((b i64)) -> bool (and (fx>= b 97) (fx<= b 122)))
+  (def- hex? ((b i64)) -> bool
+    (or (digit? b) (and (fx>= b 65) (fx<= b 70)) (and (fx>= b 97) (fx<= b 102))))
+  (def- b64? ((b i64)) -> bool
+    (or (digit? b) (upper? b) (lower? b) (fx= b 43) (fx= b 47) (fx= b 61) (fx= b 95) (fx= b 45)))
+  (def- tok-left? ((b i64)) -> bool
+    (or (digit? b) (upper? b) (lower? b) (fx= b 43) (fx= b 47) (fx= b 95) (fx= b 45)))
+
+  (def- charset-loop ((s str) (i i64) (end i64) (all-hex bool)) -> i64
+    (if (fx>= i end)
+      (if all-hex 1 2)
+      (let ((b (byte s i)))
+        (if (not (b64? b))
+          0
+          (charset-loop s (fx+ i 1) end (and all-hex (hex? b)))))))
+
+  ;; Classifies s[start..end): 1=hex, 2=base64/base64url, 0=other or empty.
+  (def entropy-charset-kind ((s str) (start i64) (end i64)) -> i64
+    (let ((n (len s)))
+      (if (or (fx< start 0) (fx> end n) (fx<= end start))
+        0
+        (charset-loop s start end t))))
+
+  (def- uuid-check ((s str) (start i64) (k i64)) -> bool
+    (if (fx= k 36)
+      t
+      (let ((b (byte s (fx+ start k))))
+        (if (or (fx= k 8) (fx= k 13) (fx= k 18) (fx= k 23))
+          (and (fx= b 45) (uuid-check s start (fx+ k 1)))
+          (and (hex? b) (uuid-check s start (fx+ k 1)))))))
+
+  (def- has-sub? ((s str) (i i64) (end i64) (pat str) (plen i64)) -> bool
+    (cond
+      ((fx> (fx+ i plen) end) nil)
+      ((string-eq-at s i pat) t)
+      (t (has-sub? s (fx+ i 1) end pat plen))))
+
+  ;; Scans byte classes in s[start..end) returning bitmask: 1=digit, 2=lower, 4=upper, 8=other.
+  (def- class-mask-loop ((s str) (i i64) (end i64) (mask i64)) -> i64
+    (if (fx>= i end)
+      mask
+      (let* ((b (byte s i))
+             (bit (cond
+                    ((digit? b) 1)
+                    ((lower? b) 2)
+                    ((upper? b) 4)
+                    (t 8))))
+        (class-mask-loop s (fx+ i 1) end (fxor mask bit)))))
+
+  ;; Allowlist guard rejecting obvious non-secrets: UUIDs, pure digits, pure single-case words,
+  ;; and placeholder tokens containing EXAMPLE or REDACTED.
+  (def entropy-allowlisted? ((s str) (start i64) (end i64)) -> bool
+    (let ((m (fx- end start)))
+      (if (fx<= m 0)
+        t
+        (let ((mask (class-mask-loop s start end 0)))
+          (or (fx= mask 1)
+              (fx= mask 2)
+              (fx= mask 4)
+              (and (fx= m 36) (uuid-check s start 0))
+              (has-sub? s start end "EXAMPLE" 7)
+              (has-sub? s start end "REDACTED" 8))))))
+
+  (def- scan-tok-end ((s str) (i i64) (n i64)) -> i64
+    (if (and (fx< i n) (b64? (byte s i)))
+      (scan-tok-end s (fx+ i 1) n)
+      i))
+
+  ;; Matches a high-entropy generic secret starting at token boundary i, returning end offset or -1.
+  ;; Uses charset-aware thresholds: hex-thresh-x1000 (e.g. 3000) for hex, b64-thresh-x1000 (e.g. 4500) for base64.
+  (def entropy-secret-end ((s str) (i i64) (min-len i64)
+                           (hex-thresh-x1000 i64) (b64-thresh-x1000 i64)) -> i64
+    (let ((n (len s)))
+      (if (or (fx< i 0) (fx< min-len 8))
+        -1
+        (let ((e (scan-tok-end s i n)))
+          (if (or (fx< (fx- e i) min-len)
+                  (and (fx> i 0) (tok-left? (byte s (fx- i 1))))
+                  (entropy-allowlisted? s i e))
+            -1
+            (let* ((ck (entropy-charset-kind s i e))
+                   (ent (shannon-entropy-slice-x1000 s i e))
+                   (thresh (if (fx= ck 1) hex-thresh-x1000 b64-thresh-x1000)))
+              (if (fx>= ent thresh) e -1)))))))
+
+  ;; True iff entire string s is a high-entropy secret under charset-aware thresholds (min-len >= 8).
+  (def high-entropy-secret? ((s str) (min-len i64)
+                             (hex-thresh-x1000 i64) (b64-thresh-x1000 i64)) -> bool
+    (fx= (entropy-secret-end s 0 min-len hex-thresh-x1000 b64-thresh-x1000) (len s))))

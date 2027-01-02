@@ -1,0 +1,209 @@
+;;; lib/safetensors/dtypes.aln -- IEEE-754 RNE F16/BF16 & F64/I8/U8 payload encoders and decoders.
+;;; Pure standalone zero-import leaf (--caps none --strict-types).
+;;; Complements safetensors.aln's F32/F16/BF16 decoders with full multi-dtype write & read parity.
+
+(module safetensors.dtypes
+  (export f64->f16-bits f64->bf16-bits
+          encode-f16-bytes encode-bf16-bytes encode-f64-bytes encode-i8-bytes encode-u8-bytes
+          decode-f64 decode-i8 decode-u8
+          encode-tensor-f16 encode-tensor-bf16 encode-tensor-f64 encode-tensor-i8 encode-tensor-u8
+          encode-f16 encode-bf16 encode-f64 encode-i8 encode-u8)
+
+  ;; ---- IEEE-754 Round-to-Nearest-Even Scalar Bit Encoders ----
+
+  ;; Encodes an IEEE-754 float (via binary32) to 16-bit binary16 (F16) bits with exact RNE rounding.
+  ;; Preserves +/-0, +/-Inf, NaN (quieted), subnormals, and normal overflow to +/-Inf.
+  (def f64->f16-bits ((x f64)) -> i64
+    (let* ((u (f64->f32-bits x))
+           (sign (fxand (fxshr u 16) 32768))
+           (exp (fxand (fxshr u 23) 255))
+           (mant (fxand u 8388607)))
+      (cond
+        ((fx= exp 255)
+         (if (fx= mant 0)
+           (fxor sign 31744)
+           (fxor sign (fxor 32256 (fxshr mant 13)))))
+        ((fx> exp 142) (fxor sign 31744))
+        ((fx>= exp 114)
+         (let* ((he (fx- exp 112))
+                (hm (fxshr mant 13))
+                (rounded (fxshr (fx+ mant (fx+ 4095 (fxand hm 1))) 13)))
+           (fxor sign (fx+ (fxshl he 10) rounded))))
+        ((fx>= exp 102)
+         ;; Handles exp in [102..113]: subnormals AND exp=113 (smallest normal, bit-exact with shift=13).
+         (let* ((sig (fxor mant 8388608))
+                (shift (fx- 126 exp))
+                (half-m1 (fx- (fxshl 1 (fx- shift 1)) 1))
+                (hm (fxshr sig shift))
+                (rounded (fxshr (fx+ sig (fx+ half-m1 (fxand hm 1))) shift)))
+           (fxor sign rounded)))
+        (t sign))))
+
+  ;; Encodes an IEEE-754 float (via binary32) to 16-bit bfloat16 (BF16) bits with exact RNE rounding.
+  (def f64->bf16-bits ((x f64)) -> i64
+    (let ((u (f64->f32-bits x)))
+      (if (fx> (fxand u 2147483647) 2139095040)
+        (fxor (fxshr u 16) 64)
+        (fxshr (fx+ u (fx+ 32767 (fxand (fxshr u 16) 1))) 16))))
+
+  ;; ---- Raw Little-Endian Payload Encoders ----
+
+  (def- push-u16-le ((sb !strbuf) (bits i64)) -> !strbuf
+    (strbuf-push-byte! (strbuf-push-byte! sb (fxand bits 255)) (fxand (fxshr bits 8) 255)))
+
+  (def- enc-f16-loop ((v f32-vec) (i i64) (n i64) (sb !strbuf)) -> str
+    (if (fx= i n)
+      (strbuf-to-str sb)
+      (enc-f16-loop v (fx+ i 1) n (push-u16-le sb (f64->f16-bits (f32-vec-ref v i))))))
+
+  ;; Encodes an f32-vec into raw little-endian IEEE-754 F16 bytes (2 bytes per element).
+  (def encode-f16-bytes ((v f32-vec)) -> str
+    (let ((n (f32-vec-len v)))
+      (enc-f16-loop v 0 n (strbuf-new n))))
+
+  (def- enc-bf16-loop ((v f32-vec) (i i64) (n i64) (sb !strbuf)) -> str
+    (if (fx= i n)
+      (strbuf-to-str sb)
+      (enc-bf16-loop v (fx+ i 1) n (push-u16-le sb (f64->bf16-bits (f32-vec-ref v i))))))
+
+  ;; Encodes an f32-vec into raw little-endian BF16 bytes (2 bytes per element).
+  (def encode-bf16-bytes ((v f32-vec)) -> str
+    (let ((n (f32-vec-len v)))
+      (enc-bf16-loop v 0 n (strbuf-new n))))
+
+  (def- enc-f64-loop ((v f64-vec) (i i64) (n i64) (sb !strbuf)) -> str
+    (if (fx= i n)
+      (strbuf-to-str sb)
+      (enc-f64-loop v (fx+ i 1) n (strbuf-push-f64! sb (f64-vec-ref v i)))))
+
+  ;; Encodes an f64-vec into raw little-endian IEEE-754 F64 bytes (8 bytes per element).
+  (def encode-f64-bytes ((v f64-vec)) -> str
+    (let ((n (f64-vec-len v)))
+      (enc-f64-loop v 0 n (strbuf-new n))))
+
+  (def- enc-i8-loop ((v i64-vec) (i i64) (n i64) (sb !strbuf)) -> str
+    (if (fx= i n)
+      (strbuf-to-str sb)
+      (let ((x (i64-vec-ref v i)))
+        (if (or (fx< x -128) (fx> x 127))
+          (error "safetensors: I8 element out of [-128, 127]" x)
+          (enc-i8-loop v (fx+ i 1) n (strbuf-push-byte! sb (fxand x 255)))))))
+
+  ;; Encodes an i64-vec into raw two's-complement I8 bytes (1 byte/elem); fails closed outside [-128, 127].
+  (def encode-i8-bytes ((v i64-vec)) -> str
+    (let ((n (i64-vec-len v)))
+      (enc-i8-loop v 0 n (strbuf-new n))))
+
+  (def- enc-u8-loop ((v u8-vec) (i i64) (n i64) (sb !strbuf)) -> str
+    (if (fx= i n)
+      (strbuf-to-str sb)
+      (enc-u8-loop v (fx+ i 1) n (strbuf-push-byte! sb (u8-vec-ref v i)))))
+
+  ;; Encodes a u8-vec into raw U8 bytes (1 byte per element).
+  (def encode-u8-bytes ((v u8-vec)) -> str
+    (let ((n (u8-vec-len v)))
+      (enc-u8-loop v 0 n (strbuf-new n))))
+
+  ;; ---- Complementary Payload Decoders (F64, I8, U8) ----
+
+  (def- check-payload-bounds ((raw str) (off i64) (n i64) (elem-w i64)) -> i64
+    (if (or (fx< off 0) (fx< n 0) (fx> off (len raw)) (fx> n (fx/ (fx- (len raw) off) elem-w)))
+      (error "safetensors: payload is shorter than its shape" off n)
+      n))
+
+  (def- dec-f64-loop ((raw str) (o i64) (i i64) (n i64) (out !f64-vec)) -> f64-vec
+    (if (fx= i n)
+      out
+      (dec-f64-loop raw (fx+ o 8) (fx+ i 1) n (f64-vec-set out i (bytes-f64-at raw o)))))
+
+  ;; Decodes `n` little-endian F64 values starting at byte offset `off` of `raw`.
+  (def decode-f64 ((raw str) (off i64) (n i64)) -> f64-vec
+    (let ((cnt (check-payload-bounds raw off n 8)))
+      (dec-f64-loop raw off 0 cnt (f64-vec-make cnt 0.0))))
+
+  (def- dec-i8-loop ((raw str) (off i64) (i i64) (n i64) (out !i64-vec)) -> i64-vec
+    (if (fx= i n)
+      out
+      (let ((b (byte raw (fx+ off i))))
+        (dec-i8-loop raw off (fx+ i 1) n (i64-vec-set out i (fx- (fxxor b 128) 128))))))
+
+  ;; Decodes `n` two's-complement I8 values into i64-vec starting at byte offset `off` of `raw`.
+  (def decode-i8 ((raw str) (off i64) (n i64)) -> i64-vec
+    (let ((cnt (check-payload-bounds raw off n 1)))
+      (dec-i8-loop raw off 0 cnt (i64-vec-make cnt 0))))
+
+  (def- dec-u8-loop ((raw str) (off i64) (i i64) (n i64) (out !u8-vec)) -> u8-vec
+    (if (fx= i n)
+      out
+      (dec-u8-loop raw off (fx+ i 1) n (u8-vec-set out i (byte raw (fx+ off i))))))
+
+  ;; Decodes `n` U8 values starting at byte offset `off` of `raw`.
+  (def decode-u8 ((raw str) (off i64) (n i64)) -> u8-vec
+    (let ((cnt (check-payload-bounds raw off n 1)))
+      (dec-u8-loop raw off 0 cnt (u8-vec-make cnt 0))))
+
+  ;; ---- Single-Tensor SafeTensors File Framing ----
+
+  (def- dims-product ((ds (list i64)) (acc i64)) -> i64
+    (cond
+      ((null ds) acc)
+      ((fx< (car ds) 0) (error "safetensors: negative dimension" (car ds)))
+      ((fx= (car ds) 0) (dims-product (cdr ds) 0))
+      ((fx> acc (fx/ 1125899906842624 (car ds))) (error "safetensors: shape is too large"))
+      (t (dims-product (cdr ds) (fx* acc (car ds))))))
+
+  (def- dims-text ((ds (list i64))) -> str
+    (cond
+      ((null ds) "")
+      ((null (cdr ds)) (str (car ds)))
+      (t (cat (str (car ds)) "," (dims-text (cdr ds))))))
+
+  (def- plain-name? ((s str) (i i64)) -> bool
+    (cond
+      ((fx= i (len s)) t)
+      ((or (fx< (byte s i) 32) (fx= (byte s i) 34) (fx= (byte s i) 92)) nil)
+      (t (plain-name? s (fx+ i 1)))))
+
+  (def- push-le64 ((sb !strbuf) (v i64) (k i64)) -> !strbuf
+    (if (fx= k 8)
+      sb
+      (push-le64 (strbuf-push-byte! sb (fxand (fxshr v (fx* k 8)) 255)) v (fx+ k 1))))
+
+  (def- frame-tensor ((name str) (dtype str) (dims (list i64)) (nelems i64) (payload str)) -> str
+    (if (or (equal name "__metadata__") (not (plain-name? name 0)) (not (fx= nelems (dims-product dims 1))))
+      (error "safetensors: name or shape is not valid" name)
+      (let* ((h (cat "{\"" name "\":{\"dtype\":\"" dtype "\",\"shape\":[" (dims-text dims)
+                     "],\"data_offsets\":[0," (str (len payload)) "]}}"))
+             (pad (fxand (fx- 8 (fxand (len h) 7)) 7))
+             (hlen (fx+ (len h) pad))
+             ((sb0 !strbuf) (push-le64 (strbuf-new hlen) hlen 0))
+             ((sb1 !strbuf) (strbuf-push-str! sb0 h))
+             ((sb2 !strbuf) (strbuf-push-slice! sb1 "       " 0 pad)))
+        (strbuf-to-str (strbuf-push-str! sb2 payload)))))
+
+  ;; Encodes a complete 8-byte aligned SafeTensors file holding one F16 tensor.
+  (def encode-tensor-f16 ((name str) (dims (list i64)) (v f32-vec)) -> str
+    (frame-tensor name "F16" dims (f32-vec-len v) (encode-f16-bytes v)))
+
+  ;; Encodes a complete 8-byte aligned SafeTensors file holding one BF16 tensor.
+  (def encode-tensor-bf16 ((name str) (dims (list i64)) (v f32-vec)) -> str
+    (frame-tensor name "BF16" dims (f32-vec-len v) (encode-bf16-bytes v)))
+
+  ;; Encodes a complete 8-byte aligned SafeTensors file holding one F64 tensor.
+  (def encode-tensor-f64 ((name str) (dims (list i64)) (v f64-vec)) -> str
+    (frame-tensor name "F64" dims (f64-vec-len v) (encode-f64-bytes v)))
+
+  ;; Encodes a complete 8-byte aligned SafeTensors file holding one I8 tensor.
+  (def encode-tensor-i8 ((name str) (dims (list i64)) (v i64-vec)) -> str
+    (frame-tensor name "I8" dims (i64-vec-len v) (encode-i8-bytes v)))
+
+  ;; Encodes a complete 8-byte aligned SafeTensors file holding one U8 tensor.
+  (def encode-tensor-u8 ((name str) (dims (list i64)) (v u8-vec)) -> str
+    (frame-tensor name "U8" dims (u8-vec-len v) (encode-u8-bytes v)))
+
+  ;; Concise aliases matching safetensors/encode-f32 naming convention.
+  (def encode-f16 ((name str) (dims (list i64)) (v f32-vec)) -> str (encode-tensor-f16 name dims v))
+  (def encode-bf16 ((name str) (dims (list i64)) (v f32-vec)) -> str (encode-tensor-bf16 name dims v))
+  (def encode-f64 ((name str) (dims (list i64)) (v f64-vec)) -> str (encode-tensor-f64 name dims v))
+  (def encode-i8 ((name str) (dims (list i64)) (v i64-vec)) -> str (encode-tensor-i8 name dims v))
+  (def encode-u8 ((name str) (dims (list i64)) (v u8-vec)) -> str (encode-tensor-u8 name dims v)))

@@ -1,0 +1,45 @@
+;;; lib/tokenizer/chat.aln -- Pure zero-import ChatML and Llama-3 chat template formatters.
+;;; Standalone leaf (--caps none --strict-types, zero imports).
+
+(module tokenizer.chat
+  (export apply-chat-template format-chat-single)
+
+  (def- fmt-chatml-loop ((msgs (list (tuple str str))) (sb !strbuf)) -> str
+    (if (null msgs)
+      (strbuf-to-str (strbuf-push-str! sb "<|im_start|>assistant\n"))
+      (let* ((m (car msgs))
+             (role (at m 0))
+             (content (at m 1))
+             ((sb1 !strbuf) (strbuf-push-str! sb "<|im_start|>"))
+             ((sb2 !strbuf) (strbuf-push-str! sb1 role))
+             ((sb3 !strbuf) (strbuf-push-str! sb2 "\n"))
+             ((sb4 !strbuf) (strbuf-push-str! sb3 content))
+             ((sb5 !strbuf) (strbuf-push-str! sb4 "<|im_end|>\n")))
+        (fmt-chatml-loop (cdr msgs) sb5))))
+
+  (def- fmt-llama3-loop ((msgs (list (tuple str str))) (sb !strbuf)) -> str
+    (if (null msgs)
+      (strbuf-to-str (strbuf-push-str! sb "<|start_header_id|>assistant<|end_header_id|>\n\n"))
+      (let* ((m (car msgs))
+             (role (at m 0))
+             (content (at m 1))
+             ((sb1 !strbuf) (strbuf-push-str! sb "<|start_header_id|>"))
+             ((sb2 !strbuf) (strbuf-push-str! sb1 role))
+             ((sb3 !strbuf) (strbuf-push-str! sb2 "<|end_header_id|>\n\n"))
+             ((sb4 !strbuf) (strbuf-push-str! sb3 content))
+             ((sb5 !strbuf) (strbuf-push-str! sb4 "<|eot_id|>")))
+        (fmt-llama3-loop (cdr msgs) sb5))))
+
+  ;; Formats (role, content) message pairs using "chatml" (SmolLM2/Qwen2.5) or "llama3".
+  (def apply-chat-template ((template str) (messages (list (tuple str str)))) -> str
+    (cond
+      ((equal template "chatml") (fmt-chatml-loop messages (strbuf-new 256)))
+      ((equal template "llama3")
+       (fmt-llama3-loop messages (strbuf-push-str! (strbuf-new 256) "<|begin_of_text|>")))
+      (t (error "tokenizer: unsupported chat template" template))))
+
+  ;; Convenience single-turn formatter; omits system block when system is empty.
+  (def format-chat-single ((template str) (system str) (user str)) -> str
+    (if (fx> (len system) 0)
+      (apply-chat-template template (list (vec "system" system) (vec "user" user)))
+      (apply-chat-template template (list (vec "user" user))))))

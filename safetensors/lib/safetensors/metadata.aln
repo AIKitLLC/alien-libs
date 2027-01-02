@@ -1,0 +1,281 @@
+;;; lib/safetensors/metadata.aln -- Safe __metadata__ reader, JSON-escaped encoder, and zero-copy tensor slice descriptor.
+;;; Pure standalone zero-import leaf (--caps none --strict-types).
+
+(module safetensors.metadata
+  (export MetaPair make-MetaPair MetaPair-key MetaPair-val
+          TensorSlice make-TensorSlice TensorSlice-begin TensorSlice-end TensorSlice-nbytes
+          json-escape-str parse-metadata get-metadata-value has-metadata-key?
+          encode-with-metadata slice-tensor-bytes)
+
+  ;; One decoded __metadata__ string key/value pair.
+  (struct MetaPair (key str) (val str))
+
+  ;; Zero-copy absolute byte-range descriptor for a tensor element sub-slice.
+  (struct TensorSlice (begin i64) (end i64) (nbytes i64))
+
+  ;; ---- Strict JSON Escaping ----
+
+  (def- escape-loop ((s str) (i i64) (n i64) (sb !strbuf)) -> str
+    (if (fx= i n)
+      (strbuf-to-str sb)
+      (let ((c (byte s i)))
+        (cond
+          ((fx= c 34) (escape-loop s (fx+ i 1) n (strbuf-push-str! sb "\\\"")))
+          ((fx= c 92) (escape-loop s (fx+ i 1) n (strbuf-push-str! sb "\\\\")))
+          ((fx= c 10) (escape-loop s (fx+ i 1) n (strbuf-push-str! sb "\\n")))
+          ((fx= c 9) (escape-loop s (fx+ i 1) n (strbuf-push-str! sb "\\t")))
+          ((fx= c 13) (escape-loop s (fx+ i 1) n (strbuf-push-str! sb "\\r")))
+          ((fx= c 8) (escape-loop s (fx+ i 1) n (strbuf-push-str! sb "\\b")))
+          ((fx= c 12) (escape-loop s (fx+ i 1) n (strbuf-push-str! sb "\\f")))
+          ((fx< c 32) (error "safetensors: unsupported control byte in JSON string" c))
+          (t (escape-loop s (fx+ i 1) n (strbuf-push-byte! sb c)))))))
+
+  ;; JSON-escapes string contents (without surrounding quotes); fails closed on unsupported control bytes.
+  (def json-escape-str ((s str)) -> str
+    (let ((n (len s)))
+      (escape-loop s 0 n (strbuf-new n))))
+
+  ;; ---- Strict Header __metadata__ Reader ----
+
+  (def- bad ((what str) (i i64)) -> i64
+    (error (cat "safetensors: expected " what " at header byte") i))
+
+  (def- ws ((s str) (i i64)) -> i64
+    (if (and (fx< i (len s)) (or (fx= (byte s i) 32) (fx= (byte s i) 10) (fx= (byte s i) 13) (fx= (byte s i) 9)))
+      (ws s (fx+ i 1))
+      i))
+
+  (def- peek ((s str) (i i64)) -> i64
+    (if (fx< i (len s)) (byte s i) -1))
+
+  (def- eat ((s str) (i i64) (c i64) (what str)) -> i64
+    (let ((j (ws s i)))
+      (if (fx= (peek s j) c) (ws s (fx+ j 1)) (bad what j))))
+
+  (def- unescape-byte ((c i64)) -> i64
+    (cond
+      ((or (fx= c 34) (fx= c 92) (fx= c 47)) c)
+      ((fx= c 110) 10)
+      ((fx= c 116) 9)
+      ((fx= c 114) 13)
+      ((fx= c 98) 8)
+      ((fx= c 102) 12)
+      (t -1)))
+
+  (def- str-loop ((s str) (i i64) (sb !strbuf)) -> (pair str i64)
+    (let ((c (peek s i)))
+      (cond
+        ((fx= c 34) (cons (strbuf-to-str sb) (ws s (fx+ i 1))))
+        ((fx< c 32) (cons "" (bad "a closed string" i)))
+        ((fx= c 92)
+         (let ((e (unescape-byte (peek s (fx+ i 1)))))
+           (if (fx= e -1) (cons "" (bad "a simple escape" i)) (str-loop s (fx+ i 2) (strbuf-push-byte! sb e)))))
+        (t (str-loop s (fx+ i 1) (strbuf-push-byte! sb c))))))
+
+  (def- p-str ((s str) (i i64)) -> (pair str i64)
+    (let ((j (ws s i)))
+      (if (fx= (peek s j) 34) (str-loop s (fx+ j 1) (strbuf-new 32)) (cons "" (bad "a string" j)))))
+
+  (def- digit? ((c i64)) -> bool (and (fx>= c 48) (fx<= c 57)))
+
+  (def- skip-int ((s str) (i i64)) -> i64
+    (if (digit? (peek s i)) (skip-int s (fx+ i 1)) (ws s i)))
+
+  (def- skip-ints-loop ((s str) (i i64)) -> i64
+    (let* ((j (ws s i))
+           (k (if (digit? (peek s j)) (skip-int s j) (bad "an integer" j))))
+      (if (fx= (peek s k) 44)
+        (skip-ints-loop s (fx+ k 1))
+        (eat s k 93 "]"))))
+
+  (def- skip-ints ((s str) (i i64)) -> i64
+    (let ((j (eat s i 91 "[")))
+      (if (fx= (peek s j) 93) (ws s (fx+ j 1)) (skip-ints-loop s j))))
+
+  (def- skip-tensor-fields ((s str) (i i64)) -> i64
+    (let* ((k (p-str s i))
+           (v (eat s (cdr k) 58 ":"))
+           (c (peek s v))
+           (nxt (cond
+                  ((fx= c 34) (cdr (p-str s v)))
+                  ((fx= c 91) (skip-ints s v))
+                  (t (bad "a tensor field value" v)))))
+      (if (fx= (peek s nxt) 44)
+        (skip-tensor-fields s (fx+ nxt 1))
+        (eat s nxt 125 "}"))))
+
+  (def- parse-meta-entries ((s str) (i i64) (seen (!map str i64)) (acc (list MetaPair))) -> (pair (list MetaPair) i64)
+    (let* ((k (p-str s i))
+           (key (car k))
+           (v (p-str s (eat s (cdr k) 58 ":")))
+           (j (cdr v)))
+      (if (has seen key)
+        (error "safetensors: duplicate metadata key" key)
+        (let ((acc1 (cons (make-MetaPair key (car v)) acc))
+              ((seen1 (!map str i64)) (put seen key 1)))
+          (if (fx= (peek s j) 44)
+            (parse-meta-entries s (fx+ j 1) seen1 acc1)
+            (cons (reverse acc1) (eat s j 125 "}")))))))
+
+  (def- parse-meta-val ((s str) (i i64)) -> (pair (list MetaPair) i64)
+    (if (string-eq-at s i "null")
+      (cons nil (ws s (fx+ i 4)))
+      (let ((j (eat s i 123 "{")))
+        (if (fx= (peek s j) 125)
+          (cons nil (ws s (fx+ j 1)))
+          (let (((m0 (!map str i64)) (map)))
+            (parse-meta-entries s j m0 nil))))))
+
+  (def- top-loop ((s str) (i i64) (has-meta bool) (meta (list MetaPair))) -> (pair (list MetaPair) i64)
+    (let* ((k (p-str s i))
+           (v (eat s (cdr k) 58 ":"))
+           (is-meta (equal (car k) "__metadata__")))
+      (if is-meta
+        (if has-meta
+          (error "safetensors: duplicate __metadata__")
+          (let* ((mp (parse-meta-val s v))
+                 (j (cdr mp)))
+            (if (fx= (peek s j) 44)
+              (top-loop s (fx+ j 1) t (car mp))
+              (cons (car mp) (eat s j 125 "}")))))
+        (let* ((j0 (eat s v 123 "{"))
+               (j (if (fx= (peek s j0) 125) (ws s (fx+ j0 1)) (skip-tensor-fields s j0))))
+          (if (fx= (peek s j) 44)
+            (top-loop s (fx+ j 1) has-meta meta)
+            (cons meta (eat s j 125 "}")))))))
+
+  (def- list-to-vec ((xs (list MetaPair)) (i i64) (out (!vec MetaPair))) -> (vec MetaPair)
+    (if (null xs)
+      out
+      (list-to-vec (cdr xs) (fx+ i 1) (vec-set out i (car xs)))))
+
+  ;; Parses all string-to-string entries under "__metadata__" from a SafeTensors JSON header.
+  ;; Returns empty vec when __metadata__ is absent, null, or {}.
+  (def parse-metadata ((header str)) -> (vec MetaPair)
+    (let ((i (eat header 0 123 "{")))
+      (if (fx= (peek header i) 125)
+        (if (fx= (ws header (fx+ i 1)) (len header))
+          (vec)
+          (error "safetensors: text after the header object" i))
+        (let ((p (top-loop header i nil nil)))
+          (if (fx= (cdr p) (len header))
+            (let ((ms (car p)))
+              (if (null ms) (vec) (list-to-vec ms 0 (vec-make (len ms) (car ms)))))
+            (error "safetensors: text after the header object" (cdr p)))))))
+
+  (def- find-meta-loop ((ms (vec MetaPair)) (key str) (i i64) (n i64)) -> i64
+    (cond
+      ((fx= i n) -1)
+      ((equal (MetaPair-key (at ms i)) key) i)
+      (t (find-meta-loop ms key (fx+ i 1) n))))
+
+  ;; Returns the unescaped value of `key` inside "__metadata__", or `default` if absent.
+  (def get-metadata-value ((header str) (key str) (default str)) -> str
+    (let* ((ms (parse-metadata header))
+           (idx (find-meta-loop ms key 0 (len ms))))
+      (if (fx< idx 0) default (MetaPair-val (at ms idx)))))
+
+  ;; True iff `key` is present inside "__metadata__".
+  (def has-metadata-key? ((header str) (key str)) -> bool
+    (let ((ms (parse-metadata header)))
+      (fx>= (find-meta-loop ms key 0 (len ms)) 0)))
+
+  ;; ---- JSON-Escaped Single-Tensor Encoder with __metadata__ ----
+
+  (def- dtype-bytes ((d str)) -> i64
+    (cond
+      ((or (equal d "F64") (equal d "I64") (equal d "U64")) 8)
+      ((or (equal d "F32") (equal d "I32") (equal d "U32")) 4)
+      ((or (equal d "F16") (equal d "BF16") (equal d "I16") (equal d "U16")) 2)
+      ((or (equal d "I8") (equal d "U8") (equal d "BOOL")) 1)
+      (t 0)))
+
+  (def- dims-product ((ds (list i64)) (acc i64)) -> i64
+    (cond
+      ((null ds) acc)
+      ((fx< (car ds) 0) (error "safetensors: negative dimension" (car ds)))
+      ((fx= (car ds) 0) (dims-product (cdr ds) 0))
+      ((fx> acc (fx/ 1125899906842624 (car ds))) (error "safetensors: shape is too large"))
+      (t (dims-product (cdr ds) (fx* acc (car ds))))))
+
+  (def- dims-text ((ds (list i64))) -> str
+    (cond
+      ((null ds) "")
+      ((null (cdr ds)) (str (car ds)))
+      (t (cat (str (car ds)) "," (dims-text (cdr ds))))))
+
+  (def- push-le64 ((sb !strbuf) (v i64) (k i64)) -> !strbuf
+    (if (fx= k 8)
+      sb
+      (push-le64 (strbuf-push-byte! sb (fxand (fxshr v (fx* k 8)) 255)) v (fx+ k 1))))
+
+  (def- meta-json-loop ((ms (list MetaPair)) (seen (!map str i64)) (first bool) (sb !strbuf)) -> str
+    (if (null ms)
+      (strbuf-to-str (strbuf-push-byte! sb 125))
+      (let* ((p (car ms))
+             (k (MetaPair-key p))
+             (v (MetaPair-val p)))
+        (if (has seen k)
+          (error "safetensors: duplicate metadata key" k)
+          (let* (((s1 !strbuf) (if first sb (strbuf-push-byte! sb 44)))
+                 ((s2 !strbuf) (strbuf-push-byte! s1 34))
+                 ((s3 !strbuf) (strbuf-push-str! s2 (json-escape-str k)))
+                 ((s4 !strbuf) (strbuf-push-str! s3 "\":\""))
+                 ((s5 !strbuf) (strbuf-push-str! s4 (json-escape-str v)))
+                 ((s6 !strbuf) (strbuf-push-byte! s5 34)))
+            (meta-json-loop (cdr ms) (put seen k 1) nil s6))))))
+
+  ;; Encodes an 8-byte aligned SafeTensors file for one tensor plus JSON-escaped "__metadata__".
+  ;; Fails closed on invalid dtype, shape/payload mismatch, duplicate metadata keys, or __metadata__ tensor name.
+  (def encode-with-metadata ((name str) (dtype str) (dims (list i64))
+                             (payload str) (meta (list MetaPair))) -> str
+    (let ((w (dtype-bytes dtype))
+          (nbytes (len payload)))
+      (cond
+        ((equal name "__metadata__")
+         (error "safetensors: tensor name cannot be __metadata__" name))
+        ((fx= w 0)
+         (error "safetensors: unknown dtype" dtype))
+        ((not (fx= nbytes (fx* w (dims-product dims 1))))
+         (error "safetensors: payload length does not match shape and dtype" nbytes))
+        (t
+         (let* ((ename (json-escape-str name))
+                (meta-prefix (if (null meta)
+                               ""
+                               (let (((m0 (!map str i64)) (map)))
+                                 (cat "\"__metadata__\":" (meta-json-loop meta m0 t (strbuf-push-byte! (strbuf-new 64) 123)) ","))))
+                (h (cat "{" meta-prefix "\"" ename "\":{\"dtype\":\"" dtype "\",\"shape\":[" (dims-text dims)
+                        "],\"data_offsets\":[0," (str nbytes) "]}}"))
+                (pad (fxand (fx- 8 (fxand (len h) 7)) 7))
+                (hlen (fx+ (len h) pad))
+                ((sb0 !strbuf) (push-le64 (strbuf-new hlen) hlen 0))
+                ((sb1 !strbuf) (strbuf-push-str! sb0 h))
+                ((sb2 !strbuf) (strbuf-push-slice! sb1 "       " 0 pad)))
+           (strbuf-to-str (strbuf-push-str! sb2 payload)))))))
+
+  ;; ---- Strict Zero-Copy Tensor View Slice Descriptor ----
+
+  ;; Computes exact absolute file byte bounds [begin, end) for element slice [start-elem, start-elem + count-elems)
+  ;; inside a tensor occupying [tensor-begin, tensor-end) of a file of `file-size` bytes.
+  ;; Zero-copy: allocates only a 3-field TensorSlice descriptor and fails closed on any out-of-bounds or misaligned input.
+  (def slice-tensor-bytes ((tensor-begin i64) (tensor-end i64) (elem-bytes i64)
+                           (start-elem i64) (count-elems i64) (file-size i64)) -> TensorSlice
+    (cond
+      ((or (fx<= elem-bytes 0) (fx< file-size 0))
+       (error "safetensors: invalid elem-bytes or file-size" elem-bytes file-size))
+      ((or (fx< tensor-begin 0) (fx< tensor-end tensor-begin) (fx> tensor-end file-size))
+       (error "safetensors: tensor range outside file" tensor-begin tensor-end))
+      ((or (fx< start-elem 0) (fx< count-elems 0))
+       (error "safetensors: negative slice index or count" start-elem count-elems))
+      (t
+       (let* ((span (fx- tensor-end tensor-begin))
+              (total-elems (fx/ span elem-bytes)))
+         (cond
+           ((not (fx= (fx* total-elems elem-bytes) span))
+            (error "safetensors: tensor byte span not aligned to elem-bytes" span elem-bytes))
+           ((or (fx> start-elem total-elems) (fx> count-elems (fx- total-elems start-elem)))
+            (error "safetensors: slice exceeds tensor elements" start-elem count-elems))
+           (t
+            (let* ((sb (fx+ tensor-begin (fx* start-elem elem-bytes)))
+                   (nb (fx* count-elems elem-bytes)))
+              (make-TensorSlice sb (fx+ sb nb) nb)))))))))

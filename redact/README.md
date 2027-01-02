@@ -19,11 +19,14 @@ result is clean.
 
 | Module | Covers | Main exports |
 |---|---|---|
-| `redact` | Single pass over the four modules below | `redact-secrets` `redact-telemetry` |
+| `redact` | Single pass + span scanner + streaming redactor over the leaves below | `redact-secrets` `redact-telemetry` `redact-find-spans` `redact-find-spans-with-entropy` `stream-redact-new` `stream-redact-chunk` `stream-redact-flush` |
 | `redact.pan_luhn` | Payment card numbers, ISO/IEC 7812-1 check digit | `luhn-valid?` `luhn-check-digit` `pan-end` |
 | `redact.ip_text` | IPv4 dotted quad, IPv6 text (RFC 4291) | `ipv4-valid?` `ipv6-valid?` `ip-local?` `ip-end` |
 | `redact.pii_scan` | Email, phone (E.164, Vietnam, North America), Vietnamese citizen ID, US SSN, home paths | `email-end` `phone-end` `national-id-end` `home-path-end` |
 | `redact.secret_scan` | Vendor tokens, JWT, PEM private keys, Bearer, URL passwords, key/value secrets in text and JSON | `secret-span` `span-start` `span-end` `span-kind` |
+| `redact.spans` | Structured non-destructive span records, policy filters, overlap merge, mask apply & audit JSON | `RedactSpan` `span-kind-name` `span-kind-mask` `spans-merge-overlaps` `spans-filter-kind` `spans-apply` `spans-apply-mask` `spans-to-json` |
+| `redact.entropy` | Shannon entropy scorer & gitleaks-style high-entropy hex/base64 secret detector with allowlist | `shannon-entropy-x1000` `shannon-entropy-slice-x1000` `entropy-charset-kind` `entropy-allowlisted?` `entropy-secret-end` `high-entropy-secret?` |
+| `redact.stream` | Bounded overlap carry window state machine preventing cross-chunk secret/PII boundary leaks | `StreamState` `StreamStep` `stream-new` `stream-prepare` `stream-safe-cut` `stream-adjust-cut` `stream-take-carry` |
 
 The four `redact.*` modules import nothing. A matcher such as `(email-end s i)` returns the end offset of a match that
 starts exactly at `i`, or `-1`.

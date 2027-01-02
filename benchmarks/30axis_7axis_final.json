@@ -1,0 +1,6445 @@
+{
+  "schemaVersion": "1.0.0",
+  "phase": "final",
+  "metadata": {
+    "timestamp": "2027-01-02T04:26:15.955Z",
+    "repo": "AIKitLLC/alien-libs",
+    "gitSha": "bb8f5a315af9",
+    "alienVersion": "alien v0.1.2",
+    "nodeVersion": "v26.15.1",
+    "bareNodeColdMs": 72.738,
+    "bareNodeRssMb": 50.83,
+    "host": {
+      "platform": "darwin",
+      "release": "27.3.0",
+      "arch": "arm64",
+      "cpus": 18,
+      "cpuModel": "Apple M5 Pro",
+      "ramGib": 48
+    },
+    "pitSourceProvided": true
+  },
+  "rubric": {
+    "structure": "6 Levels x 5 Axes = 30 Weighted Axes (10,000 bps = 1.0000)",
+    "sevenAxes": [
+      "WHY",
+      "GOALS",
+      "RULES",
+      "GATES",
+      "ARCH",
+      "SEC",
+      "PERF"
+    ],
+    "levels": [
+      {
+        "id": "L1",
+        "name": "Architecture, Purity & Zero-Dep Footprint",
+        "weightBps": 1600,
+        "sevenAxis": [
+          "ARCH",
+          "RULES"
+        ],
+        "axes": [
+          {
+            "id": "A1.1",
+            "name": "Direct Runtime Dependencies",
+            "weightBps": 320,
+            "sevenAxis": [
+              "ARCH",
+              "RULES"
+            ]
+          },
+          {
+            "id": "A1.2",
+            "name": "Install / Compiled Artifact Footprint (KB)",
+            "weightBps": 320,
+            "sevenAxis": [
+              "ARCH",
+              "RULES"
+            ]
+          },
+          {
+            "id": "A1.3",
+            "name": "Wire / Tarball Distribution Size (KB)",
+            "weightBps": 320,
+            "sevenAxis": [
+              "PERF",
+              "ARCH"
+            ]
+          },
+          {
+            "id": "A1.4",
+            "name": "Static Capability Isolation & Strict Typing",
+            "weightBps": 320,
+            "sevenAxis": [
+              "ARCH",
+              "RULES"
+            ]
+          },
+          {
+            "id": "A1.5",
+            "name": "Self-Contained Composability & Leaf Isolation",
+            "weightBps": 320,
+            "sevenAxis": [
+              "ARCH",
+              "WHY"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "L2",
+        "name": "Cold-Start Latency & Hot-Path Throughput",
+        "weightBps": 1800,
+        "sevenAxis": [
+          "PERF",
+          "GOALS"
+        ],
+        "axes": [
+          {
+            "id": "A2.1",
+            "name": "Cold Startup + First-Op Latency (ms, 7-run median)",
+            "weightBps": 360,
+            "sevenAxis": [
+              "PERF",
+              "GOALS"
+            ]
+          },
+          {
+            "id": "A2.2",
+            "name": "Cold Startup Tail Latency P95 (ms)",
+            "weightBps": 360,
+            "sevenAxis": [
+              "PERF",
+              "ARCH"
+            ]
+          },
+          {
+            "id": "A2.3",
+            "name": "Hot-Path Mean Latency (us/op, domain workload)",
+            "weightBps": 360,
+            "sevenAxis": [
+              "PERF",
+              "GOALS"
+            ]
+          },
+          {
+            "id": "A2.4",
+            "name": "Sustained Domain Throughput (ops/sec)",
+            "weightBps": 360,
+            "sevenAxis": [
+              "PERF",
+              "GOALS"
+            ]
+          },
+          {
+            "id": "A2.5",
+            "name": "Zero-Warmup Native Readiness & Build/Load Cost",
+            "weightBps": 360,
+            "sevenAxis": [
+              "PERF",
+              "GOALS"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "L3",
+        "name": "Memory Footprint, Constrained-GC & Allocation Discipline",
+        "weightBps": 1600,
+        "sevenAxis": [
+          "PERF",
+          "ARCH"
+        ],
+        "axes": [
+          {
+            "id": "A3.1",
+            "name": "Peak Resident Set Size RSS (MB, default GC)",
+            "weightBps": 320,
+            "sevenAxis": [
+              "PERF",
+              "ARCH"
+            ]
+          },
+          {
+            "id": "A3.2",
+            "name": "Constrained-GC Survival & RSS (64KiB Alien / 64MiB Node)",
+            "weightBps": 320,
+            "sevenAxis": [
+              "PERF",
+              "ARCH"
+            ]
+          },
+          {
+            "id": "A3.3",
+            "name": "Constrained-GC Throughput Retention (%)",
+            "weightBps": 320,
+            "sevenAxis": [
+              "PERF",
+              "SEC"
+            ]
+          },
+          {
+            "id": "A3.4",
+            "name": "Steady-State 10x Workload RSS Stability (Delta MB)",
+            "weightBps": 320,
+            "sevenAxis": [
+              "PERF",
+              "ARCH"
+            ]
+          },
+          {
+            "id": "A3.5",
+            "name": "Data Representation & Unboxed Allocation Efficiency",
+            "weightBps": 320,
+            "sevenAxis": [
+              "PERF",
+              "ARCH"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "L4",
+        "name": "Empirical Ground-Truth Domain Accuracy",
+        "weightBps": 2200,
+        "sevenAxis": [
+          "GOALS",
+          "WHY"
+        ],
+        "axes": [
+          {
+            "id": "A4.1",
+            "name": "Primary Ground-Truth Oracle Accuracy (%)",
+            "weightBps": 440,
+            "sevenAxis": [
+              "GOALS",
+              "WHY"
+            ]
+          },
+          {
+            "id": "A4.2",
+            "name": "Boundary, Edge-Case & Numerical Precision (%)",
+            "weightBps": 440,
+            "sevenAxis": [
+              "GOALS",
+              "WHY"
+            ]
+          },
+          {
+            "id": "A4.3",
+            "name": "Negative-Control & Fail-Closed Rejection (%)",
+            "weightBps": 440,
+            "sevenAxis": [
+              "GOALS",
+              "SEC"
+            ]
+          },
+          {
+            "id": "A4.4",
+            "name": "Determinism & Cross-GC Bitwise Repeatability",
+            "weightBps": 440,
+            "sevenAxis": [
+              "GOALS",
+              "WHY"
+            ]
+          },
+          {
+            "id": "A4.5",
+            "name": "Domain Feature Completeness vs Spec (%)",
+            "weightBps": 440,
+            "sevenAxis": [
+              "GOALS",
+              "WHY"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "L5",
+        "name": "Security, Capability Safety & Hostile-Input Resilience",
+        "weightBps": 1600,
+        "sevenAxis": [
+          "SEC",
+          "RULES"
+        ],
+        "axes": [
+          {
+            "id": "A5.1",
+            "name": "Compile-Time Capability Sandbox (--caps none)",
+            "weightBps": 320,
+            "sevenAxis": [
+              "SEC",
+              "RULES"
+            ]
+          },
+          {
+            "id": "A5.2",
+            "name": "Hostile, Malformed & Adversarial Input Survival (%)",
+            "weightBps": 320,
+            "sevenAxis": [
+              "SEC",
+              "RULES"
+            ]
+          },
+          {
+            "id": "A5.3",
+            "name": "Immutability & Shared-State Isolation",
+            "weightBps": 320,
+            "sevenAxis": [
+              "SEC",
+              "RULES"
+            ]
+          },
+          {
+            "id": "A5.4",
+            "name": "Supply-Chain Hygiene (0 Scripts, 0 Transitive Deps, 0 Leaks)",
+            "weightBps": 320,
+            "sevenAxis": [
+              "SEC",
+              "RULES"
+            ]
+          },
+          {
+            "id": "A5.5",
+            "name": "Overflow, Bounds & Resource Exhaustion Guards",
+            "weightBps": 320,
+            "sevenAxis": [
+              "SEC",
+              "GATES"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "L6",
+        "name": "Verification Gates, Mutation Testing & Governance",
+        "weightBps": 1200,
+        "sevenAxis": [
+          "GATES",
+          "RULES",
+          "WHY"
+        ],
+        "axes": [
+          {
+            "id": "A6.1",
+            "name": "Dual-License & Package Manifest Hygiene",
+            "weightBps": 240,
+            "sevenAxis": [
+              "GATES",
+              "RULES"
+            ]
+          },
+          {
+            "id": "A6.2",
+            "name": "Reproducible Offline Build & Dual-GC Test Suite",
+            "weightBps": 240,
+            "sevenAxis": [
+              "GATES",
+              "WHY"
+            ]
+          },
+          {
+            "id": "A6.3",
+            "name": "Formatter & Zero-Pragma Static Gate Hygiene",
+            "weightBps": 240,
+            "sevenAxis": [
+              "GATES",
+              "RULES"
+            ]
+          },
+          {
+            "id": "A6.4",
+            "name": "PIT Mutation Testing Score & Stability Gate",
+            "weightBps": 240,
+            "sevenAxis": [
+              "GATES",
+              "RULES"
+            ]
+          },
+          {
+            "id": "A6.5",
+            "name": "Test Coverage Depth, Golden Vectors & Ecosystem Maturity",
+            "weightBps": 240,
+            "sevenAxis": [
+              "GATES",
+              "WHY"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "summary": {
+    "alienPackagesCount": 19,
+    "competitorsCount": 10,
+    "alienSuiteMean": 98.57,
+    "alienPaired10Mean": 98.69,
+    "competitors10Mean": 73.03,
+    "deltaVsCompetitorsAll": 25.54,
+    "deltaVsCompetitorsPaired10": 25.66,
+    "baselineSuiteMean": 96,
+    "suiteDeltaFromBaseline": 2.57
+  },
+  "targets": [
+    {
+      "id": "bitwriter",
+      "kind": "AIKitLLC",
+      "runtime": "Alien v0.1.1 (-O2 AArch64)",
+      "domain": "bitwriter",
+      "owner": "@alien-opt-b",
+      "pr": "PR #2",
+      "competitorPeer": "bit-buffer",
+      "version": "0.1.0",
+      "composite": 99.52,
+      "grade": "S",
+      "rawTotal": 2979.9,
+      "levelMeans": {
+        "L1": 100,
+        "L2": 100,
+        "L3": 100,
+        "L4": 100,
+        "L5": 100,
+        "L6": 96
+      },
+      "sevenAxis": {
+        "WHY": 98.1,
+        "GOALS": 100,
+        "RULES": 100,
+        "GATES": 96.8,
+        "ARCH": 100,
+        "SEC": 100,
+        "PERF": 100
+      },
+      "summaryMetrics": {
+        "wireKb": 9.97,
+        "artifactKb": 101.4,
+        "binaryKb": 98.54,
+        "libLoc": 66,
+        "testLoc": 171,
+        "directDeps": 0,
+        "coldMs": 3.8,
+        "coldP95Ms": 4.39,
+        "hotUs": 0.0712,
+        "opsPerSec": 14054813.8,
+        "rssMb": 1.72,
+        "gc64kOk": true,
+        "gc64kRssMb": 1.72,
+        "gc64kRetPct": 100,
+        "rssDelta10xMb": 0,
+        "accPrimaryPct": 100,
+        "accEdgePct": 100,
+        "accNegativePct": 100,
+        "accHostilePct": 100,
+        "fmtClean": true,
+        "pragmas": 0,
+        "pitBps": 10000,
+        "pitSurvived": 0,
+        "pitUnviable": 0,
+        "pitTotal": 60
+      },
+      "accuracyMisses": [],
+      "axes": {
+        "A1.1": {
+          "score": 100,
+          "value": "0 direct external runtime deps",
+          "type": "live-measured"
+        },
+        "A1.2": {
+          "score": 99.9,
+          "value": "98.54 KB -O2 bin + 2.9 KB src (66 LOC)",
+          "type": "live-measured"
+        },
+        "A1.3": {
+          "score": 100,
+          "value": "9.97 KB gzipped package tarball",
+          "type": "live-measured"
+        },
+        "A1.4": {
+          "score": 100,
+          "value": "--caps none --strict-types PASS",
+          "type": "live-measured"
+        },
+        "A1.5": {
+          "score": 100,
+          "value": "0 imports (standalone pure leaf)",
+          "type": "live-measured"
+        },
+        "A2.1": {
+          "score": 100,
+          "value": "3.8 ms median (7 fresh procs); 1st op 0.002 ms",
+          "type": "live-measured"
+        },
+        "A2.2": {
+          "score": 100,
+          "value": "4.39 ms p95",
+          "type": "live-measured"
+        },
+        "A2.3": {
+          "score": 100,
+          "value": "0.0712 us/op",
+          "type": "live-measured"
+        },
+        "A2.4": {
+          "score": 100,
+          "value": "14,054,814 ops/s",
+          "type": "live-measured"
+        },
+        "A2.5": {
+          "score": 100,
+          "value": "AOT native AArch64 -O2 (157.6 ms compile, 0 JIT warmup)",
+          "type": "live-measured"
+        },
+        "A3.1": {
+          "score": 100,
+          "value": "1.72 MB peak RSS (default GC)",
+          "type": "live-measured"
+        },
+        "A3.2": {
+          "score": 100,
+          "value": "PASS @ --gc-size 65536 (1.72 MB RSS)",
+          "type": "live-measured"
+        },
+        "A3.3": {
+          "score": 100,
+          "value": "100.0% throughput retained (14,064,698 vs 14,054,814 ops/s)",
+          "type": "live-measured"
+        },
+        "A3.4": {
+          "score": 100,
+          "value": "+0 MB delta at 10x workload",
+          "type": "live-measured"
+        },
+        "A3.5": {
+          "score": 100,
+          "value": "Unboxed native vectors/fixnums; 64KiB retention 100%",
+          "type": "live-measured"
+        },
+        "A4.1": {
+          "score": 100,
+          "value": "5/5 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.2": {
+          "score": 100,
+          "value": "3/3 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.3": {
+          "score": 100,
+          "value": "2/2 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.4": {
+          "score": 100,
+          "value": "Bit-identical across 7 default + 3 gc-64KiB runs",
+          "type": "live-measured"
+        },
+        "A4.5": {
+          "score": 100,
+          "value": "100% domain spec coverage",
+          "type": "static-audited"
+        },
+        "A5.1": {
+          "score": 100,
+          "value": "Static --caps none enforced (0 FS/net/env)",
+          "type": "live-measured"
+        },
+        "A5.2": {
+          "score": 100,
+          "value": "1/1 (100.0%)",
+          "type": "live-measured"
+        },
+        "A5.3": {
+          "score": 100,
+          "value": "Pure immutable values & linear !vec ownership (0 global mutable state)",
+          "type": "static-audited"
+        },
+        "A5.4": {
+          "score": 100,
+          "value": "0 scripts, 0 ext deps, 0 host leaks",
+          "type": "live-measured"
+        },
+        "A5.5": {
+          "score": 100,
+          "value": "Live bounds/overflow/NaN guards: neg=100% hostile=100%",
+          "type": "live-measured"
+        },
+        "A6.1": {
+          "score": 100,
+          "value": "MIT OR Apache-2.0, alien.sexp, Makefile, README",
+          "type": "static-audited"
+        },
+        "A6.2": {
+          "score": 100,
+          "value": "CI SHA-256 pinned; own tests default=PASS, gc64k=PASS",
+          "type": "live-measured"
+        },
+        "A6.3": {
+          "score": 100,
+          "value": "alien-fmt=clean, pragmas=0",
+          "type": "live-measured"
+        },
+        "A6.4": {
+          "score": 100,
+          "value": "100.00% (60/60, surv=0, unv=0, K=2)",
+          "type": "live-measured"
+        },
+        "A6.5": {
+          "score": 80,
+          "value": "test/lib LOC=171/66 (2.59x); v0.1.0 pre-ecosystem",
+          "type": "static-audited"
+        }
+      },
+      "rank": 1
+    },
+    {
+      "id": "easing",
+      "kind": "AIKitLLC",
+      "runtime": "Alien v0.1.1 (-O2 AArch64)",
+      "domain": "easing",
+      "owner": "@alien-opt-b",
+      "pr": "PR #2",
+      "competitorPeer": "bezier-easing",
+      "version": "0.1.0",
+      "composite": 99.38,
+      "grade": "S",
+      "rawTotal": 2974,
+      "levelMeans": {
+        "L1": 100,
+        "L2": 100,
+        "L3": 100,
+        "L4": 100,
+        "L5": 100,
+        "L6": 94.8
+      },
+      "sevenAxis": {
+        "WHY": 97.6,
+        "GOALS": 100,
+        "RULES": 100,
+        "GATES": 95.9,
+        "ARCH": 100,
+        "SEC": 100,
+        "PERF": 100
+      },
+      "summaryMetrics": {
+        "wireKb": 7.75,
+        "artifactKb": 84.2,
+        "binaryKb": 82.37,
+        "libLoc": 44,
+        "testLoc": 53,
+        "directDeps": 0,
+        "coldMs": 3.315,
+        "coldP95Ms": 3.515,
+        "hotUs": 0.0008,
+        "opsPerSec": 1272264631,
+        "rssMb": 1.69,
+        "gc64kOk": true,
+        "gc64kRssMb": 1.69,
+        "gc64kRetPct": 100,
+        "rssDelta10xMb": 0,
+        "accPrimaryPct": 100,
+        "accEdgePct": 100,
+        "accNegativePct": 100,
+        "accHostilePct": 100,
+        "fmtClean": true,
+        "pragmas": 0,
+        "pitBps": 10000,
+        "pitSurvived": 0,
+        "pitUnviable": 0,
+        "pitTotal": 51
+      },
+      "accuracyMisses": [],
+      "axes": {
+        "A1.1": {
+          "score": 100,
+          "value": "0 direct external runtime deps",
+          "type": "live-measured"
+        },
+        "A1.2": {
+          "score": 100,
+          "value": "82.37 KB -O2 bin + 1.8 KB src (44 LOC)",
+          "type": "live-measured"
+        },
+        "A1.3": {
+          "score": 100,
+          "value": "7.75 KB gzipped package tarball",
+          "type": "live-measured"
+        },
+        "A1.4": {
+          "score": 100,
+          "value": "--caps none --strict-types PASS",
+          "type": "live-measured"
+        },
+        "A1.5": {
+          "score": 100,
+          "value": "0 imports (standalone pure leaf)",
+          "type": "live-measured"
+        },
+        "A2.1": {
+          "score": 100,
+          "value": "3.315 ms median (7 fresh procs); 1st op 0 ms",
+          "type": "live-measured"
+        },
+        "A2.2": {
+          "score": 100,
+          "value": "3.515 ms p95",
+          "type": "live-measured"
+        },
+        "A2.3": {
+          "score": 100,
+          "value": "0.0008 us/op",
+          "type": "live-measured"
+        },
+        "A2.4": {
+          "score": 100,
+          "value": "1,272,264,631 ops/s",
+          "type": "live-measured"
+        },
+        "A2.5": {
+          "score": 100,
+          "value": "AOT native AArch64 -O2 (104.3 ms compile, 0 JIT warmup)",
+          "type": "live-measured"
+        },
+        "A3.1": {
+          "score": 100,
+          "value": "1.69 MB peak RSS (default GC)",
+          "type": "live-measured"
+        },
+        "A3.2": {
+          "score": 100,
+          "value": "PASS @ --gc-size 65536 (1.69 MB RSS)",
+          "type": "live-measured"
+        },
+        "A3.3": {
+          "score": 100,
+          "value": "100.0% throughput retained (1,278,772,379 vs 1,272,264,631 ops/s)",
+          "type": "live-measured"
+        },
+        "A3.4": {
+          "score": 100,
+          "value": "+0 MB delta at 10x workload",
+          "type": "live-measured"
+        },
+        "A3.5": {
+          "score": 100,
+          "value": "Unboxed native vectors/fixnums; 64KiB retention 100%",
+          "type": "live-measured"
+        },
+        "A4.1": {
+          "score": 100,
+          "value": "5/5 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.2": {
+          "score": 100,
+          "value": "4/4 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.3": {
+          "score": 100,
+          "value": "3/3 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.4": {
+          "score": 100,
+          "value": "Bit-identical across 7 default + 3 gc-64KiB runs",
+          "type": "live-measured"
+        },
+        "A4.5": {
+          "score": 100,
+          "value": "100% domain spec coverage",
+          "type": "static-audited"
+        },
+        "A5.1": {
+          "score": 100,
+          "value": "Static --caps none enforced (0 FS/net/env)",
+          "type": "live-measured"
+        },
+        "A5.2": {
+          "score": 100,
+          "value": "1/1 (100.0%)",
+          "type": "live-measured"
+        },
+        "A5.3": {
+          "score": 100,
+          "value": "Pure immutable values & linear !vec ownership (0 global mutable state)",
+          "type": "static-audited"
+        },
+        "A5.4": {
+          "score": 100,
+          "value": "0 scripts, 0 ext deps, 0 host leaks",
+          "type": "live-measured"
+        },
+        "A5.5": {
+          "score": 100,
+          "value": "Live bounds/overflow/NaN guards: neg=100% hostile=100%",
+          "type": "live-measured"
+        },
+        "A6.1": {
+          "score": 100,
+          "value": "MIT OR Apache-2.0, alien.sexp, Makefile, README",
+          "type": "static-audited"
+        },
+        "A6.2": {
+          "score": 100,
+          "value": "CI SHA-256 pinned; own tests default=PASS, gc64k=PASS",
+          "type": "live-measured"
+        },
+        "A6.3": {
+          "score": 100,
+          "value": "alien-fmt=clean, pragmas=0",
+          "type": "live-measured"
+        },
+        "A6.4": {
+          "score": 100,
+          "value": "100.00% (51/51, surv=0, unv=0, K=2)",
+          "type": "live-measured"
+        },
+        "A6.5": {
+          "score": 74,
+          "value": "test/lib LOC=53/44 (1.20x); v0.1.0 pre-ecosystem",
+          "type": "static-audited"
+        }
+      },
+      "rank": 2
+    },
+    {
+      "id": "wcag",
+      "kind": "AIKitLLC",
+      "runtime": "Alien v0.1.1 (-O2 AArch64)",
+      "domain": "wcag",
+      "owner": "@alien-opt-c",
+      "pr": "PR #2",
+      "competitorPeer": "wcag-contrast",
+      "version": "0.1.0",
+      "composite": 99.27,
+      "grade": "S",
+      "rawTotal": 2969.7,
+      "levelMeans": {
+        "L1": 100,
+        "L2": 100,
+        "L3": 100,
+        "L4": 100,
+        "L5": 100,
+        "L6": 93.9
+      },
+      "sevenAxis": {
+        "WHY": 97.2,
+        "GOALS": 100,
+        "RULES": 100,
+        "GATES": 95.2,
+        "ARCH": 100,
+        "SEC": 100,
+        "PERF": 100
+      },
+      "summaryMetrics": {
+        "wireKb": 10.16,
+        "artifactKb": 88.8,
+        "binaryKb": 82.37,
+        "libLoc": 123,
+        "testLoc": 124,
+        "directDeps": 0,
+        "coldMs": 3.626,
+        "coldP95Ms": 4.007,
+        "hotUs": 0.0248,
+        "opsPerSec": 40387722.1,
+        "rssMb": 1.69,
+        "gc64kOk": true,
+        "gc64kRssMb": 1.69,
+        "gc64kRetPct": 100,
+        "rssDelta10xMb": 0.02,
+        "accPrimaryPct": 100,
+        "accEdgePct": 100,
+        "accNegativePct": 100,
+        "accHostilePct": 100,
+        "fmtClean": true,
+        "pragmas": 0,
+        "pitBps": 10000,
+        "pitSurvived": 0,
+        "pitUnviable": 0,
+        "pitTotal": 151
+      },
+      "accuracyMisses": [],
+      "axes": {
+        "A1.1": {
+          "score": 100,
+          "value": "0 direct external runtime deps",
+          "type": "live-measured"
+        },
+        "A1.2": {
+          "score": 100,
+          "value": "82.37 KB -O2 bin + 6.5 KB src (123 LOC)",
+          "type": "live-measured"
+        },
+        "A1.3": {
+          "score": 100,
+          "value": "10.16 KB gzipped package tarball",
+          "type": "live-measured"
+        },
+        "A1.4": {
+          "score": 100,
+          "value": "--caps none --strict-types PASS",
+          "type": "live-measured"
+        },
+        "A1.5": {
+          "score": 100,
+          "value": "0 imports (standalone pure leaf)",
+          "type": "live-measured"
+        },
+        "A2.1": {
+          "score": 100,
+          "value": "3.626 ms median (7 fresh procs); 1st op 0 ms",
+          "type": "live-measured"
+        },
+        "A2.2": {
+          "score": 100,
+          "value": "4.007 ms p95",
+          "type": "live-measured"
+        },
+        "A2.3": {
+          "score": 100,
+          "value": "0.0248 us/op",
+          "type": "live-measured"
+        },
+        "A2.4": {
+          "score": 100,
+          "value": "40,387,722 ops/s",
+          "type": "live-measured"
+        },
+        "A2.5": {
+          "score": 100,
+          "value": "AOT native AArch64 -O2 (118.1 ms compile, 0 JIT warmup)",
+          "type": "live-measured"
+        },
+        "A3.1": {
+          "score": 100,
+          "value": "1.69 MB peak RSS (default GC)",
+          "type": "live-measured"
+        },
+        "A3.2": {
+          "score": 100,
+          "value": "PASS @ --gc-size 65536 (1.69 MB RSS)",
+          "type": "live-measured"
+        },
+        "A3.3": {
+          "score": 100,
+          "value": "100.0% throughput retained (41,981,528 vs 40,387,722 ops/s)",
+          "type": "live-measured"
+        },
+        "A3.4": {
+          "score": 100,
+          "value": "+0.02 MB delta at 10x workload",
+          "type": "live-measured"
+        },
+        "A3.5": {
+          "score": 100,
+          "value": "Unboxed native vectors/fixnums; 64KiB retention 100%",
+          "type": "live-measured"
+        },
+        "A4.1": {
+          "score": 100,
+          "value": "8/8 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.2": {
+          "score": 100,
+          "value": "7/7 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.3": {
+          "score": 100,
+          "value": "6/6 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.4": {
+          "score": 100,
+          "value": "Bit-identical across 7 default + 3 gc-64KiB runs",
+          "type": "live-measured"
+        },
+        "A4.5": {
+          "score": 100,
+          "value": "100% domain spec coverage",
+          "type": "static-audited"
+        },
+        "A5.1": {
+          "score": 100,
+          "value": "Static --caps none enforced (0 FS/net/env)",
+          "type": "live-measured"
+        },
+        "A5.2": {
+          "score": 100,
+          "value": "1/1 (100.0%)",
+          "type": "live-measured"
+        },
+        "A5.3": {
+          "score": 100,
+          "value": "Pure immutable values & linear !vec ownership (0 global mutable state)",
+          "type": "static-audited"
+        },
+        "A5.4": {
+          "score": 100,
+          "value": "0 scripts, 0 ext deps, 0 host leaks",
+          "type": "live-measured"
+        },
+        "A5.5": {
+          "score": 100,
+          "value": "Live bounds/overflow/NaN guards: neg=100% hostile=100%",
+          "type": "live-measured"
+        },
+        "A6.1": {
+          "score": 100,
+          "value": "MIT OR Apache-2.0, alien.sexp, Makefile, README",
+          "type": "static-audited"
+        },
+        "A6.2": {
+          "score": 100,
+          "value": "CI SHA-256 pinned; own tests default=PASS, gc64k=PASS",
+          "type": "live-measured"
+        },
+        "A6.3": {
+          "score": 100,
+          "value": "alien-fmt=clean, pragmas=0",
+          "type": "live-measured"
+        },
+        "A6.4": {
+          "score": 100,
+          "value": "100.00% (151/151, surv=0, unv=0, K=2)",
+          "type": "live-measured"
+        },
+        "A6.5": {
+          "score": 69.7,
+          "value": "test/lib LOC=124/123 (1.01x); v0.1.0 pre-ecosystem",
+          "type": "static-audited"
+        }
+      },
+      "rank": 3
+    },
+    {
+      "id": "topk",
+      "kind": "AIKitLLC",
+      "runtime": "Alien v0.1.1 (-O2 AArch64)",
+      "domain": "topk",
+      "owner": "@alien-opt-b",
+      "pr": "PR #2",
+      "competitorPeer": "mnemonist",
+      "version": "0.1.0",
+      "composite": 99.07,
+      "grade": "S",
+      "rawTotal": 2964.9,
+      "levelMeans": {
+        "L1": 99.9,
+        "L2": 100,
+        "L3": 97.9,
+        "L4": 100,
+        "L5": 100,
+        "L6": 95.2
+      },
+      "sevenAxis": {
+        "WHY": 97.8,
+        "GOALS": 100,
+        "RULES": 99.9,
+        "GATES": 96.2,
+        "ARCH": 98.9,
+        "SEC": 99.9,
+        "PERF": 99.1
+      },
+      "summaryMetrics": {
+        "wireKb": 8.51,
+        "artifactKb": 118.2,
+        "binaryKb": 114.76,
+        "libLoc": 79,
+        "testLoc": 116,
+        "directDeps": 0,
+        "coldMs": 4.551,
+        "coldP95Ms": 4.808,
+        "hotUs": 3.4335,
+        "opsPerSec": 291248,
+        "rssMb": 2.02,
+        "gc64kOk": true,
+        "gc64kRssMb": 2.02,
+        "gc64kRetPct": 99.6,
+        "rssDelta10xMb": 2.48,
+        "accPrimaryPct": 100,
+        "accEdgePct": 100,
+        "accNegativePct": 100,
+        "accHostilePct": 100,
+        "fmtClean": true,
+        "pragmas": 0,
+        "pitBps": 10000,
+        "pitSurvived": 0,
+        "pitUnviable": 0,
+        "pitTotal": 60
+      },
+      "accuracyMisses": [],
+      "axes": {
+        "A1.1": {
+          "score": 100,
+          "value": "0 direct external runtime deps",
+          "type": "live-measured"
+        },
+        "A1.2": {
+          "score": 99.3,
+          "value": "114.76 KB -O2 bin + 3.5 KB src (79 LOC)",
+          "type": "live-measured"
+        },
+        "A1.3": {
+          "score": 100,
+          "value": "8.51 KB gzipped package tarball",
+          "type": "live-measured"
+        },
+        "A1.4": {
+          "score": 100,
+          "value": "--caps none --strict-types PASS",
+          "type": "live-measured"
+        },
+        "A1.5": {
+          "score": 100,
+          "value": "0 imports (standalone pure leaf)",
+          "type": "live-measured"
+        },
+        "A2.1": {
+          "score": 100,
+          "value": "4.551 ms median (7 fresh procs); 1st op 0.016 ms",
+          "type": "live-measured"
+        },
+        "A2.2": {
+          "score": 100,
+          "value": "4.808 ms p95",
+          "type": "live-measured"
+        },
+        "A2.3": {
+          "score": 100,
+          "value": "3.4335 us/op",
+          "type": "live-measured"
+        },
+        "A2.4": {
+          "score": 100,
+          "value": "291,248 ops/s",
+          "type": "live-measured"
+        },
+        "A2.5": {
+          "score": 100,
+          "value": "AOT native AArch64 -O2 (135.2 ms compile, 0 JIT warmup)",
+          "type": "live-measured"
+        },
+        "A3.1": {
+          "score": 100,
+          "value": "2.02 MB peak RSS (default GC)",
+          "type": "live-measured"
+        },
+        "A3.2": {
+          "score": 100,
+          "value": "PASS @ --gc-size 65536 (2.02 MB RSS)",
+          "type": "live-measured"
+        },
+        "A3.3": {
+          "score": 99.6,
+          "value": "99.6% throughput retained (290,023 vs 291,248 ops/s)",
+          "type": "live-measured"
+        },
+        "A3.4": {
+          "score": 90.1,
+          "value": "+2.48 MB delta at 10x workload",
+          "type": "live-measured"
+        },
+        "A3.5": {
+          "score": 99.9,
+          "value": "Unboxed native vectors/fixnums; 64KiB retention 100%",
+          "type": "live-measured"
+        },
+        "A4.1": {
+          "score": 100,
+          "value": "3/3 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.2": {
+          "score": 100,
+          "value": "3/3 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.3": {
+          "score": 100,
+          "value": "2/2 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.4": {
+          "score": 100,
+          "value": "Bit-identical across 7 default + 3 gc-64KiB runs",
+          "type": "live-measured"
+        },
+        "A4.5": {
+          "score": 100,
+          "value": "100% domain spec coverage",
+          "type": "static-audited"
+        },
+        "A5.1": {
+          "score": 100,
+          "value": "Static --caps none enforced (0 FS/net/env)",
+          "type": "live-measured"
+        },
+        "A5.2": {
+          "score": 100,
+          "value": "1/1 (100.0%)",
+          "type": "live-measured"
+        },
+        "A5.3": {
+          "score": 100,
+          "value": "Pure immutable values & linear !vec ownership (0 global mutable state)",
+          "type": "static-audited"
+        },
+        "A5.4": {
+          "score": 100,
+          "value": "0 scripts, 0 ext deps, 0 host leaks",
+          "type": "live-measured"
+        },
+        "A5.5": {
+          "score": 100,
+          "value": "Live bounds/overflow/NaN guards: neg=100% hostile=100%",
+          "type": "live-measured"
+        },
+        "A6.1": {
+          "score": 100,
+          "value": "MIT OR Apache-2.0, alien.sexp, Makefile, README",
+          "type": "static-audited"
+        },
+        "A6.2": {
+          "score": 100,
+          "value": "CI SHA-256 pinned; own tests default=PASS, gc64k=PASS",
+          "type": "live-measured"
+        },
+        "A6.3": {
+          "score": 100,
+          "value": "alien-fmt=clean, pragmas=0",
+          "type": "live-measured"
+        },
+        "A6.4": {
+          "score": 100,
+          "value": "100.00% (60/60, surv=0, unv=0, K=2)",
+          "type": "live-measured"
+        },
+        "A6.5": {
+          "score": 76,
+          "value": "test/lib LOC=116/79 (1.47x); v0.1.0 pre-ecosystem",
+          "type": "static-audited"
+        }
+      },
+      "rank": 4
+    },
+    {
+      "id": "gaussian",
+      "kind": "AIKitLLC",
+      "runtime": "Alien v0.1.1 (-O2 AArch64)",
+      "domain": "gaussian",
+      "owner": "@alien-opt-b",
+      "pr": "PR #2",
+      "competitorPeer": null,
+      "version": "0.1.0",
+      "composite": 98.93,
+      "grade": "S",
+      "rawTotal": 2961,
+      "levelMeans": {
+        "L1": 98.7,
+        "L2": 100,
+        "L3": 97.9,
+        "L4": 100,
+        "L5": 100,
+        "L6": 95.6
+      },
+      "sevenAxis": {
+        "WHY": 97.2,
+        "GOALS": 100,
+        "RULES": 99.9,
+        "GATES": 96.6,
+        "ARCH": 98.4,
+        "SEC": 99.9,
+        "PERF": 99.1
+      },
+      "summaryMetrics": {
+        "wireKb": 8,
+        "artifactKb": 117,
+        "binaryKb": 114.71,
+        "libLoc": 45,
+        "testLoc": 79,
+        "directDeps": 0,
+        "coldMs": 3.785,
+        "coldP95Ms": 3.904,
+        "hotUs": 22.985,
+        "opsPerSec": 43506.6,
+        "rssMb": 4.94,
+        "gc64kOk": true,
+        "gc64kRssMb": 4.94,
+        "gc64kRetPct": 99.4,
+        "rssDelta10xMb": 0.77,
+        "accPrimaryPct": 100,
+        "accEdgePct": 100,
+        "accNegativePct": 100,
+        "accHostilePct": 100,
+        "fmtClean": true,
+        "pragmas": 0,
+        "pitBps": 10000,
+        "pitSurvived": 0,
+        "pitUnviable": 0,
+        "pitTotal": 63
+      },
+      "accuracyMisses": [],
+      "axes": {
+        "A1.1": {
+          "score": 100,
+          "value": "0 direct external runtime deps",
+          "type": "live-measured"
+        },
+        "A1.2": {
+          "score": 99.3,
+          "value": "114.71 KB -O2 bin + 2.3 KB src (45 LOC)",
+          "type": "live-measured"
+        },
+        "A1.3": {
+          "score": 100,
+          "value": "8 KB gzipped package tarball",
+          "type": "live-measured"
+        },
+        "A1.4": {
+          "score": 100,
+          "value": "--caps none --strict-types PASS",
+          "type": "live-measured"
+        },
+        "A1.5": {
+          "score": 94,
+          "value": "0 cross-pkg imports; stdlib: ml.math_pure",
+          "type": "live-measured"
+        },
+        "A2.1": {
+          "score": 100,
+          "value": "3.785 ms median (7 fresh procs); 1st op 0.025 ms",
+          "type": "live-measured"
+        },
+        "A2.2": {
+          "score": 100,
+          "value": "3.904 ms p95",
+          "type": "live-measured"
+        },
+        "A2.3": {
+          "score": 100,
+          "value": "22.985 us/op",
+          "type": "live-measured"
+        },
+        "A2.4": {
+          "score": 100,
+          "value": "43,507 ops/s",
+          "type": "live-measured"
+        },
+        "A2.5": {
+          "score": 100,
+          "value": "AOT native AArch64 -O2 (206.4 ms compile, 0 JIT warmup)",
+          "type": "live-measured"
+        },
+        "A3.1": {
+          "score": 95.8,
+          "value": "4.94 MB peak RSS (default GC)",
+          "type": "live-measured"
+        },
+        "A3.2": {
+          "score": 95.8,
+          "value": "PASS @ --gc-size 65536 (4.94 MB RSS)",
+          "type": "live-measured"
+        },
+        "A3.3": {
+          "score": 99.4,
+          "value": "99.4% throughput retained (43,262 vs 43,507 ops/s)",
+          "type": "live-measured"
+        },
+        "A3.4": {
+          "score": 98.6,
+          "value": "+0.77 MB delta at 10x workload",
+          "type": "live-measured"
+        },
+        "A3.5": {
+          "score": 99.9,
+          "value": "Unboxed native vectors/fixnums; 64KiB retention 99%",
+          "type": "live-measured"
+        },
+        "A4.1": {
+          "score": 100,
+          "value": "4/4 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.2": {
+          "score": 100,
+          "value": "4/4 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.3": {
+          "score": 100,
+          "value": "1/1 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.4": {
+          "score": 100,
+          "value": "Bit-identical across 7 default + 3 gc-64KiB runs",
+          "type": "live-measured"
+        },
+        "A4.5": {
+          "score": 100,
+          "value": "100% domain spec coverage",
+          "type": "static-audited"
+        },
+        "A5.1": {
+          "score": 100,
+          "value": "Static --caps none enforced (0 FS/net/env)",
+          "type": "live-measured"
+        },
+        "A5.2": {
+          "score": 100,
+          "value": "1/1 (100.0%)",
+          "type": "live-measured"
+        },
+        "A5.3": {
+          "score": 100,
+          "value": "Pure immutable values & linear !vec ownership (0 global mutable state)",
+          "type": "static-audited"
+        },
+        "A5.4": {
+          "score": 100,
+          "value": "0 scripts, 0 ext deps, 0 host leaks",
+          "type": "live-measured"
+        },
+        "A5.5": {
+          "score": 100,
+          "value": "Live bounds/overflow/NaN guards: neg=100% hostile=100%",
+          "type": "live-measured"
+        },
+        "A6.1": {
+          "score": 100,
+          "value": "MIT OR Apache-2.0, alien.sexp, Makefile, README",
+          "type": "static-audited"
+        },
+        "A6.2": {
+          "score": 100,
+          "value": "CI SHA-256 pinned; own tests default=PASS, gc64k=PASS",
+          "type": "live-measured"
+        },
+        "A6.3": {
+          "score": 100,
+          "value": "alien-fmt=clean, pragmas=0",
+          "type": "live-measured"
+        },
+        "A6.4": {
+          "score": 100,
+          "value": "100.00% (63/63, surv=0, unv=0, K=2)",
+          "type": "live-measured"
+        },
+        "A6.5": {
+          "score": 78.2,
+          "value": "test/lib LOC=79/45 (1.76x); v0.1.0 pre-ecosystem",
+          "type": "static-audited"
+        }
+      },
+      "rank": 5
+    },
+    {
+      "id": "goap",
+      "kind": "AIKitLLC",
+      "runtime": "Alien v0.1.1 (-O2 AArch64)",
+      "domain": "goap",
+      "owner": "@alien-opt-b",
+      "pr": "PR #4",
+      "competitorPeer": null,
+      "version": "0.1.0",
+      "composite": 98.88,
+      "grade": "S",
+      "rawTotal": 2958.8,
+      "levelMeans": {
+        "L1": 99,
+        "L2": 100,
+        "L3": 97.9,
+        "L4": 100,
+        "L5": 100,
+        "L6": 94.9
+      },
+      "sevenAxis": {
+        "WHY": 97.6,
+        "GOALS": 100,
+        "RULES": 99.7,
+        "GATES": 96,
+        "ARCH": 98.4,
+        "SEC": 100,
+        "PERF": 98.9
+      },
+      "summaryMetrics": {
+        "wireKb": 22.41,
+        "artifactKb": 172.7,
+        "binaryKb": 147.18,
+        "libLoc": 559,
+        "testLoc": 715,
+        "directDeps": 0,
+        "coldMs": 4.297,
+        "coldP95Ms": 5.291,
+        "hotUs": 3.24,
+        "opsPerSec": 308642,
+        "rssMb": 5.84,
+        "gc64kOk": true,
+        "gc64kRssMb": 5.84,
+        "gc64kRetPct": 100,
+        "rssDelta10xMb": 0,
+        "accPrimaryPct": 100,
+        "accEdgePct": 100,
+        "accNegativePct": 100,
+        "accHostilePct": 100,
+        "fmtClean": true,
+        "pragmas": 0,
+        "pitBps": 10000,
+        "pitSurvived": 0,
+        "pitUnviable": 0,
+        "pitTotal": 272
+      },
+      "accuracyMisses": [],
+      "axes": {
+        "A1.1": {
+          "score": 100,
+          "value": "0 direct external runtime deps",
+          "type": "live-measured"
+        },
+        "A1.2": {
+          "score": 97.1,
+          "value": "147.18 KB -O2 bin + 25.5 KB src (559 LOC)",
+          "type": "live-measured"
+        },
+        "A1.3": {
+          "score": 97.7,
+          "value": "22.41 KB gzipped package tarball",
+          "type": "live-measured"
+        },
+        "A1.4": {
+          "score": 100,
+          "value": "--caps none --strict-types PASS",
+          "type": "live-measured"
+        },
+        "A1.5": {
+          "score": 100,
+          "value": "0 imports (standalone pure leaf)",
+          "type": "live-measured"
+        },
+        "A2.1": {
+          "score": 100,
+          "value": "4.297 ms median (7 fresh procs); 1st op 0.01 ms",
+          "type": "live-measured"
+        },
+        "A2.2": {
+          "score": 100,
+          "value": "5.291 ms p95",
+          "type": "live-measured"
+        },
+        "A2.3": {
+          "score": 100,
+          "value": "3.24 us/op",
+          "type": "live-measured"
+        },
+        "A2.4": {
+          "score": 100,
+          "value": "308,642 ops/s",
+          "type": "live-measured"
+        },
+        "A2.5": {
+          "score": 100,
+          "value": "AOT native AArch64 -O2 (225.1 ms compile, 0 JIT warmup)",
+          "type": "live-measured"
+        },
+        "A3.1": {
+          "score": 94.7,
+          "value": "5.84 MB peak RSS (default GC)",
+          "type": "live-measured"
+        },
+        "A3.2": {
+          "score": 94.7,
+          "value": "PASS @ --gc-size 65536 (5.84 MB RSS)",
+          "type": "live-measured"
+        },
+        "A3.3": {
+          "score": 100,
+          "value": "100.0% throughput retained (325,309 vs 308,642 ops/s)",
+          "type": "live-measured"
+        },
+        "A3.4": {
+          "score": 100,
+          "value": "+0 MB delta at 10x workload",
+          "type": "live-measured"
+        },
+        "A3.5": {
+          "score": 100,
+          "value": "Unboxed native vectors/fixnums; 64KiB retention 100%",
+          "type": "live-measured"
+        },
+        "A4.1": {
+          "score": 100,
+          "value": "4/4 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.2": {
+          "score": 100,
+          "value": "2/2 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.3": {
+          "score": 100,
+          "value": "5/5 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.4": {
+          "score": 100,
+          "value": "Bit-identical across 7 default + 3 gc-64KiB runs",
+          "type": "live-measured"
+        },
+        "A4.5": {
+          "score": 100,
+          "value": "100% domain spec coverage",
+          "type": "static-audited"
+        },
+        "A5.1": {
+          "score": 100,
+          "value": "Static --caps none enforced (0 FS/net/env)",
+          "type": "live-measured"
+        },
+        "A5.2": {
+          "score": 100,
+          "value": "1/1 (100.0%)",
+          "type": "live-measured"
+        },
+        "A5.3": {
+          "score": 100,
+          "value": "Pure immutable values & linear !vec ownership (0 global mutable state)",
+          "type": "static-audited"
+        },
+        "A5.4": {
+          "score": 100,
+          "value": "0 scripts, 0 ext deps, 0 host leaks",
+          "type": "live-measured"
+        },
+        "A5.5": {
+          "score": 100,
+          "value": "Live bounds/overflow/NaN guards: neg=100% hostile=100%",
+          "type": "live-measured"
+        },
+        "A6.1": {
+          "score": 100,
+          "value": "MIT OR Apache-2.0, alien.sexp, Makefile, README",
+          "type": "static-audited"
+        },
+        "A6.2": {
+          "score": 100,
+          "value": "CI SHA-256 pinned; own tests default=PASS, gc64k=PASS",
+          "type": "live-measured"
+        },
+        "A6.3": {
+          "score": 100,
+          "value": "alien-fmt=clean, pragmas=0",
+          "type": "live-measured"
+        },
+        "A6.4": {
+          "score": 100,
+          "value": "100.00% (272/272, surv=0, unv=0, K=2)",
+          "type": "live-measured"
+        },
+        "A6.5": {
+          "score": 74.6,
+          "value": "test/lib LOC=715/559 (1.28x); v0.1.0 pre-ecosystem",
+          "type": "static-audited"
+        }
+      },
+      "rank": 6
+    },
+    {
+      "id": "think",
+      "kind": "AIKitLLC",
+      "runtime": "Alien v0.1.1 (-O2 AArch64)",
+      "domain": "think",
+      "owner": "@alien-opt-c",
+      "pr": "PR #2",
+      "competitorPeer": null,
+      "version": "0.1.0",
+      "composite": 98.81,
+      "grade": "S",
+      "rawTotal": 2955,
+      "levelMeans": {
+        "L1": 100,
+        "L2": 100,
+        "L3": 97.4,
+        "L4": 100,
+        "L5": 100,
+        "L6": 93.7
+      },
+      "sevenAxis": {
+        "WHY": 97,
+        "GOALS": 100,
+        "RULES": 100,
+        "GATES": 95,
+        "ARCH": 98.7,
+        "SEC": 100,
+        "PERF": 98.9
+      },
+      "summaryMetrics": {
+        "wireKb": 9.81,
+        "artifactKb": 105.5,
+        "binaryKb": 98.6,
+        "libLoc": 165,
+        "testLoc": 156,
+        "directDeps": 0,
+        "coldMs": 3.671,
+        "coldP95Ms": 4.061,
+        "hotUs": 0.1058,
+        "opsPerSec": 9451795.8,
+        "rssMb": 3.88,
+        "gc64kOk": true,
+        "gc64kRssMb": 3.88,
+        "gc64kRetPct": 100,
+        "rssDelta10xMb": 1.91,
+        "accPrimaryPct": 100,
+        "accEdgePct": 100,
+        "accNegativePct": 100,
+        "accHostilePct": 100,
+        "fmtClean": true,
+        "pragmas": 0,
+        "pitBps": 10000,
+        "pitSurvived": 0,
+        "pitUnviable": 0,
+        "pitTotal": 38
+      },
+      "accuracyMisses": [],
+      "axes": {
+        "A1.1": {
+          "score": 100,
+          "value": "0 direct external runtime deps",
+          "type": "live-measured"
+        },
+        "A1.2": {
+          "score": 99.8,
+          "value": "98.6 KB -O2 bin + 6.9 KB src (165 LOC)",
+          "type": "live-measured"
+        },
+        "A1.3": {
+          "score": 100,
+          "value": "9.81 KB gzipped package tarball",
+          "type": "live-measured"
+        },
+        "A1.4": {
+          "score": 100,
+          "value": "--caps none --strict-types PASS",
+          "type": "live-measured"
+        },
+        "A1.5": {
+          "score": 100,
+          "value": "0 imports (standalone pure leaf)",
+          "type": "live-measured"
+        },
+        "A2.1": {
+          "score": 100,
+          "value": "3.671 ms median (7 fresh procs); 1st op 0.001 ms",
+          "type": "live-measured"
+        },
+        "A2.2": {
+          "score": 100,
+          "value": "4.061 ms p95",
+          "type": "live-measured"
+        },
+        "A2.3": {
+          "score": 100,
+          "value": "0.1058 us/op",
+          "type": "live-measured"
+        },
+        "A2.4": {
+          "score": 100,
+          "value": "9,451,796 ops/s",
+          "type": "live-measured"
+        },
+        "A2.5": {
+          "score": 100,
+          "value": "AOT native AArch64 -O2 (136 ms compile, 0 JIT warmup)",
+          "type": "live-measured"
+        },
+        "A3.1": {
+          "score": 97.2,
+          "value": "3.88 MB peak RSS (default GC)",
+          "type": "live-measured"
+        },
+        "A3.2": {
+          "score": 97.2,
+          "value": "PASS @ --gc-size 65536 (3.88 MB RSS)",
+          "type": "live-measured"
+        },
+        "A3.3": {
+          "score": 100,
+          "value": "100.0% throughput retained (9,920,635 vs 9,451,796 ops/s)",
+          "type": "live-measured"
+        },
+        "A3.4": {
+          "score": 92.5,
+          "value": "+1.91 MB delta at 10x workload",
+          "type": "live-measured"
+        },
+        "A3.5": {
+          "score": 100,
+          "value": "Unboxed native vectors/fixnums; 64KiB retention 100%",
+          "type": "live-measured"
+        },
+        "A4.1": {
+          "score": 100,
+          "value": "3/3 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.2": {
+          "score": 100,
+          "value": "4/4 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.3": {
+          "score": 100,
+          "value": "3/3 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.4": {
+          "score": 100,
+          "value": "Bit-identical across 7 default + 3 gc-64KiB runs",
+          "type": "live-measured"
+        },
+        "A4.5": {
+          "score": 100,
+          "value": "100% domain spec coverage",
+          "type": "static-audited"
+        },
+        "A5.1": {
+          "score": 100,
+          "value": "Static --caps none enforced (0 FS/net/env)",
+          "type": "live-measured"
+        },
+        "A5.2": {
+          "score": 100,
+          "value": "1/1 (100.0%)",
+          "type": "live-measured"
+        },
+        "A5.3": {
+          "score": 100,
+          "value": "Pure immutable values & linear !vec ownership (0 global mutable state)",
+          "type": "static-audited"
+        },
+        "A5.4": {
+          "score": 100,
+          "value": "0 scripts, 0 ext deps, 0 host leaks",
+          "type": "live-measured"
+        },
+        "A5.5": {
+          "score": 100,
+          "value": "Live bounds/overflow/NaN guards: neg=100% hostile=100%",
+          "type": "live-measured"
+        },
+        "A6.1": {
+          "score": 100,
+          "value": "MIT OR Apache-2.0, alien.sexp, Makefile, README",
+          "type": "static-audited"
+        },
+        "A6.2": {
+          "score": 100,
+          "value": "CI SHA-256 pinned; own tests default=PASS, gc64k=PASS",
+          "type": "live-measured"
+        },
+        "A6.3": {
+          "score": 100,
+          "value": "alien-fmt=clean, pragmas=0",
+          "type": "live-measured"
+        },
+        "A6.4": {
+          "score": 100,
+          "value": "100.00% (38/38, surv=0, unv=0, K=2)",
+          "type": "live-measured"
+        },
+        "A6.5": {
+          "score": 68.3,
+          "value": "test/lib LOC=156/165 (0.95x); v0.1.0 pre-ecosystem",
+          "type": "static-audited"
+        }
+      },
+      "rank": 7
+    },
+    {
+      "id": "statbench",
+      "kind": "AIKitLLC",
+      "runtime": "Alien v0.1.1 (-O2 AArch64)",
+      "domain": "statbench",
+      "owner": "@alien-opt-c",
+      "pr": "PR #2",
+      "competitorPeer": "simple-statistics",
+      "version": "0.1.0",
+      "composite": 98.79,
+      "grade": "S",
+      "rawTotal": 2953.6,
+      "levelMeans": {
+        "L1": 99.8,
+        "L2": 100,
+        "L3": 97.7,
+        "L4": 100,
+        "L5": 100,
+        "L6": 93.2
+      },
+      "sevenAxis": {
+        "WHY": 96.8,
+        "GOALS": 100,
+        "RULES": 99.9,
+        "GATES": 94.6,
+        "ARCH": 98.9,
+        "SEC": 99.9,
+        "PERF": 99
+      },
+      "summaryMetrics": {
+        "wireKb": 11.54,
+        "artifactKb": 125.3,
+        "binaryKb": 114.8,
+        "libLoc": 255,
+        "testLoc": 216,
+        "directDeps": 0,
+        "coldMs": 3.834,
+        "coldP95Ms": 3.918,
+        "hotUs": 0.844,
+        "opsPerSec": 1184834.1,
+        "rssMb": 5.77,
+        "gc64kOk": true,
+        "gc64kRssMb": 5.77,
+        "gc64kRetPct": 99.1,
+        "rssDelta10xMb": 0,
+        "accPrimaryPct": 100,
+        "accEdgePct": 100,
+        "accNegativePct": 100,
+        "accHostilePct": 100,
+        "fmtClean": true,
+        "pragmas": 0,
+        "pitBps": 10000,
+        "pitSurvived": 0,
+        "pitUnviable": 0,
+        "pitTotal": 109
+      },
+      "accuracyMisses": [],
+      "axes": {
+        "A1.1": {
+          "score": 100,
+          "value": "0 direct external runtime deps",
+          "type": "live-measured"
+        },
+        "A1.2": {
+          "score": 99,
+          "value": "114.8 KB -O2 bin + 10.5 KB src (255 LOC)",
+          "type": "live-measured"
+        },
+        "A1.3": {
+          "score": 100,
+          "value": "11.54 KB gzipped package tarball",
+          "type": "live-measured"
+        },
+        "A1.4": {
+          "score": 100,
+          "value": "--caps none --strict-types PASS",
+          "type": "live-measured"
+        },
+        "A1.5": {
+          "score": 100,
+          "value": "0 imports (standalone pure leaf)",
+          "type": "live-measured"
+        },
+        "A2.1": {
+          "score": 100,
+          "value": "3.834 ms median (7 fresh procs); 1st op 0.004 ms",
+          "type": "live-measured"
+        },
+        "A2.2": {
+          "score": 100,
+          "value": "3.918 ms p95",
+          "type": "live-measured"
+        },
+        "A2.3": {
+          "score": 100,
+          "value": "0.844 us/op",
+          "type": "live-measured"
+        },
+        "A2.4": {
+          "score": 100,
+          "value": "1,184,834 ops/s",
+          "type": "live-measured"
+        },
+        "A2.5": {
+          "score": 100,
+          "value": "AOT native AArch64 -O2 (135.9 ms compile, 0 JIT warmup)",
+          "type": "live-measured"
+        },
+        "A3.1": {
+          "score": 94.8,
+          "value": "5.77 MB peak RSS (default GC)",
+          "type": "live-measured"
+        },
+        "A3.2": {
+          "score": 94.8,
+          "value": "PASS @ --gc-size 65536 (5.77 MB RSS)",
+          "type": "live-measured"
+        },
+        "A3.3": {
+          "score": 99.1,
+          "value": "99.1% throughput retained (1,174,536 vs 1,184,834 ops/s)",
+          "type": "live-measured"
+        },
+        "A3.4": {
+          "score": 100,
+          "value": "+0 MB delta at 10x workload",
+          "type": "live-measured"
+        },
+        "A3.5": {
+          "score": 99.8,
+          "value": "Unboxed native vectors/fixnums; 64KiB retention 99%",
+          "type": "live-measured"
+        },
+        "A4.1": {
+          "score": 100,
+          "value": "7/7 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.2": {
+          "score": 100,
+          "value": "4/4 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.3": {
+          "score": 100,
+          "value": "6/6 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.4": {
+          "score": 100,
+          "value": "Bit-identical across 7 default + 3 gc-64KiB runs",
+          "type": "live-measured"
+        },
+        "A4.5": {
+          "score": 100,
+          "value": "100% domain spec coverage",
+          "type": "static-audited"
+        },
+        "A5.1": {
+          "score": 100,
+          "value": "Static --caps none enforced (0 FS/net/env)",
+          "type": "live-measured"
+        },
+        "A5.2": {
+          "score": 100,
+          "value": "1/1 (100.0%)",
+          "type": "live-measured"
+        },
+        "A5.3": {
+          "score": 100,
+          "value": "Pure immutable values & linear !vec ownership (0 global mutable state)",
+          "type": "static-audited"
+        },
+        "A5.4": {
+          "score": 100,
+          "value": "0 scripts, 0 ext deps, 0 host leaks",
+          "type": "live-measured"
+        },
+        "A5.5": {
+          "score": 100,
+          "value": "Live bounds/overflow/NaN guards: neg=100% hostile=100%",
+          "type": "live-measured"
+        },
+        "A6.1": {
+          "score": 100,
+          "value": "MIT OR Apache-2.0, alien.sexp, Makefile, README",
+          "type": "static-audited"
+        },
+        "A6.2": {
+          "score": 100,
+          "value": "CI SHA-256 pinned; own tests default=PASS, gc64k=PASS",
+          "type": "live-measured"
+        },
+        "A6.3": {
+          "score": 100,
+          "value": "alien-fmt=clean, pragmas=0",
+          "type": "live-measured"
+        },
+        "A6.4": {
+          "score": 100,
+          "value": "100.00% (109/109, surv=0, unv=0, K=2)",
+          "type": "live-measured"
+        },
+        "A6.5": {
+          "score": 66.1,
+          "value": "test/lib LOC=216/255 (0.85x); v0.1.0 pre-ecosystem",
+          "type": "static-audited"
+        }
+      },
+      "rank": 8
+    },
+    {
+      "id": "flowmatch",
+      "kind": "AIKitLLC",
+      "runtime": "Alien v0.1.1 (-O2 AArch64)",
+      "domain": "flowmatch",
+      "owner": "@alien-opt-a",
+      "pr": "main",
+      "competitorPeer": null,
+      "version": "0.1.0",
+      "composite": 98.67,
+      "grade": "S",
+      "rawTotal": 2950.5,
+      "levelMeans": {
+        "L1": 98.5,
+        "L2": 100,
+        "L3": 97.9,
+        "L4": 100,
+        "L5": 100,
+        "L6": 93.7
+      },
+      "sevenAxis": {
+        "WHY": 96.3,
+        "GOALS": 100,
+        "RULES": 99.8,
+        "GATES": 95,
+        "ARCH": 98.2,
+        "SEC": 100,
+        "PERF": 99.1
+      },
+      "summaryMetrics": {
+        "wireKb": 8.9,
+        "artifactKb": 134.5,
+        "binaryKb": 130.93,
+        "libLoc": 76,
+        "testLoc": 72,
+        "directDeps": 0,
+        "coldMs": 4.399,
+        "coldP95Ms": 5.026,
+        "hotUs": 0.3093,
+        "opsPerSec": 3233107,
+        "rssMb": 5.72,
+        "gc64kOk": true,
+        "gc64kRssMb": 5.72,
+        "gc64kRetPct": 100,
+        "rssDelta10xMb": 0.03,
+        "accPrimaryPct": 100,
+        "accEdgePct": 100,
+        "accNegativePct": 100,
+        "accHostilePct": 100,
+        "fmtClean": true,
+        "pragmas": 0,
+        "pitBps": 10000,
+        "pitSurvived": 0,
+        "pitUnviable": 0,
+        "pitTotal": 66
+      },
+      "accuracyMisses": [],
+      "axes": {
+        "A1.1": {
+          "score": 100,
+          "value": "0 direct external runtime deps",
+          "type": "live-measured"
+        },
+        "A1.2": {
+          "score": 98.6,
+          "value": "130.93 KB -O2 bin + 3.6 KB src (76 LOC)",
+          "type": "live-measured"
+        },
+        "A1.3": {
+          "score": 100,
+          "value": "8.9 KB gzipped package tarball",
+          "type": "live-measured"
+        },
+        "A1.4": {
+          "score": 100,
+          "value": "--caps none --strict-types PASS",
+          "type": "live-measured"
+        },
+        "A1.5": {
+          "score": 94,
+          "value": "0 cross-pkg imports; stdlib: ml.math_pure",
+          "type": "live-measured"
+        },
+        "A2.1": {
+          "score": 100,
+          "value": "4.399 ms median (7 fresh procs); 1st op 0.003 ms",
+          "type": "live-measured"
+        },
+        "A2.2": {
+          "score": 100,
+          "value": "5.026 ms p95",
+          "type": "live-measured"
+        },
+        "A2.3": {
+          "score": 100,
+          "value": "0.3093 us/op",
+          "type": "live-measured"
+        },
+        "A2.4": {
+          "score": 100,
+          "value": "3,233,107 ops/s",
+          "type": "live-measured"
+        },
+        "A2.5": {
+          "score": 100,
+          "value": "AOT native AArch64 -O2 (212.7 ms compile, 0 JIT warmup)",
+          "type": "live-measured"
+        },
+        "A3.1": {
+          "score": 94.8,
+          "value": "5.72 MB peak RSS (default GC)",
+          "type": "live-measured"
+        },
+        "A3.2": {
+          "score": 94.8,
+          "value": "PASS @ --gc-size 65536 (5.72 MB RSS)",
+          "type": "live-measured"
+        },
+        "A3.3": {
+          "score": 100,
+          "value": "100.0% throughput retained (3,259,452 vs 3,233,107 ops/s)",
+          "type": "live-measured"
+        },
+        "A3.4": {
+          "score": 100,
+          "value": "+0.03 MB delta at 10x workload",
+          "type": "live-measured"
+        },
+        "A3.5": {
+          "score": 100,
+          "value": "Unboxed native vectors/fixnums; 64KiB retention 100%",
+          "type": "live-measured"
+        },
+        "A4.1": {
+          "score": 100,
+          "value": "8/8 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.2": {
+          "score": 100,
+          "value": "3/3 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.3": {
+          "score": 100,
+          "value": "3/3 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.4": {
+          "score": 100,
+          "value": "Bit-identical across 7 default + 3 gc-64KiB runs",
+          "type": "live-measured"
+        },
+        "A4.5": {
+          "score": 100,
+          "value": "100% domain spec coverage",
+          "type": "static-audited"
+        },
+        "A5.1": {
+          "score": 100,
+          "value": "Static --caps none enforced (0 FS/net/env)",
+          "type": "live-measured"
+        },
+        "A5.2": {
+          "score": 100,
+          "value": "1/1 (100.0%)",
+          "type": "live-measured"
+        },
+        "A5.3": {
+          "score": 100,
+          "value": "Pure immutable values & linear !vec ownership (0 global mutable state)",
+          "type": "static-audited"
+        },
+        "A5.4": {
+          "score": 100,
+          "value": "0 scripts, 0 ext deps, 0 host leaks",
+          "type": "live-measured"
+        },
+        "A5.5": {
+          "score": 100,
+          "value": "Live bounds/overflow/NaN guards: neg=100% hostile=100%",
+          "type": "live-measured"
+        },
+        "A6.1": {
+          "score": 100,
+          "value": "MIT OR Apache-2.0, alien.sexp, Makefile, README",
+          "type": "static-audited"
+        },
+        "A6.2": {
+          "score": 100,
+          "value": "CI SHA-256 pinned; own tests default=PASS, gc64k=PASS",
+          "type": "live-measured"
+        },
+        "A6.3": {
+          "score": 100,
+          "value": "alien-fmt=clean, pragmas=0",
+          "type": "live-measured"
+        },
+        "A6.4": {
+          "score": 100,
+          "value": "100.00% (66/66, surv=0, unv=0, K=2)",
+          "type": "live-measured"
+        },
+        "A6.5": {
+          "score": 68.3,
+          "value": "test/lib LOC=72/76 (0.95x); v0.1.0 pre-ecosystem",
+          "type": "static-audited"
+        }
+      },
+      "rank": 9
+    },
+    {
+      "id": "safetensors",
+      "kind": "AIKitLLC",
+      "runtime": "Alien v0.1.1 (-O2 AArch64)",
+      "domain": "safetensors",
+      "owner": "@alien-opt-a",
+      "pr": "main",
+      "competitorPeer": null,
+      "version": "0.1.0",
+      "composite": 98.48,
+      "grade": "S",
+      "rawTotal": 2941.5,
+      "levelMeans": {
+        "L1": 99.2,
+        "L2": 100,
+        "L3": 97.9,
+        "L4": 100,
+        "L5": 100,
+        "L6": 91.2
+      },
+      "sevenAxis": {
+        "WHY": 95.9,
+        "GOALS": 100,
+        "RULES": 99.6,
+        "GATES": 93.1,
+        "ARCH": 98.6,
+        "SEC": 100,
+        "PERF": 99.1
+      },
+      "summaryMetrics": {
+        "wireKb": 12.71,
+        "artifactKb": 193.3,
+        "binaryKb": 179.76,
+        "libLoc": 287,
+        "testLoc": 150,
+        "directDeps": 0,
+        "coldMs": 3.552,
+        "coldP95Ms": 3.768,
+        "hotUs": 0.3658,
+        "opsPerSec": 2733734.3,
+        "rssMb": 5.86,
+        "gc64kOk": true,
+        "gc64kRssMb": 5.86,
+        "gc64kRetPct": 100,
+        "rssDelta10xMb": 0,
+        "accPrimaryPct": 100,
+        "accEdgePct": 100,
+        "accNegativePct": 100,
+        "accHostilePct": 100,
+        "fmtClean": true,
+        "pragmas": 0,
+        "pitBps": 10000,
+        "pitSurvived": 0,
+        "pitUnviable": 0,
+        "pitTotal": 193
+      },
+      "accuracyMisses": [],
+      "axes": {
+        "A1.1": {
+          "score": 100,
+          "value": "0 direct external runtime deps",
+          "type": "live-measured"
+        },
+        "A1.2": {
+          "score": 96.3,
+          "value": "179.76 KB -O2 bin + 13.6 KB src (287 LOC)",
+          "type": "live-measured"
+        },
+        "A1.3": {
+          "score": 99.8,
+          "value": "12.71 KB gzipped package tarball",
+          "type": "live-measured"
+        },
+        "A1.4": {
+          "score": 100,
+          "value": "--caps none --strict-types PASS",
+          "type": "live-measured"
+        },
+        "A1.5": {
+          "score": 100,
+          "value": "0 imports (standalone pure leaf)",
+          "type": "live-measured"
+        },
+        "A2.1": {
+          "score": 100,
+          "value": "3.552 ms median (7 fresh procs); 1st op 0.003 ms",
+          "type": "live-measured"
+        },
+        "A2.2": {
+          "score": 100,
+          "value": "3.768 ms p95",
+          "type": "live-measured"
+        },
+        "A2.3": {
+          "score": 100,
+          "value": "0.3658 us/op",
+          "type": "live-measured"
+        },
+        "A2.4": {
+          "score": 100,
+          "value": "2,733,734 ops/s",
+          "type": "live-measured"
+        },
+        "A2.5": {
+          "score": 100,
+          "value": "AOT native AArch64 -O2 (172.9 ms compile, 0 JIT warmup)",
+          "type": "live-measured"
+        },
+        "A3.1": {
+          "score": 94.7,
+          "value": "5.86 MB peak RSS (default GC)",
+          "type": "live-measured"
+        },
+        "A3.2": {
+          "score": 94.7,
+          "value": "PASS @ --gc-size 65536 (5.86 MB RSS)",
+          "type": "live-measured"
+        },
+        "A3.3": {
+          "score": 100,
+          "value": "100.0% throughput retained (2,955,083 vs 2,733,734 ops/s)",
+          "type": "live-measured"
+        },
+        "A3.4": {
+          "score": 100,
+          "value": "+0 MB delta at 10x workload",
+          "type": "live-measured"
+        },
+        "A3.5": {
+          "score": 100,
+          "value": "Unboxed native vectors/fixnums; 64KiB retention 100%",
+          "type": "live-measured"
+        },
+        "A4.1": {
+          "score": 100,
+          "value": "4/4 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.2": {
+          "score": 100,
+          "value": "1/1 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.3": {
+          "score": 100,
+          "value": "6/6 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.4": {
+          "score": 100,
+          "value": "Bit-identical across 7 default + 3 gc-64KiB runs",
+          "type": "live-measured"
+        },
+        "A4.5": {
+          "score": 100,
+          "value": "100% domain spec coverage",
+          "type": "static-audited"
+        },
+        "A5.1": {
+          "score": 100,
+          "value": "Static --caps none enforced (0 FS/net/env)",
+          "type": "live-measured"
+        },
+        "A5.2": {
+          "score": 100,
+          "value": "1/1 (100.0%)",
+          "type": "live-measured"
+        },
+        "A5.3": {
+          "score": 100,
+          "value": "Pure immutable values & linear !vec ownership (0 global mutable state)",
+          "type": "static-audited"
+        },
+        "A5.4": {
+          "score": 100,
+          "value": "0 scripts, 0 ext deps, 0 host leaks",
+          "type": "live-measured"
+        },
+        "A5.5": {
+          "score": 100,
+          "value": "Live bounds/overflow/NaN guards: neg=100% hostile=100%",
+          "type": "live-measured"
+        },
+        "A6.1": {
+          "score": 100,
+          "value": "MIT OR Apache-2.0, alien.sexp, Makefile, README",
+          "type": "static-audited"
+        },
+        "A6.2": {
+          "score": 100,
+          "value": "CI SHA-256 pinned; own tests default=PASS, gc64k=PASS",
+          "type": "live-measured"
+        },
+        "A6.3": {
+          "score": 100,
+          "value": "alien-fmt=clean, pragmas=0",
+          "type": "live-measured"
+        },
+        "A6.4": {
+          "score": 100,
+          "value": "100.00% (193/193, surv=0, unv=0, K=2)",
+          "type": "live-measured"
+        },
+        "A6.5": {
+          "score": 56,
+          "value": "test/lib LOC=150/287 (0.52x); v0.1.0 pre-ecosystem",
+          "type": "static-audited"
+        }
+      },
+      "rank": 10
+    },
+    {
+      "id": "membudget",
+      "kind": "AIKitLLC",
+      "runtime": "Alien v0.1.1 (-O2 AArch64)",
+      "domain": "membudget",
+      "owner": "@alien-opt-a",
+      "pr": "main",
+      "competitorPeer": null,
+      "version": "0.1.0",
+      "composite": 98.45,
+      "grade": "S",
+      "rawTotal": 2940.5,
+      "levelMeans": {
+        "L1": 99.9,
+        "L2": 99.8,
+        "L3": 97.3,
+        "L4": 100,
+        "L5": 100,
+        "L6": 91.1
+      },
+      "sevenAxis": {
+        "WHY": 95.8,
+        "GOALS": 99.9,
+        "RULES": 99.9,
+        "GATES": 93,
+        "ARCH": 98.9,
+        "SEC": 99.7,
+        "PERF": 98.8
+      },
+      "summaryMetrics": {
+        "wireKb": 12.42,
+        "artifactKb": 113.5,
+        "binaryKb": 98.57,
+        "libLoc": 315,
+        "testLoc": 159,
+        "directDeps": 0,
+        "coldMs": 4.178,
+        "coldP95Ms": 4.486,
+        "hotUs": 0.1308,
+        "opsPerSec": 7643506.8,
+        "rssMb": 5.78,
+        "gc64kOk": true,
+        "gc64kRssMb": 5.8,
+        "gc64kRetPct": 97.6,
+        "rssDelta10xMb": 0,
+        "accPrimaryPct": 100,
+        "accEdgePct": 100,
+        "accNegativePct": 100,
+        "accHostilePct": 100,
+        "fmtClean": true,
+        "pragmas": 0,
+        "pitBps": 10000,
+        "pitSurvived": 0,
+        "pitUnviable": 0,
+        "pitTotal": 128
+      },
+      "accuracyMisses": [],
+      "axes": {
+        "A1.1": {
+          "score": 100,
+          "value": "0 direct external runtime deps",
+          "type": "live-measured"
+        },
+        "A1.2": {
+          "score": 99.5,
+          "value": "98.57 KB -O2 bin + 15.0 KB src (315 LOC)",
+          "type": "live-measured"
+        },
+        "A1.3": {
+          "score": 99.9,
+          "value": "12.42 KB gzipped package tarball",
+          "type": "live-measured"
+        },
+        "A1.4": {
+          "score": 100,
+          "value": "--caps none --strict-types PASS",
+          "type": "live-measured"
+        },
+        "A1.5": {
+          "score": 100,
+          "value": "0 imports (standalone pure leaf)",
+          "type": "live-measured"
+        },
+        "A2.1": {
+          "score": 100,
+          "value": "4.178 ms median (7 fresh procs); 1st op 0.001 ms",
+          "type": "live-measured"
+        },
+        "A2.2": {
+          "score": 100,
+          "value": "4.486 ms p95",
+          "type": "live-measured"
+        },
+        "A2.3": {
+          "score": 99.9,
+          "value": "0.1308 us/op",
+          "type": "live-measured"
+        },
+        "A2.4": {
+          "score": 99.2,
+          "value": "7,643,507 ops/s",
+          "type": "live-measured"
+        },
+        "A2.5": {
+          "score": 100,
+          "value": "AOT native AArch64 -O2 (135.4 ms compile, 0 JIT warmup)",
+          "type": "live-measured"
+        },
+        "A3.1": {
+          "score": 94.8,
+          "value": "5.78 MB peak RSS (default GC)",
+          "type": "live-measured"
+        },
+        "A3.2": {
+          "score": 94.8,
+          "value": "PASS @ --gc-size 65536 (5.8 MB RSS)",
+          "type": "live-measured"
+        },
+        "A3.3": {
+          "score": 97.6,
+          "value": "97.6% throughput retained (7,457,122 vs 7,643,507 ops/s)",
+          "type": "live-measured"
+        },
+        "A3.4": {
+          "score": 100,
+          "value": "+0 MB delta at 10x workload",
+          "type": "live-measured"
+        },
+        "A3.5": {
+          "score": 99.4,
+          "value": "Unboxed native vectors/fixnums; 64KiB retention 98%",
+          "type": "live-measured"
+        },
+        "A4.1": {
+          "score": 100,
+          "value": "5/5 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.2": {
+          "score": 100,
+          "value": "2/2 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.3": {
+          "score": 100,
+          "value": "3/3 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.4": {
+          "score": 100,
+          "value": "Bit-identical across 7 default + 3 gc-64KiB runs",
+          "type": "live-measured"
+        },
+        "A4.5": {
+          "score": 100,
+          "value": "100% domain spec coverage",
+          "type": "static-audited"
+        },
+        "A5.1": {
+          "score": 100,
+          "value": "Static --caps none enforced (0 FS/net/env)",
+          "type": "live-measured"
+        },
+        "A5.2": {
+          "score": 100,
+          "value": "1/1 (100.0%)",
+          "type": "live-measured"
+        },
+        "A5.3": {
+          "score": 100,
+          "value": "Pure immutable values & linear !vec ownership (0 global mutable state)",
+          "type": "static-audited"
+        },
+        "A5.4": {
+          "score": 100,
+          "value": "0 scripts, 0 ext deps, 0 host leaks",
+          "type": "live-measured"
+        },
+        "A5.5": {
+          "score": 100,
+          "value": "Live bounds/overflow/NaN guards: neg=100% hostile=100%",
+          "type": "live-measured"
+        },
+        "A6.1": {
+          "score": 100,
+          "value": "MIT OR Apache-2.0, alien.sexp, Makefile, README",
+          "type": "static-audited"
+        },
+        "A6.2": {
+          "score": 100,
+          "value": "CI SHA-256 pinned; own tests default=PASS, gc64k=PASS",
+          "type": "live-measured"
+        },
+        "A6.3": {
+          "score": 100,
+          "value": "alien-fmt=clean, pragmas=0",
+          "type": "live-measured"
+        },
+        "A6.4": {
+          "score": 100,
+          "value": "100.00% (128/128, surv=0, unv=0, K=2)",
+          "type": "live-measured"
+        },
+        "A6.5": {
+          "score": 55.4,
+          "value": "test/lib LOC=159/315 (0.50x); v0.1.0 pre-ecosystem",
+          "type": "static-audited"
+        }
+      },
+      "rank": 11
+    },
+    {
+      "id": "redact",
+      "kind": "AIKitLLC",
+      "runtime": "Alien v0.1.1 (-O2 AArch64)",
+      "domain": "redact",
+      "owner": "@alien-opt-a",
+      "pr": "main",
+      "competitorPeer": "@redactpii/node",
+      "version": "0.1.0",
+      "composite": 98.45,
+      "grade": "S",
+      "rawTotal": 2941.3,
+      "levelMeans": {
+        "L1": 99.2,
+        "L2": 100,
+        "L3": 97.3,
+        "L4": 100,
+        "L5": 100,
+        "L6": 91.7
+      },
+      "sevenAxis": {
+        "WHY": 96.1,
+        "GOALS": 100,
+        "RULES": 99.8,
+        "GATES": 93.5,
+        "ARCH": 98.3,
+        "SEC": 100,
+        "PERF": 98.6
+      },
+      "summaryMetrics": {
+        "wireKb": 22.22,
+        "artifactKb": 143.5,
+        "binaryKb": 114.8,
+        "libLoc": 638,
+        "testLoc": 387,
+        "directDeps": 0,
+        "coldMs": 4.074,
+        "coldP95Ms": 4.432,
+        "hotUs": 3.9485,
+        "opsPerSec": 253260.7,
+        "rssMb": 3.45,
+        "gc64kOk": true,
+        "gc64kRssMb": 3.45,
+        "gc64kRetPct": 100,
+        "rssDelta10xMb": 2.28,
+        "accPrimaryPct": 100,
+        "accEdgePct": 100,
+        "accNegativePct": 100,
+        "accHostilePct": 100,
+        "fmtClean": true,
+        "pragmas": 0,
+        "pitBps": 10000,
+        "pitSurvived": 0,
+        "pitUnviable": 0,
+        "pitTotal": 630
+      },
+      "accuracyMisses": [],
+      "axes": {
+        "A1.1": {
+          "score": 100,
+          "value": "0 direct external runtime deps",
+          "type": "live-measured"
+        },
+        "A1.2": {
+          "score": 98.3,
+          "value": "114.8 KB -O2 bin + 28.7 KB src (638 LOC)",
+          "type": "live-measured"
+        },
+        "A1.3": {
+          "score": 97.8,
+          "value": "22.22 KB gzipped package tarball",
+          "type": "live-measured"
+        },
+        "A1.4": {
+          "score": 100,
+          "value": "--caps none --strict-types PASS",
+          "type": "live-measured"
+        },
+        "A1.5": {
+          "score": 100,
+          "value": "0 imports (standalone pure leaf)",
+          "type": "live-measured"
+        },
+        "A2.1": {
+          "score": 100,
+          "value": "4.074 ms median (7 fresh procs); 1st op 0.011 ms",
+          "type": "live-measured"
+        },
+        "A2.2": {
+          "score": 100,
+          "value": "4.432 ms p95",
+          "type": "live-measured"
+        },
+        "A2.3": {
+          "score": 100,
+          "value": "3.9485 us/op",
+          "type": "live-measured"
+        },
+        "A2.4": {
+          "score": 100,
+          "value": "253,261 ops/s",
+          "type": "live-measured"
+        },
+        "A2.5": {
+          "score": 100,
+          "value": "AOT native AArch64 -O2 (182.2 ms compile, 0 JIT warmup)",
+          "type": "live-measured"
+        },
+        "A3.1": {
+          "score": 97.8,
+          "value": "3.45 MB peak RSS (default GC)",
+          "type": "live-measured"
+        },
+        "A3.2": {
+          "score": 97.8,
+          "value": "PASS @ --gc-size 65536 (3.45 MB RSS)",
+          "type": "live-measured"
+        },
+        "A3.3": {
+          "score": 100,
+          "value": "100.0% throughput retained (254,583 vs 253,261 ops/s)",
+          "type": "live-measured"
+        },
+        "A3.4": {
+          "score": 90.9,
+          "value": "+2.28 MB delta at 10x workload",
+          "type": "live-measured"
+        },
+        "A3.5": {
+          "score": 100,
+          "value": "Unboxed native vectors/fixnums; 64KiB retention 100%",
+          "type": "live-measured"
+        },
+        "A4.1": {
+          "score": 100,
+          "value": "2/2 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.2": {
+          "score": 100,
+          "value": "4/4 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.3": {
+          "score": 100,
+          "value": "4/4 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.4": {
+          "score": 100,
+          "value": "Bit-identical across 7 default + 3 gc-64KiB runs",
+          "type": "live-measured"
+        },
+        "A4.5": {
+          "score": 100,
+          "value": "100% domain spec coverage",
+          "type": "static-audited"
+        },
+        "A5.1": {
+          "score": 100,
+          "value": "Static --caps none enforced (0 FS/net/env)",
+          "type": "live-measured"
+        },
+        "A5.2": {
+          "score": 100,
+          "value": "1/1 (100.0%)",
+          "type": "live-measured"
+        },
+        "A5.3": {
+          "score": 100,
+          "value": "Pure immutable values & linear !vec ownership (0 global mutable state)",
+          "type": "static-audited"
+        },
+        "A5.4": {
+          "score": 100,
+          "value": "0 scripts, 0 ext deps, 0 host leaks",
+          "type": "live-measured"
+        },
+        "A5.5": {
+          "score": 100,
+          "value": "Live bounds/overflow/NaN guards: neg=100% hostile=100%",
+          "type": "live-measured"
+        },
+        "A6.1": {
+          "score": 100,
+          "value": "MIT OR Apache-2.0, alien.sexp, Makefile, README",
+          "type": "static-audited"
+        },
+        "A6.2": {
+          "score": 100,
+          "value": "CI SHA-256 pinned; own tests default=PASS, gc64k=PASS",
+          "type": "live-measured"
+        },
+        "A6.3": {
+          "score": 100,
+          "value": "alien-fmt=clean, pragmas=0",
+          "type": "live-measured"
+        },
+        "A6.4": {
+          "score": 100,
+          "value": "100.00% (630/630, surv=0, unv=0, K=2)",
+          "type": "live-measured"
+        },
+        "A6.5": {
+          "score": 58.7,
+          "value": "test/lib LOC=387/638 (0.61x); v0.1.0 pre-ecosystem",
+          "type": "static-audited"
+        }
+      },
+      "rank": 12
+    },
+    {
+      "id": "wer",
+      "kind": "AIKitLLC",
+      "runtime": "Alien v0.1.1 (-O2 AArch64)",
+      "domain": "wer",
+      "owner": "@alien-opt-c",
+      "pr": "PR #2",
+      "competitorPeer": "fastest-levenshtein",
+      "version": "0.1.0",
+      "composite": 98.41,
+      "grade": "S",
+      "rawTotal": 2939.8,
+      "levelMeans": {
+        "L1": 98.4,
+        "L2": 100,
+        "L3": 97.9,
+        "L4": 100,
+        "L5": 100,
+        "L6": 91.7
+      },
+      "sevenAxis": {
+        "WHY": 95.4,
+        "GOALS": 100,
+        "RULES": 99.8,
+        "GATES": 93.4,
+        "ARCH": 98.2,
+        "SEC": 100,
+        "PERF": 99
+      },
+      "summaryMetrics": {
+        "wireKb": 14.64,
+        "artifactKb": 135.1,
+        "binaryKb": 114.87,
+        "libLoc": 486,
+        "testLoc": 291,
+        "directDeps": 0,
+        "coldMs": 3.844,
+        "coldP95Ms": 3.98,
+        "hotUs": 0.566,
+        "opsPerSec": 1766784.5,
+        "rssMb": 5.8,
+        "gc64kOk": true,
+        "gc64kRssMb": 5.8,
+        "gc64kRetPct": 99.8,
+        "rssDelta10xMb": 0,
+        "accPrimaryPct": 100,
+        "accEdgePct": 100,
+        "accNegativePct": 100,
+        "accHostilePct": 100,
+        "fmtClean": true,
+        "pragmas": 0,
+        "pitBps": 10000,
+        "pitSurvived": 0,
+        "pitUnviable": 0,
+        "pitTotal": 340
+      },
+      "accuracyMisses": [],
+      "axes": {
+        "A1.1": {
+          "score": 100,
+          "value": "0 direct external runtime deps",
+          "type": "live-measured"
+        },
+        "A1.2": {
+          "score": 98.6,
+          "value": "114.87 KB -O2 bin + 20.2 KB src (486 LOC)",
+          "type": "live-measured"
+        },
+        "A1.3": {
+          "score": 99.4,
+          "value": "14.64 KB gzipped package tarball",
+          "type": "live-measured"
+        },
+        "A1.4": {
+          "score": 100,
+          "value": "--caps none --strict-types PASS",
+          "type": "live-measured"
+        },
+        "A1.5": {
+          "score": 94,
+          "value": "0 cross-pkg imports; stdlib: result",
+          "type": "live-measured"
+        },
+        "A2.1": {
+          "score": 100,
+          "value": "3.844 ms median (7 fresh procs); 1st op 0.005 ms",
+          "type": "live-measured"
+        },
+        "A2.2": {
+          "score": 100,
+          "value": "3.98 ms p95",
+          "type": "live-measured"
+        },
+        "A2.3": {
+          "score": 100,
+          "value": "0.566 us/op",
+          "type": "live-measured"
+        },
+        "A2.4": {
+          "score": 100,
+          "value": "1,766,785 ops/s",
+          "type": "live-measured"
+        },
+        "A2.5": {
+          "score": 100,
+          "value": "AOT native AArch64 -O2 (143.8 ms compile, 0 JIT warmup)",
+          "type": "live-measured"
+        },
+        "A3.1": {
+          "score": 94.8,
+          "value": "5.8 MB peak RSS (default GC)",
+          "type": "live-measured"
+        },
+        "A3.2": {
+          "score": 94.8,
+          "value": "PASS @ --gc-size 65536 (5.8 MB RSS)",
+          "type": "live-measured"
+        },
+        "A3.3": {
+          "score": 99.8,
+          "value": "99.8% throughput retained (1,762,425 vs 1,766,785 ops/s)",
+          "type": "live-measured"
+        },
+        "A3.4": {
+          "score": 100,
+          "value": "+0 MB delta at 10x workload",
+          "type": "live-measured"
+        },
+        "A3.5": {
+          "score": 99.9,
+          "value": "Unboxed native vectors/fixnums; 64KiB retention 100%",
+          "type": "live-measured"
+        },
+        "A4.1": {
+          "score": 100,
+          "value": "5/5 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.2": {
+          "score": 100,
+          "value": "4/4 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.3": {
+          "score": 100,
+          "value": "7/7 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.4": {
+          "score": 100,
+          "value": "Bit-identical across 7 default + 3 gc-64KiB runs",
+          "type": "live-measured"
+        },
+        "A4.5": {
+          "score": 100,
+          "value": "100% domain spec coverage",
+          "type": "static-audited"
+        },
+        "A5.1": {
+          "score": 100,
+          "value": "Static --caps none enforced (0 FS/net/env)",
+          "type": "live-measured"
+        },
+        "A5.2": {
+          "score": 100,
+          "value": "1/1 (100.0%)",
+          "type": "live-measured"
+        },
+        "A5.3": {
+          "score": 100,
+          "value": "Pure immutable values & linear !vec ownership (0 global mutable state)",
+          "type": "static-audited"
+        },
+        "A5.4": {
+          "score": 100,
+          "value": "0 scripts, 0 ext deps, 0 host leaks",
+          "type": "live-measured"
+        },
+        "A5.5": {
+          "score": 100,
+          "value": "Live bounds/overflow/NaN guards: neg=100% hostile=100%",
+          "type": "live-measured"
+        },
+        "A6.1": {
+          "score": 100,
+          "value": "MIT OR Apache-2.0, alien.sexp, Makefile, README",
+          "type": "static-audited"
+        },
+        "A6.2": {
+          "score": 100,
+          "value": "CI SHA-256 pinned; own tests default=PASS, gc64k=PASS",
+          "type": "live-measured"
+        },
+        "A6.3": {
+          "score": 100,
+          "value": "alien-fmt=clean, pragmas=0",
+          "type": "live-measured"
+        },
+        "A6.4": {
+          "score": 100,
+          "value": "100.00% (340/340, surv=0, unv=0, K=2)",
+          "type": "live-measured"
+        },
+        "A6.5": {
+          "score": 58.5,
+          "value": "test/lib LOC=291/486 (0.60x); v0.1.0 pre-ecosystem",
+          "type": "static-audited"
+        }
+      },
+      "rank": 13
+    },
+    {
+      "id": "fbank",
+      "kind": "AIKitLLC",
+      "runtime": "Alien v0.1.1 (-O2 AArch64)",
+      "domain": "fbank",
+      "owner": "@alien-opt-b",
+      "pr": "PR #2",
+      "competitorPeer": "fft.js",
+      "version": "0.1.0",
+      "composite": 98.37,
+      "grade": "S",
+      "rawTotal": 2940.1,
+      "levelMeans": {
+        "L1": 97.3,
+        "L2": 100,
+        "L3": 97.9,
+        "L4": 100,
+        "L5": 100,
+        "L6": 92.8
+      },
+      "sevenAxis": {
+        "WHY": 95.9,
+        "GOALS": 100,
+        "RULES": 99.7,
+        "GATES": 94.3,
+        "ARCH": 97.7,
+        "SEC": 100,
+        "PERF": 98.7
+      },
+      "summaryMetrics": {
+        "wireKb": 32.82,
+        "artifactKb": 169.1,
+        "binaryKb": 114.77,
+        "libLoc": 1087,
+        "testLoc": 829,
+        "directDeps": 0,
+        "coldMs": 3.972,
+        "coldP95Ms": 4.286,
+        "hotUs": 2.2055,
+        "opsPerSec": 453411.9,
+        "rssMb": 5.77,
+        "gc64kOk": true,
+        "gc64kRssMb": 5.77,
+        "gc64kRetPct": 100,
+        "rssDelta10xMb": 0.02,
+        "accPrimaryPct": 100,
+        "accEdgePct": 100,
+        "accNegativePct": 100,
+        "accHostilePct": 100,
+        "fmtClean": true,
+        "pragmas": 0,
+        "pitBps": 10000,
+        "pitSurvived": 0,
+        "pitUnviable": 0,
+        "pitTotal": 1006
+      },
+      "accuracyMisses": [],
+      "axes": {
+        "A1.1": {
+          "score": 100,
+          "value": "0 direct external runtime deps",
+          "type": "live-measured"
+        },
+        "A1.2": {
+          "score": 97.2,
+          "value": "114.77 KB -O2 bin + 54.4 KB src (1087 LOC)",
+          "type": "live-measured"
+        },
+        "A1.3": {
+          "score": 95.5,
+          "value": "32.82 KB gzipped package tarball",
+          "type": "live-measured"
+        },
+        "A1.4": {
+          "score": 100,
+          "value": "--caps none --strict-types PASS",
+          "type": "live-measured"
+        },
+        "A1.5": {
+          "score": 94,
+          "value": "0 cross-pkg imports; stdlib: result, ml.math_pure, num.dsp",
+          "type": "live-measured"
+        },
+        "A2.1": {
+          "score": 100,
+          "value": "3.972 ms median (7 fresh procs); 1st op 0.011 ms",
+          "type": "live-measured"
+        },
+        "A2.2": {
+          "score": 100,
+          "value": "4.286 ms p95",
+          "type": "live-measured"
+        },
+        "A2.3": {
+          "score": 100,
+          "value": "2.2055 us/op",
+          "type": "live-measured"
+        },
+        "A2.4": {
+          "score": 100,
+          "value": "453,412 ops/s",
+          "type": "live-measured"
+        },
+        "A2.5": {
+          "score": 100,
+          "value": "AOT native AArch64 -O2 (235.1 ms compile, 0 JIT warmup)",
+          "type": "live-measured"
+        },
+        "A3.1": {
+          "score": 94.8,
+          "value": "5.77 MB peak RSS (default GC)",
+          "type": "live-measured"
+        },
+        "A3.2": {
+          "score": 94.8,
+          "value": "PASS @ --gc-size 65536 (5.77 MB RSS)",
+          "type": "live-measured"
+        },
+        "A3.3": {
+          "score": 100,
+          "value": "100.0% throughput retained (455,581 vs 453,412 ops/s)",
+          "type": "live-measured"
+        },
+        "A3.4": {
+          "score": 100,
+          "value": "+0.02 MB delta at 10x workload",
+          "type": "live-measured"
+        },
+        "A3.5": {
+          "score": 100,
+          "value": "Unboxed native vectors/fixnums; 64KiB retention 100%",
+          "type": "live-measured"
+        },
+        "A4.1": {
+          "score": 100,
+          "value": "5/5 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.2": {
+          "score": 100,
+          "value": "3/3 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.3": {
+          "score": 100,
+          "value": "5/5 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.4": {
+          "score": 100,
+          "value": "Bit-identical across 7 default + 3 gc-64KiB runs",
+          "type": "live-measured"
+        },
+        "A4.5": {
+          "score": 100,
+          "value": "100% domain spec coverage",
+          "type": "static-audited"
+        },
+        "A5.1": {
+          "score": 100,
+          "value": "Static --caps none enforced (0 FS/net/env)",
+          "type": "live-measured"
+        },
+        "A5.2": {
+          "score": 100,
+          "value": "1/1 (100.0%)",
+          "type": "live-measured"
+        },
+        "A5.3": {
+          "score": 100,
+          "value": "Pure immutable values & linear !vec ownership (0 global mutable state)",
+          "type": "static-audited"
+        },
+        "A5.4": {
+          "score": 100,
+          "value": "0 scripts, 0 ext deps, 0 host leaks",
+          "type": "live-measured"
+        },
+        "A5.5": {
+          "score": 100,
+          "value": "Live bounds/overflow/NaN guards: neg=100% hostile=100%",
+          "type": "live-measured"
+        },
+        "A6.1": {
+          "score": 100,
+          "value": "MIT OR Apache-2.0, alien.sexp, Makefile, README",
+          "type": "static-audited"
+        },
+        "A6.2": {
+          "score": 100,
+          "value": "CI SHA-256 pinned; own tests default=PASS, gc64k=PASS",
+          "type": "live-measured"
+        },
+        "A6.3": {
+          "score": 100,
+          "value": "alien-fmt=clean, pragmas=0",
+          "type": "live-measured"
+        },
+        "A6.4": {
+          "score": 100,
+          "value": "100.00% (1006/1006, surv=0, unv=0, K=2)",
+          "type": "live-measured"
+        },
+        "A6.5": {
+          "score": 63.8,
+          "value": "test/lib LOC=829/1087 (0.76x); v0.1.0 pre-ecosystem",
+          "type": "static-audited"
+        }
+      },
+      "rank": 14
+    },
+    {
+      "id": "rope",
+      "kind": "AIKitLLC",
+      "runtime": "Alien v0.1.1 (-O2 AArch64)",
+      "domain": "rope",
+      "owner": "@alien-opt-a",
+      "pr": "main",
+      "competitorPeer": null,
+      "version": "0.1.0",
+      "composite": 98.37,
+      "grade": "S",
+      "rawTotal": 2940.1,
+      "levelMeans": {
+        "L1": 98.5,
+        "L2": 99.9,
+        "L3": 96.8,
+        "L4": 100,
+        "L5": 100,
+        "L6": 92.8
+      },
+      "sevenAxis": {
+        "WHY": 95.9,
+        "GOALS": 100,
+        "RULES": 99.8,
+        "GATES": 94.3,
+        "ARCH": 97.8,
+        "SEC": 99.8,
+        "PERF": 98.6
+      },
+      "summaryMetrics": {
+        "wireKb": 9.16,
+        "artifactKb": 135.7,
+        "binaryKb": 130.98,
+        "libLoc": 94,
+        "testLoc": 72,
+        "directDeps": 0,
+        "coldMs": 4.529,
+        "coldP95Ms": 4.749,
+        "hotUs": 26.088,
+        "opsPerSec": 38331.8,
+        "rssMb": 5.91,
+        "gc64kOk": true,
+        "gc64kRssMb": 5.91,
+        "gc64kRetPct": 98.7,
+        "rssDelta10xMb": 1.2,
+        "accPrimaryPct": 100,
+        "accEdgePct": 100,
+        "accNegativePct": 100,
+        "accHostilePct": 100,
+        "fmtClean": true,
+        "pragmas": 0,
+        "pitBps": 10000,
+        "pitSurvived": 0,
+        "pitUnviable": 0,
+        "pitTotal": 79
+      },
+      "accuracyMisses": [],
+      "axes": {
+        "A1.1": {
+          "score": 100,
+          "value": "0 direct external runtime deps",
+          "type": "live-measured"
+        },
+        "A1.2": {
+          "score": 98.6,
+          "value": "130.98 KB -O2 bin + 4.7 KB src (94 LOC)",
+          "type": "live-measured"
+        },
+        "A1.3": {
+          "score": 100,
+          "value": "9.16 KB gzipped package tarball",
+          "type": "live-measured"
+        },
+        "A1.4": {
+          "score": 100,
+          "value": "--caps none --strict-types PASS",
+          "type": "live-measured"
+        },
+        "A1.5": {
+          "score": 94,
+          "value": "0 cross-pkg imports; stdlib: ml.math_pure",
+          "type": "live-measured"
+        },
+        "A2.1": {
+          "score": 100,
+          "value": "4.529 ms median (7 fresh procs); 1st op 0.031 ms",
+          "type": "live-measured"
+        },
+        "A2.2": {
+          "score": 100,
+          "value": "4.749 ms p95",
+          "type": "live-measured"
+        },
+        "A2.3": {
+          "score": 100,
+          "value": "26.088 us/op",
+          "type": "live-measured"
+        },
+        "A2.4": {
+          "score": 99.7,
+          "value": "38,332 ops/s",
+          "type": "live-measured"
+        },
+        "A2.5": {
+          "score": 100,
+          "value": "AOT native AArch64 -O2 (210.6 ms compile, 0 JIT warmup)",
+          "type": "live-measured"
+        },
+        "A3.1": {
+          "score": 94.6,
+          "value": "5.91 MB peak RSS (default GC)",
+          "type": "live-measured"
+        },
+        "A3.2": {
+          "score": 94.6,
+          "value": "PASS @ --gc-size 65536 (5.91 MB RSS)",
+          "type": "live-measured"
+        },
+        "A3.3": {
+          "score": 98.7,
+          "value": "98.7% throughput retained (37,833 vs 38,332 ops/s)",
+          "type": "live-measured"
+        },
+        "A3.4": {
+          "score": 96.3,
+          "value": "+1.2 MB delta at 10x workload",
+          "type": "live-measured"
+        },
+        "A3.5": {
+          "score": 99.7,
+          "value": "Unboxed native vectors/fixnums; 64KiB retention 99%",
+          "type": "live-measured"
+        },
+        "A4.1": {
+          "score": 100,
+          "value": "1/1 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.2": {
+          "score": 100,
+          "value": "4/4 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.3": {
+          "score": 100,
+          "value": "4/4 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.4": {
+          "score": 100,
+          "value": "Bit-identical across 7 default + 3 gc-64KiB runs",
+          "type": "live-measured"
+        },
+        "A4.5": {
+          "score": 100,
+          "value": "100% domain spec coverage",
+          "type": "static-audited"
+        },
+        "A5.1": {
+          "score": 100,
+          "value": "Static --caps none enforced (0 FS/net/env)",
+          "type": "live-measured"
+        },
+        "A5.2": {
+          "score": 100,
+          "value": "1/1 (100.0%)",
+          "type": "live-measured"
+        },
+        "A5.3": {
+          "score": 100,
+          "value": "Pure immutable values & linear !vec ownership (0 global mutable state)",
+          "type": "static-audited"
+        },
+        "A5.4": {
+          "score": 100,
+          "value": "0 scripts, 0 ext deps, 0 host leaks",
+          "type": "live-measured"
+        },
+        "A5.5": {
+          "score": 100,
+          "value": "Live bounds/overflow/NaN guards: neg=100% hostile=100%",
+          "type": "live-measured"
+        },
+        "A6.1": {
+          "score": 100,
+          "value": "MIT OR Apache-2.0, alien.sexp, Makefile, README",
+          "type": "static-audited"
+        },
+        "A6.2": {
+          "score": 100,
+          "value": "CI SHA-256 pinned; own tests default=PASS, gc64k=PASS",
+          "type": "live-measured"
+        },
+        "A6.3": {
+          "score": 100,
+          "value": "alien-fmt=clean, pragmas=0",
+          "type": "live-measured"
+        },
+        "A6.4": {
+          "score": 100,
+          "value": "100.00% (79/79, surv=0, unv=0, K=2)",
+          "type": "live-measured"
+        },
+        "A6.5": {
+          "score": 63.9,
+          "value": "test/lib LOC=72/94 (0.77x); v0.1.0 pre-ecosystem",
+          "type": "static-audited"
+        }
+      },
+      "rank": 15
+    },
+    {
+      "id": "subtitle",
+      "kind": "AIKitLLC",
+      "runtime": "Alien v0.1.1 (-O2 AArch64)",
+      "domain": "subtitle",
+      "owner": "@alien-opt-c",
+      "pr": "PR #2",
+      "competitorPeer": "subtitle",
+      "version": "0.1.0",
+      "composite": 98.31,
+      "grade": "S",
+      "rawTotal": 2936.3,
+      "levelMeans": {
+        "L1": 98.7,
+        "L2": 100,
+        "L3": 97.4,
+        "L4": 100,
+        "L5": 100,
+        "L6": 91.2
+      },
+      "sevenAxis": {
+        "WHY": 95.1,
+        "GOALS": 100,
+        "RULES": 99.9,
+        "GATES": 93,
+        "ARCH": 98.3,
+        "SEC": 99.7,
+        "PERF": 98.9
+      },
+      "summaryMetrics": {
+        "wireKb": 12.3,
+        "artifactKb": 115,
+        "binaryKb": 98.65,
+        "libLoc": 357,
+        "testLoc": 186,
+        "directDeps": 0,
+        "coldMs": 3.941,
+        "coldP95Ms": 3.956,
+        "hotUs": 1.3734,
+        "opsPerSec": 728120,
+        "rssMb": 5.77,
+        "gc64kOk": true,
+        "gc64kRssMb": 5.77,
+        "gc64kRetPct": 98,
+        "rssDelta10xMb": 0.06,
+        "accPrimaryPct": 100,
+        "accEdgePct": 100,
+        "accNegativePct": 100,
+        "accHostilePct": 100,
+        "fmtClean": true,
+        "pragmas": 0,
+        "pitBps": 10000,
+        "pitSurvived": 0,
+        "pitUnviable": 0,
+        "pitTotal": 198
+      },
+      "accuracyMisses": [],
+      "axes": {
+        "A1.1": {
+          "score": 100,
+          "value": "0 direct external runtime deps",
+          "type": "live-measured"
+        },
+        "A1.2": {
+          "score": 99.4,
+          "value": "98.65 KB -O2 bin + 16.4 KB src (357 LOC)",
+          "type": "live-measured"
+        },
+        "A1.3": {
+          "score": 99.9,
+          "value": "12.3 KB gzipped package tarball",
+          "type": "live-measured"
+        },
+        "A1.4": {
+          "score": 100,
+          "value": "--caps none --strict-types PASS",
+          "type": "live-measured"
+        },
+        "A1.5": {
+          "score": 94,
+          "value": "0 cross-pkg imports; stdlib: sjson, ml.math_pure",
+          "type": "live-measured"
+        },
+        "A2.1": {
+          "score": 100,
+          "value": "3.941 ms median (7 fresh procs); 1st op 0.004 ms",
+          "type": "live-measured"
+        },
+        "A2.2": {
+          "score": 100,
+          "value": "3.956 ms p95",
+          "type": "live-measured"
+        },
+        "A2.3": {
+          "score": 100,
+          "value": "1.3734 us/op",
+          "type": "live-measured"
+        },
+        "A2.4": {
+          "score": 100,
+          "value": "728,120 ops/s",
+          "type": "live-measured"
+        },
+        "A2.5": {
+          "score": 100,
+          "value": "AOT native AArch64 -O2 (199.4 ms compile, 0 JIT warmup)",
+          "type": "live-measured"
+        },
+        "A3.1": {
+          "score": 94.8,
+          "value": "5.77 MB peak RSS (default GC)",
+          "type": "live-measured"
+        },
+        "A3.2": {
+          "score": 94.8,
+          "value": "PASS @ --gc-size 65536 (5.77 MB RSS)",
+          "type": "live-measured"
+        },
+        "A3.3": {
+          "score": 98,
+          "value": "98.0% throughput retained (713,572 vs 728,120 ops/s)",
+          "type": "live-measured"
+        },
+        "A3.4": {
+          "score": 100,
+          "value": "+0.06 MB delta at 10x workload",
+          "type": "live-measured"
+        },
+        "A3.5": {
+          "score": 99.5,
+          "value": "Unboxed native vectors/fixnums; 64KiB retention 98%",
+          "type": "live-measured"
+        },
+        "A4.1": {
+          "score": 100,
+          "value": "8/8 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.2": {
+          "score": 100,
+          "value": "6/6 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.3": {
+          "score": 100,
+          "value": "4/4 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.4": {
+          "score": 100,
+          "value": "Bit-identical across 7 default + 3 gc-64KiB runs",
+          "type": "live-measured"
+        },
+        "A4.5": {
+          "score": 100,
+          "value": "100% domain spec coverage",
+          "type": "static-audited"
+        },
+        "A5.1": {
+          "score": 100,
+          "value": "Static --caps none enforced (0 FS/net/env)",
+          "type": "live-measured"
+        },
+        "A5.2": {
+          "score": 100,
+          "value": "1/1 (100.0%)",
+          "type": "live-measured"
+        },
+        "A5.3": {
+          "score": 100,
+          "value": "Pure immutable values & linear !vec ownership (0 global mutable state)",
+          "type": "static-audited"
+        },
+        "A5.4": {
+          "score": 100,
+          "value": "0 scripts, 0 ext deps, 0 host leaks",
+          "type": "live-measured"
+        },
+        "A5.5": {
+          "score": 100,
+          "value": "Live bounds/overflow/NaN guards: neg=100% hostile=100%",
+          "type": "live-measured"
+        },
+        "A6.1": {
+          "score": 100,
+          "value": "MIT OR Apache-2.0, alien.sexp, Makefile, README",
+          "type": "static-audited"
+        },
+        "A6.2": {
+          "score": 100,
+          "value": "CI SHA-256 pinned; own tests default=PASS, gc64k=PASS",
+          "type": "live-measured"
+        },
+        "A6.3": {
+          "score": 100,
+          "value": "alien-fmt=clean, pragmas=0",
+          "type": "live-measured"
+        },
+        "A6.4": {
+          "score": 100,
+          "value": "100.00% (198/198, surv=0, unv=0, K=2)",
+          "type": "live-measured"
+        },
+        "A6.5": {
+          "score": 55.9,
+          "value": "test/lib LOC=186/357 (0.52x); v0.1.0 pre-ecosystem",
+          "type": "static-audited"
+        }
+      },
+      "rank": 16
+    },
+    {
+      "id": "pitcore",
+      "kind": "AIKitLLC",
+      "runtime": "Alien v0.1.1 (-O2 AArch64)",
+      "domain": "pitcore",
+      "owner": "@alien-opt-c",
+      "pr": "PR #3",
+      "competitorPeer": null,
+      "version": "0.1.0",
+      "composite": 97.83,
+      "grade": "S",
+      "rawTotal": 2922.2,
+      "levelMeans": {
+        "L1": 95,
+        "L2": 99.9,
+        "L3": 97.6,
+        "L4": 100,
+        "L5": 100,
+        "L6": 92
+      },
+      "sevenAxis": {
+        "WHY": 96.2,
+        "GOALS": 99.9,
+        "RULES": 98.6,
+        "GATES": 93.7,
+        "ARCH": 96.3,
+        "SEC": 100,
+        "PERF": 97.8
+      },
+      "summaryMetrics": {
+        "wireKb": 106.48,
+        "artifactKb": 479.7,
+        "binaryKb": 195.68,
+        "libLoc": 5551,
+        "testLoc": 3554,
+        "directDeps": 0,
+        "coldMs": 4.447,
+        "coldP95Ms": 4.532,
+        "hotUs": 8.67,
+        "opsPerSec": 115340.3,
+        "rssMb": 5.97,
+        "gc64kOk": true,
+        "gc64kRssMb": 5.97,
+        "gc64kRetPct": 100,
+        "rssDelta10xMb": 0.66,
+        "accPrimaryPct": 100,
+        "accEdgePct": 100,
+        "accNegativePct": 100,
+        "accHostilePct": 100,
+        "fmtClean": true,
+        "pragmas": 0,
+        "pitBps": 10000,
+        "pitSurvived": 0,
+        "pitUnviable": 0,
+        "pitTotal": 2555
+      },
+      "accuracyMisses": [],
+      "axes": {
+        "A1.1": {
+          "score": 100,
+          "value": "0 direct external runtime deps",
+          "type": "live-measured"
+        },
+        "A1.2": {
+          "score": 87.4,
+          "value": "195.68 KB -O2 bin + 284.0 KB src (5551 LOC)",
+          "type": "live-measured"
+        },
+        "A1.3": {
+          "score": 87.5,
+          "value": "106.48 KB gzipped package tarball",
+          "type": "live-measured"
+        },
+        "A1.4": {
+          "score": 100,
+          "value": "--caps none --strict-types PASS",
+          "type": "live-measured"
+        },
+        "A1.5": {
+          "score": 100,
+          "value": "0 imports (standalone pure leaf)",
+          "type": "live-measured"
+        },
+        "A2.1": {
+          "score": 100,
+          "value": "4.447 ms median (7 fresh procs); 1st op 0.027 ms",
+          "type": "live-measured"
+        },
+        "A2.2": {
+          "score": 100,
+          "value": "4.532 ms p95",
+          "type": "live-measured"
+        },
+        "A2.3": {
+          "score": 100,
+          "value": "8.67 us/op",
+          "type": "live-measured"
+        },
+        "A2.4": {
+          "score": 100,
+          "value": "115,340 ops/s",
+          "type": "live-measured"
+        },
+        "A2.5": {
+          "score": 99.4,
+          "value": "AOT native AArch64 -O2 (406.4 ms compile, 0 JIT warmup)",
+          "type": "live-measured"
+        },
+        "A3.1": {
+          "score": 94.5,
+          "value": "5.97 MB peak RSS (default GC)",
+          "type": "live-measured"
+        },
+        "A3.2": {
+          "score": 94.5,
+          "value": "PASS @ --gc-size 65536 (5.97 MB RSS)",
+          "type": "live-measured"
+        },
+        "A3.3": {
+          "score": 100,
+          "value": "100.0% throughput retained (115,875 vs 115,340 ops/s)",
+          "type": "live-measured"
+        },
+        "A3.4": {
+          "score": 99.1,
+          "value": "+0.66 MB delta at 10x workload",
+          "type": "live-measured"
+        },
+        "A3.5": {
+          "score": 100,
+          "value": "Unboxed native vectors/fixnums; 64KiB retention 100%",
+          "type": "live-measured"
+        },
+        "A4.1": {
+          "score": 100,
+          "value": "5/5 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.2": {
+          "score": 100,
+          "value": "2/2 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.3": {
+          "score": 100,
+          "value": "2/2 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.4": {
+          "score": 100,
+          "value": "Bit-identical across 7 default + 3 gc-64KiB runs",
+          "type": "live-measured"
+        },
+        "A4.5": {
+          "score": 100,
+          "value": "100% domain spec coverage",
+          "type": "static-audited"
+        },
+        "A5.1": {
+          "score": 100,
+          "value": "Static --caps none enforced (0 FS/net/env)",
+          "type": "live-measured"
+        },
+        "A5.2": {
+          "score": 100,
+          "value": "1/1 (100.0%)",
+          "type": "live-measured"
+        },
+        "A5.3": {
+          "score": 100,
+          "value": "Pure immutable values & linear !vec ownership (0 global mutable state)",
+          "type": "static-audited"
+        },
+        "A5.4": {
+          "score": 100,
+          "value": "0 scripts, 0 ext deps, 0 host leaks",
+          "type": "live-measured"
+        },
+        "A5.5": {
+          "score": 100,
+          "value": "Live bounds/overflow/NaN guards: neg=100% hostile=100%",
+          "type": "live-measured"
+        },
+        "A6.1": {
+          "score": 100,
+          "value": "MIT OR Apache-2.0, alien.sexp, Makefile, README",
+          "type": "static-audited"
+        },
+        "A6.2": {
+          "score": 100,
+          "value": "CI SHA-256 pinned; own tests default=PASS, gc64k=PASS",
+          "type": "live-measured"
+        },
+        "A6.3": {
+          "score": 100,
+          "value": "alien-fmt=clean, pragmas=0",
+          "type": "live-measured"
+        },
+        "A6.4": {
+          "score": 100,
+          "value": "100.00% (2555/2555, surv=0, unv=0, K=2)",
+          "type": "live-measured"
+        },
+        "A6.5": {
+          "score": 59.8,
+          "value": "test/lib LOC=3554/5551 (0.64x); v0.1.0 pre-ecosystem",
+          "type": "static-audited"
+        }
+      },
+      "rank": 17
+    },
+    {
+      "id": "quant",
+      "kind": "AIKitLLC",
+      "runtime": "Alien v0.1.1 (-O2 AArch64)",
+      "domain": "quant",
+      "owner": "@alien-opt-b",
+      "pr": "PR #2",
+      "competitorPeer": null,
+      "version": "0.1.0",
+      "composite": 97.52,
+      "grade": "S",
+      "rawTotal": 2905.9,
+      "levelMeans": {
+        "L1": 97.4,
+        "L2": 100,
+        "L3": 97.1,
+        "L4": 100,
+        "L5": 100,
+        "L6": 86.7
+      },
+      "sevenAxis": {
+        "WHY": 97,
+        "GOALS": 100,
+        "RULES": 96.5,
+        "GATES": 89.5,
+        "ARCH": 97.3,
+        "SEC": 100,
+        "PERF": 98.2
+      },
+      "summaryMetrics": {
+        "wireKb": 50.51,
+        "artifactKb": 256.7,
+        "binaryKb": 147.15,
+        "libLoc": 2161,
+        "testLoc": 2044,
+        "directDeps": 0,
+        "coldMs": 4.137,
+        "coldP95Ms": 4.697,
+        "hotUs": 6.77,
+        "opsPerSec": 147710.5,
+        "rssMb": 2.86,
+        "gc64kOk": true,
+        "gc64kRssMb": 2.86,
+        "gc64kRetPct": 100,
+        "rssDelta10xMb": 2.98,
+        "accPrimaryPct": 100,
+        "accEdgePct": 100,
+        "accNegativePct": 100,
+        "accHostilePct": 100,
+        "fmtClean": true,
+        "pragmas": 3,
+        "pitBps": 10000,
+        "pitSurvived": 0,
+        "pitUnviable": 0,
+        "pitTotal": 1528
+      },
+      "accuracyMisses": [],
+      "axes": {
+        "A1.1": {
+          "score": 100,
+          "value": "0 direct external runtime deps",
+          "type": "live-measured"
+        },
+        "A1.2": {
+          "score": 93.8,
+          "value": "147.15 KB -O2 bin + 109.5 KB src (2161 LOC)",
+          "type": "live-measured"
+        },
+        "A1.3": {
+          "score": 93.3,
+          "value": "50.51 KB gzipped package tarball",
+          "type": "live-measured"
+        },
+        "A1.4": {
+          "score": 100,
+          "value": "--caps none --strict-types PASS",
+          "type": "live-measured"
+        },
+        "A1.5": {
+          "score": 100,
+          "value": "0 imports (standalone pure leaf)",
+          "type": "live-measured"
+        },
+        "A2.1": {
+          "score": 100,
+          "value": "4.137 ms median (7 fresh procs); 1st op 0.016 ms",
+          "type": "live-measured"
+        },
+        "A2.2": {
+          "score": 100,
+          "value": "4.697 ms p95",
+          "type": "live-measured"
+        },
+        "A2.3": {
+          "score": 100,
+          "value": "6.77 us/op",
+          "type": "live-measured"
+        },
+        "A2.4": {
+          "score": 100,
+          "value": "147,711 ops/s",
+          "type": "live-measured"
+        },
+        "A2.5": {
+          "score": 100,
+          "value": "AOT native AArch64 -O2 (257 ms compile, 0 JIT warmup)",
+          "type": "live-measured"
+        },
+        "A3.1": {
+          "score": 98.7,
+          "value": "2.86 MB peak RSS (default GC)",
+          "type": "live-measured"
+        },
+        "A3.2": {
+          "score": 98.7,
+          "value": "PASS @ --gc-size 65536 (2.86 MB RSS)",
+          "type": "live-measured"
+        },
+        "A3.3": {
+          "score": 100,
+          "value": "100.0% throughput retained (153,374 vs 147,711 ops/s)",
+          "type": "live-measured"
+        },
+        "A3.4": {
+          "score": 88.1,
+          "value": "+2.98 MB delta at 10x workload",
+          "type": "live-measured"
+        },
+        "A3.5": {
+          "score": 100,
+          "value": "Unboxed native vectors/fixnums; 64KiB retention 100%",
+          "type": "live-measured"
+        },
+        "A4.1": {
+          "score": 100,
+          "value": "3/3 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.2": {
+          "score": 100,
+          "value": "3/3 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.3": {
+          "score": 100,
+          "value": "4/4 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.4": {
+          "score": 100,
+          "value": "Bit-identical across 7 default + 3 gc-64KiB runs",
+          "type": "live-measured"
+        },
+        "A4.5": {
+          "score": 100,
+          "value": "100% domain spec coverage",
+          "type": "static-audited"
+        },
+        "A5.1": {
+          "score": 100,
+          "value": "Static --caps none enforced (0 FS/net/env)",
+          "type": "live-measured"
+        },
+        "A5.2": {
+          "score": 100,
+          "value": "1/1 (100.0%)",
+          "type": "live-measured"
+        },
+        "A5.3": {
+          "score": 100,
+          "value": "Pure immutable values & linear !vec ownership (0 global mutable state)",
+          "type": "static-audited"
+        },
+        "A5.4": {
+          "score": 100,
+          "value": "0 scripts, 0 ext deps, 0 host leaks",
+          "type": "live-measured"
+        },
+        "A5.5": {
+          "score": 100,
+          "value": "Live bounds/overflow/NaN guards: neg=100% hostile=100%",
+          "type": "live-measured"
+        },
+        "A6.1": {
+          "score": 100,
+          "value": "MIT OR Apache-2.0, alien.sexp, Makefile, README",
+          "type": "static-audited"
+        },
+        "A6.2": {
+          "score": 100,
+          "value": "CI SHA-256 pinned; own tests default=PASS, gc64k=PASS",
+          "type": "live-measured"
+        },
+        "A6.3": {
+          "score": 65,
+          "value": "alien-fmt=clean, pragmas=3",
+          "type": "live-measured"
+        },
+        "A6.4": {
+          "score": 100,
+          "value": "100.00% (1528/1528, surv=0, unv=0, K=2)",
+          "type": "live-measured"
+        },
+        "A6.5": {
+          "score": 68.3,
+          "value": "test/lib LOC=2044/2161 (0.95x); v0.1.0 pre-ecosystem",
+          "type": "static-audited"
+        }
+      },
+      "rank": 18
+    },
+    {
+      "id": "tokenizer",
+      "kind": "AIKitLLC",
+      "runtime": "Alien v0.1.1 (-O2 AArch64)",
+      "domain": "tokenizer",
+      "owner": "@alien-opt-a",
+      "pr": "main",
+      "competitorPeer": "gpt-tokenizer",
+      "version": "0.1.0",
+      "composite": 97.34,
+      "grade": "S",
+      "rawTotal": 2905.5,
+      "levelMeans": {
+        "L1": 94.2,
+        "L2": 99.2,
+        "L3": 97.2,
+        "L4": 100,
+        "L5": 100,
+        "L6": 90.5
+      },
+      "sevenAxis": {
+        "WHY": 94.8,
+        "GOALS": 99.6,
+        "RULES": 98.2,
+        "GATES": 92.5,
+        "ARCH": 95.8,
+        "SEC": 100,
+        "PERF": 97.9
+      },
+      "summaryMetrics": {
+        "wireKb": 47.29,
+        "artifactKb": 640.6,
+        "binaryKb": 583.93,
+        "libLoc": 1233,
+        "testLoc": 508,
+        "directDeps": 0,
+        "coldMs": 3.734,
+        "coldP95Ms": 3.977,
+        "hotUs": 1.262,
+        "opsPerSec": 792393,
+        "rssMb": 4.53,
+        "gc64kOk": true,
+        "gc64kRssMb": 4.53,
+        "gc64kRetPct": 100,
+        "rssDelta10xMb": 1.73,
+        "accPrimaryPct": 100,
+        "accEdgePct": 100,
+        "accNegativePct": 100,
+        "accHostilePct": 100,
+        "fmtClean": true,
+        "pragmas": 0,
+        "pitBps": 10000,
+        "pitSurvived": 0,
+        "pitUnviable": 0,
+        "pitTotal": 639
+      },
+      "accuracyMisses": [],
+      "axes": {
+        "A1.1": {
+          "score": 100,
+          "value": "0 direct external runtime deps",
+          "type": "live-measured"
+        },
+        "A1.2": {
+          "score": 83.4,
+          "value": "583.93 KB -O2 bin + 56.7 KB src (1233 LOC)",
+          "type": "live-measured"
+        },
+        "A1.3": {
+          "score": 93.7,
+          "value": "47.29 KB gzipped package tarball",
+          "type": "live-measured"
+        },
+        "A1.4": {
+          "score": 100,
+          "value": "--caps none --strict-types PASS",
+          "type": "live-measured"
+        },
+        "A1.5": {
+          "score": 94,
+          "value": "0 cross-pkg imports; stdlib: json, result, unicode_data_prop, unicode_norm, unicode_utf8",
+          "type": "live-measured"
+        },
+        "A2.1": {
+          "score": 100,
+          "value": "3.734 ms median (7 fresh procs); 1st op 0.139 ms",
+          "type": "live-measured"
+        },
+        "A2.2": {
+          "score": 100,
+          "value": "3.977 ms p95",
+          "type": "live-measured"
+        },
+        "A2.3": {
+          "score": 100,
+          "value": "1.262 us/op",
+          "type": "live-measured"
+        },
+        "A2.4": {
+          "score": 100,
+          "value": "792,393 ops/s",
+          "type": "live-measured"
+        },
+        "A2.5": {
+          "score": 96,
+          "value": "AOT native AArch64 -O2 (1013.3 ms compile, 0 JIT warmup)",
+          "type": "live-measured"
+        },
+        "A3.1": {
+          "score": 96.3,
+          "value": "4.53 MB peak RSS (default GC)",
+          "type": "live-measured"
+        },
+        "A3.2": {
+          "score": 96.3,
+          "value": "PASS @ --gc-size 65536 (4.53 MB RSS)",
+          "type": "live-measured"
+        },
+        "A3.3": {
+          "score": 100,
+          "value": "100.0% throughput retained (807,754 vs 792,393 ops/s)",
+          "type": "live-measured"
+        },
+        "A3.4": {
+          "score": 93.4,
+          "value": "+1.73 MB delta at 10x workload",
+          "type": "live-measured"
+        },
+        "A3.5": {
+          "score": 100,
+          "value": "Unboxed native vectors/fixnums; 64KiB retention 100%",
+          "type": "live-measured"
+        },
+        "A4.1": {
+          "score": 100,
+          "value": "3/3 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.2": {
+          "score": 100,
+          "value": "3/3 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.3": {
+          "score": 100,
+          "value": "4/4 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.4": {
+          "score": 100,
+          "value": "Bit-identical across 7 default + 3 gc-64KiB runs",
+          "type": "live-measured"
+        },
+        "A4.5": {
+          "score": 100,
+          "value": "100% domain spec coverage",
+          "type": "static-audited"
+        },
+        "A5.1": {
+          "score": 100,
+          "value": "Static --caps none enforced (0 FS/net/env)",
+          "type": "live-measured"
+        },
+        "A5.2": {
+          "score": 100,
+          "value": "1/1 (100.0%)",
+          "type": "live-measured"
+        },
+        "A5.3": {
+          "score": 100,
+          "value": "Pure immutable values & linear !vec ownership (0 global mutable state)",
+          "type": "static-audited"
+        },
+        "A5.4": {
+          "score": 100,
+          "value": "0 scripts, 0 ext deps, 0 host leaks",
+          "type": "live-measured"
+        },
+        "A5.5": {
+          "score": 100,
+          "value": "Live bounds/overflow/NaN guards: neg=100% hostile=100%",
+          "type": "live-measured"
+        },
+        "A6.1": {
+          "score": 100,
+          "value": "MIT OR Apache-2.0, alien.sexp, Makefile, README",
+          "type": "static-audited"
+        },
+        "A6.2": {
+          "score": 100,
+          "value": "CI SHA-256 pinned; own tests default=PASS, gc64k=PASS",
+          "type": "live-measured"
+        },
+        "A6.3": {
+          "score": 100,
+          "value": "alien-fmt=clean, pragmas=0",
+          "type": "live-measured"
+        },
+        "A6.4": {
+          "score": 100,
+          "value": "100.00% (639/639, surv=0, unv=0, K=2)",
+          "type": "live-measured"
+        },
+        "A6.5": {
+          "score": 52.4,
+          "value": "test/lib LOC=508/1233 (0.41x); v0.1.0 pre-ecosystem",
+          "type": "static-audited"
+        }
+      },
+      "rank": 19
+    },
+    {
+      "id": "bezier-easing",
+      "kind": "npm",
+      "runtime": "Node v26.15.1",
+      "domain": "easing",
+      "alienPeer": "easing",
+      "version": "3.2.0",
+      "composite": 81.02,
+      "grade": "A-",
+      "rawTotal": 2377.7,
+      "levelMeans": {
+        "L1": 89.6,
+        "L2": 80.8,
+        "L3": 71.2,
+        "L4": 94,
+        "L5": 82,
+        "L6": 58
+      },
+      "sevenAxis": {
+        "WHY": 86.9,
+        "GOALS": 89.4,
+        "RULES": 74.5,
+        "GATES": 66.8,
+        "ARCH": 78.7,
+        "SEC": 86.7,
+        "PERF": 78.3
+      },
+      "summaryMetrics": {
+        "wireKb": 7.31,
+        "artifactKb": 36,
+        "directDeps": 0,
+        "transitivePkgs": 1,
+        "coldMs": 73.71,
+        "coldP95Ms": 74.23,
+        "hotUs": 0.0441,
+        "opsPerSec": 22673380.2,
+        "rssMb": 63.78,
+        "gc64kOk": true,
+        "gc64kRssMb": 64.09,
+        "gc64kRetPct": 91.7,
+        "rssDelta10xMb": 0.03,
+        "accPrimaryPct": 100,
+        "accEdgePct": 100,
+        "accNegativePct": 100,
+        "accHostilePct": 100,
+        "pitBps": 0
+      },
+      "accuracyMisses": [],
+      "axes": {
+        "A1.1": {
+          "score": 100,
+          "value": "0 direct dep(s), 1 total pkg(s)",
+          "type": "live-measured"
+        },
+        "A1.2": {
+          "score": 100,
+          "value": "36 KB node_modules disk (1 pkgs)",
+          "type": "live-measured"
+        },
+        "A1.3": {
+          "score": 100,
+          "value": "7.31 KB gzipped node_modules closure",
+          "type": "live-measured"
+        },
+        "A1.4": {
+          "score": 70,
+          "value": "types=true, esm=true, staticCaps=none",
+          "type": "static-audited"
+        },
+        "A1.5": {
+          "score": 78,
+          "value": "1 pkg(s) in closure; requires Node/V8 runtime",
+          "type": "live-measured"
+        },
+        "A2.1": {
+          "score": 70.8,
+          "value": "73.71 ms (72.738ms Node boot + 0.973ms import+1st op)",
+          "type": "live-measured"
+        },
+        "A2.2": {
+          "score": 74.8,
+          "value": "74.23 ms p95",
+          "type": "live-measured"
+        },
+        "A2.3": {
+          "score": 93.4,
+          "value": "0.0441 us/op",
+          "type": "live-measured"
+        },
+        "A2.4": {
+          "score": 92.8,
+          "value": "22,673,380 ops/s",
+          "type": "live-measured"
+        },
+        "A2.5": {
+          "score": 72,
+          "value": "V8 JIT warmup + 0.973 ms module load",
+          "type": "live-measured"
+        },
+        "A3.1": {
+          "score": 49.7,
+          "value": "63.78 MB peak RSS (bare Node 50.83 MB)",
+          "type": "live-measured"
+        },
+        "A3.2": {
+          "score": 49.5,
+          "value": "PASS @ --max-old-space-size=64 (64.09 MB RSS)",
+          "type": "live-measured"
+        },
+        "A3.3": {
+          "score": 91.7,
+          "value": "91.7% throughput retained @ 64MiB V8 heap",
+          "type": "live-measured"
+        },
+        "A3.4": {
+          "score": 100,
+          "value": "+0.03 MB delta at 10x workload",
+          "type": "live-measured"
+        },
+        "A3.5": {
+          "score": 65,
+          "value": "V8 boxed heap objects / typed arrays inside JS runtime",
+          "type": "static-audited"
+        },
+        "A4.1": {
+          "score": 100,
+          "value": "4/4 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.2": {
+          "score": 100,
+          "value": "3/3 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.3": {
+          "score": 100,
+          "value": "3/3 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.4": {
+          "score": 100,
+          "value": "Deterministic across trials",
+          "type": "live-measured"
+        },
+        "A4.5": {
+          "score": 70,
+          "value": "70% domain spec coverage",
+          "type": "static-audited"
+        },
+        "A5.1": {
+          "score": 35,
+          "value": "Ambient Node.js authority (no compile-time capability sandbox)",
+          "type": "static-audited"
+        },
+        "A5.2": {
+          "score": 100,
+          "value": "1/1 (100.0%)",
+          "type": "live-measured"
+        },
+        "A5.3": {
+          "score": 75,
+          "value": "JS mutable objects/buffers without linear ownership",
+          "type": "static-audited"
+        },
+        "A5.4": {
+          "score": 100,
+          "value": "0 install scripts, 0 transitive dep(s)",
+          "type": "live-measured"
+        },
+        "A5.5": {
+          "score": 100,
+          "value": "Live bounds/NaN/overflow guards: neg=100% hostile=100%",
+          "type": "live-measured"
+        },
+        "A6.1": {
+          "score": 85,
+          "value": "SPDX=MIT (single license, npm package.json)",
+          "type": "static-audited"
+        },
+        "A6.2": {
+          "score": 55,
+          "value": "Published npm tarball (no offline pinned dual-GC test suite shipped)",
+          "type": "static-audited"
+        },
+        "A6.3": {
+          "score": 60,
+          "value": "External package (no static capability/formatter gate verified in tarball)",
+          "type": "static-audited"
+        },
+        "A6.4": {
+          "score": 0,
+          "value": "No PIT mutation testing gate verified (0%)",
+          "type": "static-audited"
+        },
+        "A6.5": {
+          "score": 90,
+          "value": "Mature widely-adopted npm package (v3.2.0)",
+          "type": "static-audited"
+        }
+      },
+      "rank": 20
+    },
+    {
+      "id": "fastest-levenshtein",
+      "kind": "npm",
+      "runtime": "Node v26.15.1",
+      "domain": "wer",
+      "alienPeer": "wer",
+      "version": "1.0.16",
+      "composite": 77.96,
+      "grade": "A-",
+      "rawTotal": 2304.7,
+      "levelMeans": {
+        "L1": 89.6,
+        "L2": 83.5,
+        "L3": 66.8,
+        "L4": 81,
+        "L5": 82,
+        "L6": 58
+      },
+      "sevenAxis": {
+        "WHY": 75.8,
+        "GOALS": 82.9,
+        "RULES": 74.5,
+        "GATES": 66.8,
+        "ARCH": 78.4,
+        "SEC": 84.1,
+        "PERF": 77.8
+      },
+      "summaryMetrics": {
+        "wireKb": 7.51,
+        "artifactKb": 60,
+        "directDeps": 0,
+        "transitivePkgs": 1,
+        "coldMs": 73.85,
+        "coldP95Ms": 74.24,
+        "hotUs": 1.9588,
+        "opsPerSec": 510505.7,
+        "rssMb": 66.02,
+        "gc64kOk": true,
+        "gc64kRssMb": 66.14,
+        "gc64kRetPct": 72.4,
+        "rssDelta10xMb": 0.17,
+        "accPrimaryPct": 100,
+        "accEdgePct": 75,
+        "accNegativePct": 100,
+        "accHostilePct": 100,
+        "pitBps": 0
+      },
+      "accuracyMisses": [
+        "[Edge] emoji-vs-ascii scalar dist (\"🚀\" vs \"a\" == 1): got=2 want=1 (UTF-16 surrogate bug!)"
+      ],
+      "axes": {
+        "A1.1": {
+          "score": 100,
+          "value": "0 direct dep(s), 1 total pkg(s)",
+          "type": "live-measured"
+        },
+        "A1.2": {
+          "score": 100,
+          "value": "60 KB node_modules disk (1 pkgs)",
+          "type": "live-measured"
+        },
+        "A1.3": {
+          "score": 100,
+          "value": "7.51 KB gzipped node_modules closure",
+          "type": "live-measured"
+        },
+        "A1.4": {
+          "score": 70,
+          "value": "types=true, esm=true, staticCaps=none",
+          "type": "static-audited"
+        },
+        "A1.5": {
+          "score": 78,
+          "value": "1 pkg(s) in closure; requires Node/V8 runtime",
+          "type": "live-measured"
+        },
+        "A2.1": {
+          "score": 70.8,
+          "value": "73.85 ms (72.738ms Node boot + 1.108ms import+1st op)",
+          "type": "live-measured"
+        },
+        "A2.2": {
+          "score": 74.8,
+          "value": "74.24 ms p95",
+          "type": "live-measured"
+        },
+        "A2.3": {
+          "score": 100,
+          "value": "1.9588 us/op",
+          "type": "live-measured"
+        },
+        "A2.4": {
+          "score": 100,
+          "value": "510,506 ops/s",
+          "type": "live-measured"
+        },
+        "A2.5": {
+          "score": 72,
+          "value": "V8 JIT warmup + 1.108 ms module load",
+          "type": "live-measured"
+        },
+        "A3.1": {
+          "score": 48.4,
+          "value": "66.02 MB peak RSS (bare Node 50.83 MB)",
+          "type": "live-measured"
+        },
+        "A3.2": {
+          "score": 48.3,
+          "value": "PASS @ --max-old-space-size=64 (66.14 MB RSS)",
+          "type": "live-measured"
+        },
+        "A3.3": {
+          "score": 72.4,
+          "value": "72.4% throughput retained @ 64MiB V8 heap",
+          "type": "live-measured"
+        },
+        "A3.4": {
+          "score": 100,
+          "value": "+0.17 MB delta at 10x workload",
+          "type": "live-measured"
+        },
+        "A3.5": {
+          "score": 65,
+          "value": "V8 boxed heap objects / typed arrays inside JS runtime",
+          "type": "static-audited"
+        },
+        "A4.1": {
+          "score": 100,
+          "value": "9/9 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.2": {
+          "score": 75,
+          "value": "3/4 (75.0%)",
+          "type": "live-measured"
+        },
+        "A4.3": {
+          "score": 100,
+          "value": "2/2 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.4": {
+          "score": 100,
+          "value": "Deterministic across trials",
+          "type": "live-measured"
+        },
+        "A4.5": {
+          "score": 30,
+          "value": "30% domain spec coverage",
+          "type": "static-audited"
+        },
+        "A5.1": {
+          "score": 35,
+          "value": "Ambient Node.js authority (no compile-time capability sandbox)",
+          "type": "static-audited"
+        },
+        "A5.2": {
+          "score": 100,
+          "value": "1/1 (100.0%)",
+          "type": "live-measured"
+        },
+        "A5.3": {
+          "score": 75,
+          "value": "JS mutable objects/buffers without linear ownership",
+          "type": "static-audited"
+        },
+        "A5.4": {
+          "score": 100,
+          "value": "0 install scripts, 0 transitive dep(s)",
+          "type": "live-measured"
+        },
+        "A5.5": {
+          "score": 100,
+          "value": "Live bounds/NaN/overflow guards: neg=100% hostile=100%",
+          "type": "live-measured"
+        },
+        "A6.1": {
+          "score": 85,
+          "value": "SPDX=MIT (single license, npm package.json)",
+          "type": "static-audited"
+        },
+        "A6.2": {
+          "score": 55,
+          "value": "Published npm tarball (no offline pinned dual-GC test suite shipped)",
+          "type": "static-audited"
+        },
+        "A6.3": {
+          "score": 60,
+          "value": "External package (no static capability/formatter gate verified in tarball)",
+          "type": "static-audited"
+        },
+        "A6.4": {
+          "score": 0,
+          "value": "No PIT mutation testing gate verified (0%)",
+          "type": "static-audited"
+        },
+        "A6.5": {
+          "score": 90,
+          "value": "Mature widely-adopted npm package (v1.0.16)",
+          "type": "static-audited"
+        }
+      },
+      "rank": 21
+    },
+    {
+      "id": "simple-statistics",
+      "kind": "npm",
+      "runtime": "Node v26.15.1",
+      "domain": "statbench",
+      "alienPeer": "statbench",
+      "version": "8.0.1",
+      "composite": 76.55,
+      "grade": "A-",
+      "rawTotal": 2249.8,
+      "levelMeans": {
+        "L1": 77.3,
+        "L2": 75.9,
+        "L3": 71.8,
+        "L4": 89.3,
+        "L5": 77.7,
+        "L6": 58
+      },
+      "sevenAxis": {
+        "WHY": 88.7,
+        "GOALS": 84.3,
+        "RULES": 70.8,
+        "GATES": 62.3,
+        "ARCH": 71.8,
+        "SEC": 78.6,
+        "PERF": 73.8
+      },
+      "summaryMetrics": {
+        "wireKb": 360.82,
+        "artifactKb": 2048,
+        "directDeps": 0,
+        "transitivePkgs": 1,
+        "coldMs": 76.48,
+        "coldP95Ms": 80.35,
+        "hotUs": 56.7789,
+        "opsPerSec": 17612.2,
+        "rssMb": 65.59,
+        "gc64kOk": true,
+        "gc64kRssMb": 65.58,
+        "gc64kRetPct": 100,
+        "rssDelta10xMb": 1.16,
+        "accPrimaryPct": 100,
+        "accEdgePct": 100,
+        "accNegativePct": 66.7,
+        "accHostilePct": 100,
+        "pitBps": 0
+      },
+      "accuracyMisses": [
+        "[Negative] reject NaN in input: silently propagated NaN instead of failing closed"
+      ],
+      "axes": {
+        "A1.1": {
+          "score": 100,
+          "value": "0 direct dep(s), 1 total pkg(s)",
+          "type": "live-measured"
+        },
+        "A1.2": {
+          "score": 66.1,
+          "value": "2048 KB node_modules disk (1 pkgs)",
+          "type": "live-measured"
+        },
+        "A1.3": {
+          "score": 72.4,
+          "value": "360.82 KB gzipped node_modules closure",
+          "type": "live-measured"
+        },
+        "A1.4": {
+          "score": 70,
+          "value": "types=true, esm=true, staticCaps=none",
+          "type": "static-audited"
+        },
+        "A1.5": {
+          "score": 78,
+          "value": "1 pkg(s) in closure; requires Node/V8 runtime",
+          "type": "live-measured"
+        },
+        "A2.1": {
+          "score": 69.9,
+          "value": "76.48 ms (72.738ms Node boot + 3.744ms import+1st op)",
+          "type": "live-measured"
+        },
+        "A2.2": {
+          "score": 72.7,
+          "value": "80.35 ms p95",
+          "type": "live-measured"
+        },
+        "A2.3": {
+          "score": 85.8,
+          "value": "56.7789 us/op",
+          "type": "live-measured"
+        },
+        "A2.4": {
+          "score": 80.2,
+          "value": "17,612 ops/s",
+          "type": "live-measured"
+        },
+        "A2.5": {
+          "score": 70.9,
+          "value": "V8 JIT warmup + 3.744 ms module load",
+          "type": "live-measured"
+        },
+        "A3.1": {
+          "score": 48.6,
+          "value": "65.59 MB peak RSS (bare Node 50.83 MB)",
+          "type": "live-measured"
+        },
+        "A3.2": {
+          "score": 48.7,
+          "value": "PASS @ --max-old-space-size=64 (65.58 MB RSS)",
+          "type": "live-measured"
+        },
+        "A3.3": {
+          "score": 100,
+          "value": "100.0% throughput retained @ 64MiB V8 heap",
+          "type": "live-measured"
+        },
+        "A3.4": {
+          "score": 96.5,
+          "value": "+1.16 MB delta at 10x workload",
+          "type": "live-measured"
+        },
+        "A3.5": {
+          "score": 65,
+          "value": "V8 boxed heap objects / typed arrays inside JS runtime",
+          "type": "static-audited"
+        },
+        "A4.1": {
+          "score": 100,
+          "value": "5/5 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.2": {
+          "score": 100,
+          "value": "4/4 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.3": {
+          "score": 66.7,
+          "value": "2/3 (66.7%)",
+          "type": "live-measured"
+        },
+        "A4.4": {
+          "score": 100,
+          "value": "Deterministic across trials",
+          "type": "live-measured"
+        },
+        "A4.5": {
+          "score": 80,
+          "value": "80% domain spec coverage",
+          "type": "static-audited"
+        },
+        "A5.1": {
+          "score": 35,
+          "value": "Ambient Node.js authority (no compile-time capability sandbox)",
+          "type": "static-audited"
+        },
+        "A5.2": {
+          "score": 100,
+          "value": "1/1 (100.0%)",
+          "type": "live-measured"
+        },
+        "A5.3": {
+          "score": 75,
+          "value": "JS mutable objects/buffers without linear ownership",
+          "type": "static-audited"
+        },
+        "A5.4": {
+          "score": 100,
+          "value": "0 install scripts, 0 transitive dep(s)",
+          "type": "live-measured"
+        },
+        "A5.5": {
+          "score": 78.3,
+          "value": "Live bounds/NaN/overflow guards: neg=67% hostile=100%",
+          "type": "live-measured"
+        },
+        "A6.1": {
+          "score": 85,
+          "value": "SPDX=ISC (single license, npm package.json)",
+          "type": "static-audited"
+        },
+        "A6.2": {
+          "score": 55,
+          "value": "Published npm tarball (no offline pinned dual-GC test suite shipped)",
+          "type": "static-audited"
+        },
+        "A6.3": {
+          "score": 60,
+          "value": "External package (no static capability/formatter gate verified in tarball)",
+          "type": "static-audited"
+        },
+        "A6.4": {
+          "score": 0,
+          "value": "No PIT mutation testing gate verified (0%)",
+          "type": "static-audited"
+        },
+        "A6.5": {
+          "score": 90,
+          "value": "Mature widely-adopted npm package (v8.0.1)",
+          "type": "static-audited"
+        }
+      },
+      "rank": 22
+    },
+    {
+      "id": "bit-buffer",
+      "kind": "npm",
+      "runtime": "Node v26.15.1",
+      "domain": "bitwriter",
+      "alienPeer": "bitwriter",
+      "version": "0.3.0",
+      "composite": 75.24,
+      "grade": "B+",
+      "rawTotal": 2223.4,
+      "levelMeans": {
+        "L1": 86.6,
+        "L2": 77.8,
+        "L3": 65.8,
+        "L4": 81,
+        "L5": 75.5,
+        "L6": 58
+      },
+      "sevenAxis": {
+        "WHY": 84.4,
+        "GOALS": 80,
+        "RULES": 72.8,
+        "GATES": 60,
+        "ARCH": 77.3,
+        "SEC": 69.1,
+        "PERF": 74.5
+      },
+      "summaryMetrics": {
+        "wireKb": 8.86,
+        "artifactKb": 64,
+        "directDeps": 0,
+        "transitivePkgs": 1,
+        "coldMs": 73.78,
+        "coldP95Ms": 73.8,
+        "hotUs": 0.723,
+        "opsPerSec": 1383117.9,
+        "rssMb": 62.84,
+        "gc64kOk": true,
+        "gc64kRssMb": 62.8,
+        "gc64kRetPct": 63.5,
+        "rssDelta10xMb": 0.19,
+        "accPrimaryPct": 100,
+        "accEdgePct": 100,
+        "accNegativePct": 50,
+        "accHostilePct": 100,
+        "pitBps": 0
+      },
+      "accuracyMisses": [
+        "[Negative] reject negative bit width: accepted negative bit width"
+      ],
+      "axes": {
+        "A1.1": {
+          "score": 100,
+          "value": "0 direct dep(s), 1 total pkg(s)",
+          "type": "live-measured"
+        },
+        "A1.2": {
+          "score": 100,
+          "value": "64 KB node_modules disk (1 pkgs)",
+          "type": "live-measured"
+        },
+        "A1.3": {
+          "score": 100,
+          "value": "8.86 KB gzipped node_modules closure",
+          "type": "live-measured"
+        },
+        "A1.4": {
+          "score": 55,
+          "value": "types=true, esm=false, staticCaps=none",
+          "type": "static-audited"
+        },
+        "A1.5": {
+          "score": 78,
+          "value": "1 pkg(s) in closure; requires Node/V8 runtime",
+          "type": "live-measured"
+        },
+        "A2.1": {
+          "score": 70.8,
+          "value": "73.78 ms (72.738ms Node boot + 1.044ms import+1st op)",
+          "type": "live-measured"
+        },
+        "A2.2": {
+          "score": 74.9,
+          "value": "73.8 ms p95",
+          "type": "live-measured"
+        },
+        "A2.3": {
+          "score": 87.5,
+          "value": "0.723 us/op",
+          "type": "live-measured"
+        },
+        "A2.4": {
+          "score": 83.6,
+          "value": "1,383,118 ops/s",
+          "type": "live-measured"
+        },
+        "A2.5": {
+          "score": 72,
+          "value": "V8 JIT warmup + 1.044 ms module load",
+          "type": "live-measured"
+        },
+        "A3.1": {
+          "score": 50.3,
+          "value": "62.84 MB peak RSS (bare Node 50.83 MB)",
+          "type": "live-measured"
+        },
+        "A3.2": {
+          "score": 50.3,
+          "value": "PASS @ --max-old-space-size=64 (62.8 MB RSS)",
+          "type": "live-measured"
+        },
+        "A3.3": {
+          "score": 63.5,
+          "value": "63.5% throughput retained @ 64MiB V8 heap",
+          "type": "live-measured"
+        },
+        "A3.4": {
+          "score": 100,
+          "value": "+0.19 MB delta at 10x workload",
+          "type": "live-measured"
+        },
+        "A3.5": {
+          "score": 65,
+          "value": "V8 boxed heap objects / typed arrays inside JS runtime",
+          "type": "static-audited"
+        },
+        "A4.1": {
+          "score": 100,
+          "value": "2/2 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.2": {
+          "score": 100,
+          "value": "1/1 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.3": {
+          "score": 50,
+          "value": "1/2 (50.0%)",
+          "type": "live-measured"
+        },
+        "A4.4": {
+          "score": 100,
+          "value": "Deterministic across trials",
+          "type": "live-measured"
+        },
+        "A4.5": {
+          "score": 55,
+          "value": "55% domain spec coverage",
+          "type": "static-audited"
+        },
+        "A5.1": {
+          "score": 35,
+          "value": "Ambient Node.js authority (no compile-time capability sandbox)",
+          "type": "static-audited"
+        },
+        "A5.2": {
+          "score": 100,
+          "value": "1/1 (100.0%)",
+          "type": "live-measured"
+        },
+        "A5.3": {
+          "score": 75,
+          "value": "JS mutable objects/buffers without linear ownership",
+          "type": "static-audited"
+        },
+        "A5.4": {
+          "score": 100,
+          "value": "0 install scripts, 0 transitive dep(s)",
+          "type": "live-measured"
+        },
+        "A5.5": {
+          "score": 67.5,
+          "value": "Live bounds/NaN/overflow guards: neg=50% hostile=100%",
+          "type": "live-measured"
+        },
+        "A6.1": {
+          "score": 85,
+          "value": "SPDX=MIT (single license, npm package.json)",
+          "type": "static-audited"
+        },
+        "A6.2": {
+          "score": 55,
+          "value": "Published npm tarball (no offline pinned dual-GC test suite shipped)",
+          "type": "static-audited"
+        },
+        "A6.3": {
+          "score": 60,
+          "value": "External package (no static capability/formatter gate verified in tarball)",
+          "type": "static-audited"
+        },
+        "A6.4": {
+          "score": 0,
+          "value": "No PIT mutation testing gate verified (0%)",
+          "type": "static-audited"
+        },
+        "A6.5": {
+          "score": 90,
+          "value": "Mature widely-adopted npm package (v0.3.0)",
+          "type": "static-audited"
+        }
+      },
+      "rank": 23
+    },
+    {
+      "id": "fft.js",
+      "kind": "npm",
+      "runtime": "Node v26.15.1",
+      "domain": "fbank",
+      "alienPeer": "fbank",
+      "version": "4.0.4",
+      "composite": 74.46,
+      "grade": "B+",
+      "rawTotal": 2205,
+      "levelMeans": {
+        "L1": 86.6,
+        "L2": 80,
+        "L3": 57.4,
+        "L4": 77,
+        "L5": 82,
+        "L6": 58
+      },
+      "sevenAxis": {
+        "WHY": 72.3,
+        "GOALS": 79.2,
+        "RULES": 72.8,
+        "GATES": 66.8,
+        "ARCH": 76.5,
+        "SEC": 77.4,
+        "PERF": 72
+      },
+      "summaryMetrics": {
+        "wireKb": 7.33,
+        "artifactKb": 48,
+        "directDeps": 0,
+        "transitivePkgs": 1,
+        "coldMs": 85.04,
+        "coldP95Ms": 91.33,
+        "hotUs": 10.7164,
+        "opsPerSec": 93315,
+        "rssMb": 64.44,
+        "gc64kOk": true,
+        "gc64kRssMb": 64.59,
+        "gc64kRetPct": 23.4,
+        "rssDelta10xMb": 0.11,
+        "accPrimaryPct": 100,
+        "accEdgePct": 50,
+        "accNegativePct": 100,
+        "accHostilePct": 100,
+        "pitBps": 0
+      },
+      "accuracyMisses": [
+        "[Edge] non-power-of-2 N=400 (Whisper) support: power-of-2 only"
+      ],
+      "axes": {
+        "A1.1": {
+          "score": 100,
+          "value": "0 direct dep(s), 1 total pkg(s)",
+          "type": "live-measured"
+        },
+        "A1.2": {
+          "score": 100,
+          "value": "48 KB node_modules disk (1 pkgs)",
+          "type": "live-measured"
+        },
+        "A1.3": {
+          "score": 100,
+          "value": "7.33 KB gzipped node_modules closure",
+          "type": "live-measured"
+        },
+        "A1.4": {
+          "score": 55,
+          "value": "types=true, esm=false, staticCaps=none",
+          "type": "static-audited"
+        },
+        "A1.5": {
+          "score": 78,
+          "value": "1 pkg(s) in closure; requires Node/V8 runtime",
+          "type": "live-measured"
+        },
+        "A2.1": {
+          "score": 67.2,
+          "value": "85.04 ms (72.738ms Node boot + 12.303ms import+1st op)",
+          "type": "live-measured"
+        },
+        "A2.2": {
+          "score": 69.6,
+          "value": "91.33 ms p95",
+          "type": "live-measured"
+        },
+        "A2.3": {
+          "score": 99.1,
+          "value": "10.7164 us/op",
+          "type": "live-measured"
+        },
+        "A2.4": {
+          "score": 98.5,
+          "value": "93,315 ops/s",
+          "type": "live-measured"
+        },
+        "A2.5": {
+          "score": 65.7,
+          "value": "V8 JIT warmup + 12.303 ms module load",
+          "type": "live-measured"
+        },
+        "A3.1": {
+          "score": 49.3,
+          "value": "64.44 MB peak RSS (bare Node 50.83 MB)",
+          "type": "live-measured"
+        },
+        "A3.2": {
+          "score": 49.2,
+          "value": "PASS @ --max-old-space-size=64 (64.59 MB RSS)",
+          "type": "live-measured"
+        },
+        "A3.3": {
+          "score": 23.4,
+          "value": "23.4% throughput retained @ 64MiB V8 heap",
+          "type": "live-measured"
+        },
+        "A3.4": {
+          "score": 100,
+          "value": "+0.11 MB delta at 10x workload",
+          "type": "live-measured"
+        },
+        "A3.5": {
+          "score": 65,
+          "value": "V8 boxed heap objects / typed arrays inside JS runtime",
+          "type": "static-audited"
+        },
+        "A4.1": {
+          "score": 100,
+          "value": "3/3 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.2": {
+          "score": 50,
+          "value": "1/2 (50.0%)",
+          "type": "live-measured"
+        },
+        "A4.3": {
+          "score": 100,
+          "value": "2/2 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.4": {
+          "score": 100,
+          "value": "Deterministic across trials",
+          "type": "live-measured"
+        },
+        "A4.5": {
+          "score": 35,
+          "value": "35% domain spec coverage",
+          "type": "static-audited"
+        },
+        "A5.1": {
+          "score": 35,
+          "value": "Ambient Node.js authority (no compile-time capability sandbox)",
+          "type": "static-audited"
+        },
+        "A5.2": {
+          "score": 100,
+          "value": "1/1 (100.0%)",
+          "type": "live-measured"
+        },
+        "A5.3": {
+          "score": 75,
+          "value": "JS mutable objects/buffers without linear ownership",
+          "type": "static-audited"
+        },
+        "A5.4": {
+          "score": 100,
+          "value": "0 install scripts, 0 transitive dep(s)",
+          "type": "live-measured"
+        },
+        "A5.5": {
+          "score": 100,
+          "value": "Live bounds/NaN/overflow guards: neg=100% hostile=100%",
+          "type": "live-measured"
+        },
+        "A6.1": {
+          "score": 85,
+          "value": "SPDX=MIT (single license, npm package.json)",
+          "type": "static-audited"
+        },
+        "A6.2": {
+          "score": 55,
+          "value": "Published npm tarball (no offline pinned dual-GC test suite shipped)",
+          "type": "static-audited"
+        },
+        "A6.3": {
+          "score": 60,
+          "value": "External package (no static capability/formatter gate verified in tarball)",
+          "type": "static-audited"
+        },
+        "A6.4": {
+          "score": 0,
+          "value": "No PIT mutation testing gate verified (0%)",
+          "type": "static-audited"
+        },
+        "A6.5": {
+          "score": 90,
+          "value": "Mature widely-adopted npm package (v4.0.4)",
+          "type": "static-audited"
+        }
+      },
+      "rank": 24
+    },
+    {
+      "id": "wcag-contrast",
+      "kind": "npm",
+      "runtime": "Node v26.15.1",
+      "domain": "wcag",
+      "alienPeer": "wcag",
+      "version": "3.0.0",
+      "composite": 73.68,
+      "grade": "B+",
+      "rawTotal": 2170.8,
+      "levelMeans": {
+        "L1": 69.5,
+        "L2": 81.9,
+        "L3": 71.7,
+        "L4": 81.7,
+        "L5": 71.3,
+        "L6": 58
+      },
+      "sevenAxis": {
+        "WHY": 84.9,
+        "GOALS": 82.4,
+        "RULES": 66.3,
+        "GATES": 57.7,
+        "ARCH": 68.2,
+        "SEC": 68.1,
+        "PERF": 78
+      },
+      "summaryMetrics": {
+        "wireKb": 100.09,
+        "artifactKb": 400,
+        "directDeps": 1,
+        "transitivePkgs": 3,
+        "coldMs": 73.48,
+        "coldP95Ms": 73.67,
+        "hotUs": 0.1609,
+        "opsPerSec": 6213109.7,
+        "rssMb": 62.3,
+        "gc64kOk": true,
+        "gc64kRssMb": 62.52,
+        "gc64kRetPct": 100,
+        "rssDelta10xMb": 1.91,
+        "accPrimaryPct": 100,
+        "accEdgePct": 100,
+        "accNegativePct": 33.3,
+        "accHostilePct": 100,
+        "pitBps": 0
+      },
+      "accuracyMisses": [
+        "[Negative] reject bad hex \"\": accepted silently",
+        "[Negative] reject bad hex \"#12345\": accepted silently",
+        "[Negative] reject bad hex \"#GGGGGG\": accepted silently",
+        "[Negative] reject bad rgb [256,0,0]: accepted"
+      ],
+      "axes": {
+        "A1.1": {
+          "score": 75,
+          "value": "1 direct dep(s), 3 total pkg(s)",
+          "type": "live-measured"
+        },
+        "A1.2": {
+          "score": 89.7,
+          "value": "400 KB node_modules disk (3 pkgs)",
+          "type": "live-measured"
+        },
+        "A1.3": {
+          "score": 88,
+          "value": "100.09 KB gzipped node_modules closure",
+          "type": "live-measured"
+        },
+        "A1.4": {
+          "score": 40,
+          "value": "types=false, esm=true, staticCaps=none",
+          "type": "static-audited"
+        },
+        "A1.5": {
+          "score": 55,
+          "value": "3 pkg(s) in closure; requires Node/V8 runtime",
+          "type": "live-measured"
+        },
+        "A2.1": {
+          "score": 70.9,
+          "value": "73.48 ms (72.738ms Node boot + 0.74ms import+1st op)",
+          "type": "live-measured"
+        },
+        "A2.2": {
+          "score": 75,
+          "value": "73.67 ms p95",
+          "type": "live-measured"
+        },
+        "A2.3": {
+          "score": 96.3,
+          "value": "0.1609 us/op",
+          "type": "live-measured"
+        },
+        "A2.4": {
+          "score": 95.3,
+          "value": "6,213,110 ops/s",
+          "type": "live-measured"
+        },
+        "A2.5": {
+          "score": 72,
+          "value": "V8 JIT warmup + 0.74 ms module load",
+          "type": "live-measured"
+        },
+        "A3.1": {
+          "score": 50.6,
+          "value": "62.3 MB peak RSS (bare Node 50.83 MB)",
+          "type": "live-measured"
+        },
+        "A3.2": {
+          "score": 50.5,
+          "value": "PASS @ --max-old-space-size=64 (62.52 MB RSS)",
+          "type": "live-measured"
+        },
+        "A3.3": {
+          "score": 100,
+          "value": "100.0% throughput retained @ 64MiB V8 heap",
+          "type": "live-measured"
+        },
+        "A3.4": {
+          "score": 92.5,
+          "value": "+1.91 MB delta at 10x workload",
+          "type": "live-measured"
+        },
+        "A3.5": {
+          "score": 65,
+          "value": "V8 boxed heap objects / typed arrays inside JS runtime",
+          "type": "static-audited"
+        },
+        "A4.1": {
+          "score": 100,
+          "value": "9/9 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.2": {
+          "score": 100,
+          "value": "6/6 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.3": {
+          "score": 33.3,
+          "value": "2/6 (33.3%)",
+          "type": "live-measured"
+        },
+        "A4.4": {
+          "score": 100,
+          "value": "Deterministic across trials",
+          "type": "live-measured"
+        },
+        "A4.5": {
+          "score": 75,
+          "value": "75% domain spec coverage",
+          "type": "static-audited"
+        },
+        "A5.1": {
+          "score": 35,
+          "value": "Ambient Node.js authority (no compile-time capability sandbox)",
+          "type": "static-audited"
+        },
+        "A5.2": {
+          "score": 100,
+          "value": "2/2 (100.0%)",
+          "type": "live-measured"
+        },
+        "A5.3": {
+          "score": 75,
+          "value": "JS mutable objects/buffers without linear ownership",
+          "type": "static-audited"
+        },
+        "A5.4": {
+          "score": 90,
+          "value": "0 install scripts, 2 transitive dep(s)",
+          "type": "live-measured"
+        },
+        "A5.5": {
+          "score": 56.7,
+          "value": "Live bounds/NaN/overflow guards: neg=33% hostile=100%",
+          "type": "live-measured"
+        },
+        "A6.1": {
+          "score": 85,
+          "value": "SPDX=BSD-2-Clause (single license, npm package.json)",
+          "type": "static-audited"
+        },
+        "A6.2": {
+          "score": 55,
+          "value": "Published npm tarball (no offline pinned dual-GC test suite shipped)",
+          "type": "static-audited"
+        },
+        "A6.3": {
+          "score": 60,
+          "value": "External package (no static capability/formatter gate verified in tarball)",
+          "type": "static-audited"
+        },
+        "A6.4": {
+          "score": 0,
+          "value": "No PIT mutation testing gate verified (0%)",
+          "type": "static-audited"
+        },
+        "A6.5": {
+          "score": 90,
+          "value": "Mature widely-adopted npm package (v3.0.0)",
+          "type": "static-audited"
+        }
+      },
+      "rank": 25
+    },
+    {
+      "id": "@redactpii/node",
+      "kind": "npm",
+      "runtime": "Node v26.15.1",
+      "domain": "redact",
+      "alienPeer": "redact",
+      "version": "1.0.19",
+      "composite": 72.27,
+      "grade": "B+",
+      "rawTotal": 2156.4,
+      "levelMeans": {
+        "L1": 89,
+        "L2": 77.4,
+        "L3": 60.8,
+        "L4": 67.3,
+        "L5": 78.8,
+        "L6": 58
+      },
+      "sevenAxis": {
+        "WHY": 68.3,
+        "GOALS": 72.5,
+        "RULES": 74.3,
+        "GATES": 63.4,
+        "ARCH": 76.6,
+        "SEC": 73.7,
+        "PERF": 72
+      },
+      "summaryMetrics": {
+        "wireKb": 20.39,
+        "artifactKb": 128,
+        "directDeps": 0,
+        "transitivePkgs": 1,
+        "coldMs": 82.46,
+        "coldP95Ms": 107.63,
+        "hotUs": 21.3839,
+        "opsPerSec": 46764.3,
+        "rssMb": 62.8,
+        "gc64kOk": true,
+        "gc64kRssMb": 62.61,
+        "gc64kRetPct": 46.3,
+        "rssDelta10xMb": 2.05,
+        "accPrimaryPct": 40,
+        "accEdgePct": 66.7,
+        "accNegativePct": 75,
+        "accHostilePct": 100,
+        "pitBps": 0
+      },
+      "accuracyMisses": [
+        "[Primary] redacts IPv4: missed public IPv4",
+        "[Primary] redacts AWS AKIA key: missed AWS AKIA",
+        "[Primary] redacts OpenAI sk- key: missed OpenAI sk-",
+        "[Primary] redacts GitHub ghp_ token: missed GitHub ghp_",
+        "[Primary] redacts JWT: missed JWT",
+        "[Primary] redacts home path: missed home path",
+        "[Edge] URL-encoded email: missed %40 email",
+        "[Negative] preserves invalid-Luhn order ID: false-positive on non-Luhn 16-digit ID"
+      ],
+      "axes": {
+        "A1.1": {
+          "score": 100,
+          "value": "0 direct dep(s), 1 total pkg(s)",
+          "type": "live-measured"
+        },
+        "A1.2": {
+          "score": 98.9,
+          "value": "128 KB node_modules disk (1 pkgs)",
+          "type": "live-measured"
+        },
+        "A1.3": {
+          "score": 98.2,
+          "value": "20.39 KB gzipped node_modules closure",
+          "type": "live-measured"
+        },
+        "A1.4": {
+          "score": 70,
+          "value": "types=true, esm=true, staticCaps=none",
+          "type": "static-audited"
+        },
+        "A1.5": {
+          "score": 78,
+          "value": "1 pkg(s) in closure; requires Node/V8 runtime",
+          "type": "live-measured"
+        },
+        "A2.1": {
+          "score": 68,
+          "value": "82.46 ms (72.738ms Node boot + 9.724ms import+1st op)",
+          "type": "live-measured"
+        },
+        "A2.2": {
+          "score": 65.1,
+          "value": "107.63 ms p95",
+          "type": "live-measured"
+        },
+        "A2.3": {
+          "score": 93.7,
+          "value": "21.3839 us/op",
+          "type": "live-measured"
+        },
+        "A2.4": {
+          "score": 93,
+          "value": "46,764 ops/s",
+          "type": "live-measured"
+        },
+        "A2.5": {
+          "score": 67.2,
+          "value": "V8 JIT warmup + 9.724 ms module load",
+          "type": "live-measured"
+        },
+        "A3.1": {
+          "score": 50.3,
+          "value": "62.8 MB peak RSS (bare Node 50.83 MB)",
+          "type": "live-measured"
+        },
+        "A3.2": {
+          "score": 50.4,
+          "value": "PASS @ --max-old-space-size=64 (62.61 MB RSS)",
+          "type": "live-measured"
+        },
+        "A3.3": {
+          "score": 46.3,
+          "value": "46.3% throughput retained @ 64MiB V8 heap",
+          "type": "live-measured"
+        },
+        "A3.4": {
+          "score": 91.8,
+          "value": "+2.05 MB delta at 10x workload",
+          "type": "live-measured"
+        },
+        "A3.5": {
+          "score": 65,
+          "value": "V8 boxed heap objects / typed arrays inside JS runtime",
+          "type": "static-audited"
+        },
+        "A4.1": {
+          "score": 40,
+          "value": "4/10 (40.0%)",
+          "type": "live-measured"
+        },
+        "A4.2": {
+          "score": 66.7,
+          "value": "2/3 (66.7%)",
+          "type": "live-measured"
+        },
+        "A4.3": {
+          "score": 75,
+          "value": "3/4 (75.0%)",
+          "type": "live-measured"
+        },
+        "A4.4": {
+          "score": 100,
+          "value": "Deterministic across trials",
+          "type": "live-measured"
+        },
+        "A4.5": {
+          "score": 55,
+          "value": "55% domain spec coverage",
+          "type": "static-audited"
+        },
+        "A5.1": {
+          "score": 35,
+          "value": "Ambient Node.js authority (no compile-time capability sandbox)",
+          "type": "static-audited"
+        },
+        "A5.2": {
+          "score": 100,
+          "value": "1/1 (100.0%)",
+          "type": "live-measured"
+        },
+        "A5.3": {
+          "score": 75,
+          "value": "JS mutable objects/buffers without linear ownership",
+          "type": "static-audited"
+        },
+        "A5.4": {
+          "score": 100,
+          "value": "0 install scripts, 0 transitive dep(s)",
+          "type": "live-measured"
+        },
+        "A5.5": {
+          "score": 83.8,
+          "value": "Live bounds/NaN/overflow guards: neg=75% hostile=100%",
+          "type": "live-measured"
+        },
+        "A6.1": {
+          "score": 85,
+          "value": "SPDX=MIT (single license, npm package.json)",
+          "type": "static-audited"
+        },
+        "A6.2": {
+          "score": 55,
+          "value": "Published npm tarball (no offline pinned dual-GC test suite shipped)",
+          "type": "static-audited"
+        },
+        "A6.3": {
+          "score": 60,
+          "value": "External package (no static capability/formatter gate verified in tarball)",
+          "type": "static-audited"
+        },
+        "A6.4": {
+          "score": 0,
+          "value": "No PIT mutation testing gate verified (0%)",
+          "type": "static-audited"
+        },
+        "A6.5": {
+          "score": 90,
+          "value": "Mature widely-adopted npm package (v1.0.19)",
+          "type": "static-audited"
+        }
+      },
+      "rank": 26
+    },
+    {
+      "id": "mnemonist",
+      "kind": "npm",
+      "runtime": "Node v26.15.1",
+      "domain": "topk",
+      "alienPeer": "topk",
+      "version": "0.40.8",
+      "composite": 70.36,
+      "grade": "B+",
+      "rawTotal": 2048.1,
+      "levelMeans": {
+        "L1": 73.6,
+        "L2": 79.9,
+        "L3": 56,
+        "L4": 92.3,
+        "L5": 49.7,
+        "L6": 58
+      },
+      "sevenAxis": {
+        "WHY": 88.4,
+        "GOALS": 88.1,
+        "RULES": 58.3,
+        "GATES": 54.9,
+        "ARCH": 70.6,
+        "SEC": 48.3,
+        "PERF": 70.3
+      },
+      "summaryMetrics": {
+        "wireKb": 101.12,
+        "artifactKb": 836,
+        "directDeps": 1,
+        "transitivePkgs": 2,
+        "coldMs": 77.43,
+        "coldP95Ms": 78.38,
+        "hotUs": 21.8354,
+        "opsPerSec": 45797.2,
+        "rssMb": 64.06,
+        "gc64kOk": true,
+        "gc64kRssMb": 64,
+        "gc64kRetPct": 16,
+        "rssDelta10xMb": 0.03,
+        "accPrimaryPct": 100,
+        "accEdgePct": 100,
+        "accNegativePct": 66.7,
+        "accHostilePct": 0,
+        "pitBps": 0
+      },
+      "accuracyMisses": [
+        "[Negative] NaN does not poison top-2: got=[0,2] (NaN poisoned heap!)",
+        "[Hostile] k=-1 survival"
+      ],
+      "axes": {
+        "A1.1": {
+          "score": 75,
+          "value": "1 direct dep(s), 2 total pkg(s)",
+          "type": "live-measured"
+        },
+        "A1.2": {
+          "score": 80.3,
+          "value": "836 KB node_modules disk (2 pkgs)",
+          "type": "live-measured"
+        },
+        "A1.3": {
+          "score": 87.9,
+          "value": "101.12 KB gzipped node_modules closure",
+          "type": "live-measured"
+        },
+        "A1.4": {
+          "score": 70,
+          "value": "types=true, esm=true, staticCaps=none",
+          "type": "static-audited"
+        },
+        "A1.5": {
+          "score": 55,
+          "value": "2 pkg(s) in closure; requires Node/V8 runtime",
+          "type": "live-measured"
+        },
+        "A2.1": {
+          "score": 69.6,
+          "value": "77.43 ms (72.738ms Node boot + 4.691ms import+1st op)",
+          "type": "live-measured"
+        },
+        "A2.2": {
+          "score": 73.4,
+          "value": "78.38 ms p95",
+          "type": "live-measured"
+        },
+        "A2.3": {
+          "score": 93.5,
+          "value": "21.8354 us/op",
+          "type": "live-measured"
+        },
+        "A2.4": {
+          "score": 92.9,
+          "value": "45,797 ops/s",
+          "type": "live-measured"
+        },
+        "A2.5": {
+          "score": 70.3,
+          "value": "V8 JIT warmup + 4.691 ms module load",
+          "type": "live-measured"
+        },
+        "A3.1": {
+          "score": 49.6,
+          "value": "64.06 MB peak RSS (bare Node 50.83 MB)",
+          "type": "live-measured"
+        },
+        "A3.2": {
+          "score": 49.6,
+          "value": "PASS @ --max-old-space-size=64 (64 MB RSS)",
+          "type": "live-measured"
+        },
+        "A3.3": {
+          "score": 16,
+          "value": "16.0% throughput retained @ 64MiB V8 heap",
+          "type": "live-measured"
+        },
+        "A3.4": {
+          "score": 100,
+          "value": "+0.03 MB delta at 10x workload",
+          "type": "live-measured"
+        },
+        "A3.5": {
+          "score": 65,
+          "value": "V8 boxed heap objects / typed arrays inside JS runtime",
+          "type": "static-audited"
+        },
+        "A4.1": {
+          "score": 100,
+          "value": "4/4 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.2": {
+          "score": 100,
+          "value": "3/3 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.3": {
+          "score": 66.7,
+          "value": "2/3 (66.7%)",
+          "type": "live-measured"
+        },
+        "A4.4": {
+          "score": 100,
+          "value": "Deterministic across trials",
+          "type": "live-measured"
+        },
+        "A4.5": {
+          "score": 95,
+          "value": "95% domain spec coverage",
+          "type": "static-audited"
+        },
+        "A5.1": {
+          "score": 35,
+          "value": "Ambient Node.js authority (no compile-time capability sandbox)",
+          "type": "static-audited"
+        },
+        "A5.2": {
+          "score": 0,
+          "value": "0/1 (0.0%)",
+          "type": "live-measured"
+        },
+        "A5.3": {
+          "score": 75,
+          "value": "JS mutable objects/buffers without linear ownership",
+          "type": "static-audited"
+        },
+        "A5.4": {
+          "score": 95,
+          "value": "0 install scripts, 1 transitive dep(s)",
+          "type": "live-measured"
+        },
+        "A5.5": {
+          "score": 43.3,
+          "value": "Live bounds/NaN/overflow guards: neg=67% hostile=0%",
+          "type": "live-measured"
+        },
+        "A6.1": {
+          "score": 85,
+          "value": "SPDX=MIT (single license, npm package.json)",
+          "type": "static-audited"
+        },
+        "A6.2": {
+          "score": 55,
+          "value": "Published npm tarball (no offline pinned dual-GC test suite shipped)",
+          "type": "static-audited"
+        },
+        "A6.3": {
+          "score": 60,
+          "value": "External package (no static capability/formatter gate verified in tarball)",
+          "type": "static-audited"
+        },
+        "A6.4": {
+          "score": 0,
+          "value": "No PIT mutation testing gate verified (0%)",
+          "type": "static-audited"
+        },
+        "A6.5": {
+          "score": 90,
+          "value": "Mature widely-adopted npm package (v0.40.8)",
+          "type": "static-audited"
+        }
+      },
+      "rank": 27
+    },
+    {
+      "id": "gpt-tokenizer",
+      "kind": "npm",
+      "runtime": "Node v26.15.1",
+      "domain": "tokenizer",
+      "alienPeer": "tokenizer",
+      "version": "4.1.2",
+      "composite": 68.22,
+      "grade": "B",
+      "rawTotal": 1991.9,
+      "levelMeans": {
+        "L1": 52.8,
+        "L2": 52.2,
+        "L3": 57.4,
+        "L4": 96,
+        "L5": 82,
+        "L6": 58
+      },
+      "sevenAxis": {
+        "WHY": 88.7,
+        "GOALS": 82.1,
+        "RULES": 62.5,
+        "GATES": 66.8,
+        "ARCH": 46.4,
+        "SEC": 87.8,
+        "PERF": 52.3
+      },
+      "summaryMetrics": {
+        "wireKb": 9420.63,
+        "artifactKb": 30572,
+        "directDeps": 0,
+        "transitivePkgs": 1,
+        "coldMs": 697.11,
+        "coldP95Ms": 775.18,
+        "hotUs": 4.3062,
+        "opsPerSec": 232225.1,
+        "rssMb": 131.78,
+        "gc64kOk": true,
+        "gc64kRssMb": 130.92,
+        "gc64kRetPct": 100,
+        "rssDelta10xMb": 8.72,
+        "accPrimaryPct": 100,
+        "accEdgePct": 100,
+        "accNegativePct": 100,
+        "accHostilePct": 100,
+        "pitBps": 0
+      },
+      "accuracyMisses": [],
+      "axes": {
+        "A1.1": {
+          "score": 100,
+          "value": "0 direct dep(s), 1 total pkg(s)",
+          "type": "live-measured"
+        },
+        "A1.2": {
+          "score": 19.1,
+          "value": "30572 KB node_modules disk (1 pkgs)",
+          "type": "live-measured"
+        },
+        "A1.3": {
+          "score": 27,
+          "value": "9420.63 KB gzipped node_modules closure",
+          "type": "live-measured"
+        },
+        "A1.4": {
+          "score": 40,
+          "value": "types=false, esm=true, staticCaps=none",
+          "type": "static-audited"
+        },
+        "A1.5": {
+          "score": 78,
+          "value": "1 pkg(s) in closure; requires Node/V8 runtime",
+          "type": "live-measured"
+        },
+        "A2.1": {
+          "score": 16.1,
+          "value": "697.11 ms (72.738ms Node boot + 624.367ms import+1st op)",
+          "type": "live-measured"
+        },
+        "A2.2": {
+          "score": 17.2,
+          "value": "775.18 ms p95",
+          "type": "live-measured"
+        },
+        "A2.3": {
+          "score": 100,
+          "value": "4.3062 us/op",
+          "type": "live-measured"
+        },
+        "A2.4": {
+          "score": 100,
+          "value": "232,225 ops/s",
+          "type": "live-measured"
+        },
+        "A2.5": {
+          "score": 27.7,
+          "value": "V8 JIT warmup + 624.367 ms module load",
+          "type": "live-measured"
+        },
+        "A3.1": {
+          "score": 24.5,
+          "value": "131.78 MB peak RSS (bare Node 50.83 MB)",
+          "type": "live-measured"
+        },
+        "A3.2": {
+          "score": 24.7,
+          "value": "PASS @ --max-old-space-size=64 (130.92 MB RSS)",
+          "type": "live-measured"
+        },
+        "A3.3": {
+          "score": 100,
+          "value": "100.0% throughput retained @ 64MiB V8 heap",
+          "type": "live-measured"
+        },
+        "A3.4": {
+          "score": 72.6,
+          "value": "+8.72 MB delta at 10x workload",
+          "type": "live-measured"
+        },
+        "A3.5": {
+          "score": 65,
+          "value": "V8 boxed heap objects / typed arrays inside JS runtime",
+          "type": "static-audited"
+        },
+        "A4.1": {
+          "score": 100,
+          "value": "6/6 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.2": {
+          "score": 100,
+          "value": "4/4 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.3": {
+          "score": 100,
+          "value": "2/2 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.4": {
+          "score": 100,
+          "value": "Deterministic across trials",
+          "type": "live-measured"
+        },
+        "A4.5": {
+          "score": 80,
+          "value": "80% domain spec coverage",
+          "type": "static-audited"
+        },
+        "A5.1": {
+          "score": 35,
+          "value": "Ambient Node.js authority (no compile-time capability sandbox)",
+          "type": "static-audited"
+        },
+        "A5.2": {
+          "score": 100,
+          "value": "1/1 (100.0%)",
+          "type": "live-measured"
+        },
+        "A5.3": {
+          "score": 75,
+          "value": "JS mutable objects/buffers without linear ownership",
+          "type": "static-audited"
+        },
+        "A5.4": {
+          "score": 100,
+          "value": "0 install scripts, 0 transitive dep(s)",
+          "type": "live-measured"
+        },
+        "A5.5": {
+          "score": 100,
+          "value": "Live bounds/NaN/overflow guards: neg=100% hostile=100%",
+          "type": "live-measured"
+        },
+        "A6.1": {
+          "score": 85,
+          "value": "SPDX=MIT (single license, npm package.json)",
+          "type": "static-audited"
+        },
+        "A6.2": {
+          "score": 55,
+          "value": "Published npm tarball (no offline pinned dual-GC test suite shipped)",
+          "type": "static-audited"
+        },
+        "A6.3": {
+          "score": 60,
+          "value": "External package (no static capability/formatter gate verified in tarball)",
+          "type": "static-audited"
+        },
+        "A6.4": {
+          "score": 0,
+          "value": "No PIT mutation testing gate verified (0%)",
+          "type": "static-audited"
+        },
+        "A6.5": {
+          "score": 90,
+          "value": "Mature widely-adopted npm package (v4.1.2)",
+          "type": "static-audited"
+        }
+      },
+      "rank": 28
+    },
+    {
+      "id": "subtitle",
+      "kind": "npm",
+      "runtime": "Node v26.15.1",
+      "domain": "subtitle",
+      "alienPeer": "subtitle",
+      "version": "4.2.2",
+      "composite": 60.56,
+      "grade": "C+",
+      "rawTotal": 1808.3,
+      "levelMeans": {
+        "L1": 55.6,
+        "L2": 67.7,
+        "L3": 67.3,
+        "L4": 61,
+        "L5": 52,
+        "L6": 58
+      },
+      "sevenAxis": {
+        "WHY": 72.9,
+        "GOALS": 64.2,
+        "RULES": 53.2,
+        "GATES": 53.2,
+        "ARCH": 59.9,
+        "SEC": 45.8,
+        "PERF": 67.3
+      },
+      "summaryMetrics": {
+        "wireKb": 647.82,
+        "artifactKb": 3856,
+        "directDeps": 4,
+        "transitivePkgs": 18,
+        "coldMs": 99.5,
+        "coldP95Ms": 119.54,
+        "hotUs": 79.0784,
+        "opsPerSec": 12645.7,
+        "rssMb": 68.31,
+        "gc64kOk": true,
+        "gc64kRssMb": 68.53,
+        "gc64kRetPct": 77.6,
+        "rssDelta10xMb": 0,
+        "accPrimaryPct": 100,
+        "accEdgePct": 50,
+        "accNegativePct": 0,
+        "accHostilePct": 100,
+        "pitBps": 0
+      },
+      "accuracyMisses": [
+        "[Edge] WebVTT escapes --> in cue text: unescaped --> in WebVTT cue body",
+        "[Edge] SRT sanitizes blank line in cue text: raw blank line splits SRT cue",
+        "[Negative] negative timestamp clamped >= 00:00:00,000: got=23:59:55,-86400000",
+        "[Negative] NaN timestamp guard: emitted NaN in timestamp"
+      ],
+      "axes": {
+        "A1.1": {
+          "score": 35,
+          "value": "4 direct dep(s), 18 total pkg(s)",
+          "type": "live-measured"
+        },
+        "A1.2": {
+          "score": 53,
+          "value": "3856 KB node_modules disk (18 pkgs)",
+          "type": "live-measured"
+        },
+        "A1.3": {
+          "score": 65.1,
+          "value": "647.82 KB gzipped node_modules closure",
+          "type": "live-measured"
+        },
+        "A1.4": {
+          "score": 70,
+          "value": "types=true, esm=true, staticCaps=none",
+          "type": "static-audited"
+        },
+        "A1.5": {
+          "score": 55,
+          "value": "18 pkg(s) in closure; requires Node/V8 runtime",
+          "type": "live-measured"
+        },
+        "A2.1": {
+          "score": 62.6,
+          "value": "99.5 ms (72.738ms Node boot + 26.758ms import+1st op)",
+          "type": "live-measured"
+        },
+        "A2.2": {
+          "score": 61.9,
+          "value": "119.54 ms p95",
+          "type": "live-measured"
+        },
+        "A2.3": {
+          "score": 80.2,
+          "value": "79.0784 us/op",
+          "type": "live-measured"
+        },
+        "A2.4": {
+          "score": 72.2,
+          "value": "12,646 ops/s",
+          "type": "live-measured"
+        },
+        "A2.5": {
+          "score": 61.8,
+          "value": "V8 JIT warmup + 26.758 ms module load",
+          "type": "live-measured"
+        },
+        "A3.1": {
+          "score": 47,
+          "value": "68.31 MB peak RSS (bare Node 50.83 MB)",
+          "type": "live-measured"
+        },
+        "A3.2": {
+          "score": 46.9,
+          "value": "PASS @ --max-old-space-size=64 (68.53 MB RSS)",
+          "type": "live-measured"
+        },
+        "A3.3": {
+          "score": 77.6,
+          "value": "77.6% throughput retained @ 64MiB V8 heap",
+          "type": "live-measured"
+        },
+        "A3.4": {
+          "score": 100,
+          "value": "+0 MB delta at 10x workload",
+          "type": "live-measured"
+        },
+        "A3.5": {
+          "score": 65,
+          "value": "V8 boxed heap objects / typed arrays inside JS runtime",
+          "type": "static-audited"
+        },
+        "A4.1": {
+          "score": 100,
+          "value": "4/4 (100.0%)",
+          "type": "live-measured"
+        },
+        "A4.2": {
+          "score": 50,
+          "value": "2/4 (50.0%)",
+          "type": "live-measured"
+        },
+        "A4.3": {
+          "score": 0,
+          "value": "0/2 (0.0%)",
+          "type": "live-measured"
+        },
+        "A4.4": {
+          "score": 100,
+          "value": "Deterministic across trials",
+          "type": "live-measured"
+        },
+        "A4.5": {
+          "score": 55,
+          "value": "55% domain spec coverage",
+          "type": "static-audited"
+        },
+        "A5.1": {
+          "score": 35,
+          "value": "Ambient Node.js authority (no compile-time capability sandbox)",
+          "type": "static-audited"
+        },
+        "A5.2": {
+          "score": 100,
+          "value": "1/1 (100.0%)",
+          "type": "live-measured"
+        },
+        "A5.3": {
+          "score": 75,
+          "value": "JS mutable objects/buffers without linear ownership",
+          "type": "static-audited"
+        },
+        "A5.4": {
+          "score": 15,
+          "value": "0 install scripts, 17 transitive dep(s)",
+          "type": "live-measured"
+        },
+        "A5.5": {
+          "score": 35,
+          "value": "Live bounds/NaN/overflow guards: neg=0% hostile=100%",
+          "type": "live-measured"
+        },
+        "A6.1": {
+          "score": 85,
+          "value": "SPDX=MIT (single license, npm package.json)",
+          "type": "static-audited"
+        },
+        "A6.2": {
+          "score": 55,
+          "value": "Published npm tarball (no offline pinned dual-GC test suite shipped)",
+          "type": "static-audited"
+        },
+        "A6.3": {
+          "score": 60,
+          "value": "External package (no static capability/formatter gate verified in tarball)",
+          "type": "static-audited"
+        },
+        "A6.4": {
+          "score": 0,
+          "value": "No PIT mutation testing gate verified (0%)",
+          "type": "static-audited"
+        },
+        "A6.5": {
+          "score": 90,
+          "value": "Mature widely-adopted npm package (v4.2.2)",
+          "type": "static-audited"
+        }
+      },
+      "rank": 29
+    }
+  ]
+}

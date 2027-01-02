@@ -5,6 +5,7 @@
 {"mode": "secrets", "in": "github_pat_FAKEFAKEFAKE", "leak": "FAKEFAKE", "out": "[REDACTED_TOKEN]"}
 {"mode": "secrets", "in": "xoxb-FAKEFAKEFAKE", "leak": "FAKEFAKE", "out": "[REDACTED_TOKEN]"}
 {"mode": "secrets", "in": "AKIAFAKEFAKEFAKE", "leak": "FAKEFAKE", "out": "[REDACTED_AWS_KEY]"}
+{"mode": "secrets", "in": "ASIAFAKEFAKEFAKE", "leak": "FAKEFAKE", "out": "[REDACTED_AWS_KEY]"}
 {"mode": "secrets", "in": "AIzaFAKEFAKEFAKE", "leak": "FAKEFAKE", "out": "[REDACTED_API_KEY]"}
 {"mode": "secrets", "in": "password=hunter2", "leak": "hunter2", "out": "password=[REDACTED]"}
 {"mode": "secrets", "in": "db_password=hunter2&x=1", "leak": "hunter2", "out": "db_password=[REDACTED]&x=1"}

@@ -101,10 +101,10 @@
   ;; Saturating addition; returns MB-MAX-FX on negative inputs or 61-bit overflow.
   (def mb-sat-add ((a i64) (b i64)) -> i64
     (let ((mx (MB-MAX-FX)))
-      (cond
-        ((or (fx< a 0) (fx< b 0)) mx)
-        ((fx> a (fx- mx b)) mx)
-        (t (fx+ a b)))))
+      (if (or (fx< a 0) (fx< b 0))
+        mx
+        (let ((s (fx+ a b)))
+          (if (fx< s 0) mx s)))))
 
   ;; Saturating multiplication; returns MB-MAX-FX on negative inputs or 61-bit overflow.
   (def mb-sat-mul ((a i64) (b i64)) -> i64
@@ -119,48 +119,53 @@
   (def- ceil-div-pos ((num i64) (denom i64)) -> i64
     (let* ((q (fx/ num denom))
            (r (fx- num (fx* q denom))))
-      (if (fx> r 0) (mb-sat-add q 1) q)))
+      (if (fx> r 0) (fx+ q 1) q)))
 
-  ;; Computes ceil(a * b / denom) without premature overflow; returns MB-MAX-FX on error/overflow.
+  ;; True iff x + y >= denom for 0 <= x, y < denom, computed without overflow.
+  (def- mod-carry? ((x i64) (y i64) (denom i64)) -> bool
+    (fx>= x (fx- denom y)))
+
+  ;; Exact floor/ceil(a * b / denom) via binary quotient-remainder accumulation with zero premature overflow.
+  (def- mul-div-bits ((cur-q i64) (cur-r i64) (rem-b i64) (denom i64)
+                      (acc-q i64) (acc-r i64) (round-up bool)) -> i64
+    (let* ((odd (fx= (fxand rem-b 1) 1))
+           (carry (mod-carry? acc-r cur-r denom))
+           (aq1 (if odd (mb-sat-add (mb-sat-add acc-q cur-q) (if carry 1 0)) acc-q))
+           (ar1 (cond
+                  ((not odd) acc-r)
+                  (carry (fx- acc-r (fx- denom cur-r)))
+                  (t (fx+ acc-r cur-r))))
+           (b1 (fxshr rem-b 1)))
+      (if (fx= b1 0)
+        (if (and round-up (fx> ar1 0)) (mb-sat-add aq1 1) aq1)
+        (let* ((dc (mod-carry? cur-r cur-r denom))
+               (nq (mb-sat-add (mb-sat-add cur-q cur-q) (if dc 1 0)))
+               (nr (if dc (fx- cur-r (fx- denom cur-r)) (fx+ cur-r cur-r))))
+          (mul-div-bits nq nr b1 denom aq1 ar1 round-up)))))
+
+  (def- mul-div-core ((a i64) (b i64) (denom i64) (round-up bool) (err-val i64)) -> i64
+    (if (or (fx< a 0) (fx< b 0) (fx<= denom 0))
+      err-val
+      (let* ((qa (fx/ a denom))
+             (ra (fx- a (fx* qa denom))))
+        (mul-div-bits qa ra b denom 0 0 round-up))))
+
+  ;; Computes exact ceil(a * b / denom) without premature overflow; returns MB-MAX-FX on error/overflow.
   (def mb-sat-mul-div-ceil ((a i64) (b i64) (denom i64)) -> i64
-    (let ((mx (MB-MAX-FX)))
-      (cond
-        ((or (fx< a 0) (fx< b 0) (fx<= denom 0)) mx)
-        ((or (fx= a 0) (fx= b 0)) 0)
-        ((fx<= a (fx/ mx b)) (ceil-div-pos (fx* a b) denom))
-        (t
-          (let* ((qa (fx/ a denom))
-                 (ra (fx- a (fx* qa denom)))
-                 (qb (fx/ b denom))
-                 (rb (fx- b (fx* qb denom)))
-                 (t1 (mb-sat-mul qa b))
-                 (t2 (mb-sat-mul ra qb))
-                 (t3 (cond
-                       ((or (fx= ra 0) (fx= rb 0)) 0)
-                       ((fx<= ra (fx/ mx rb)) (ceil-div-pos (fx* ra rb) denom))
-                       (t mx))))
-            (mb-sat-add (mb-sat-add t1 t2) t3))))))
+    (mul-div-core a b denom t (MB-MAX-FX)))
 
-  ;; Computes floor(a * b / denom) without premature overflow; returns 0 on error/negative/denom<=0
+  ;; Computes exact floor(a * b / denom) without premature overflow; returns 0 on error/negative/denom<=0
   ;; and MB-MAX-FX on true 61-bit overflow.
   (def mb-sat-mul-div-floor ((a i64) (b i64) (denom i64)) -> i64
-    (let ((mx (MB-MAX-FX)))
-      (cond
-        ((or (fx< a 0) (fx< b 0) (fx<= denom 0)) 0)
-        ((or (fx= a 0) (fx= b 0)) 0)
-        ((fx<= a (fx/ mx b)) (fx/ (fx* a b) denom))
-        (t
-          (let* ((qa (fx/ a denom))
-                 (ra (fx- a (fx* qa denom)))
-                 (qb (fx/ b denom))
-                 (rb (fx- b (fx* qb denom)))
-                 (t1 (mb-sat-mul qa b))
-                 (t2 (mb-sat-mul ra qb))
-                 (t3 (cond
-                       ((or (fx= ra 0) (fx= rb 0)) 0)
-                       ((fx<= ra (fx/ mx rb)) (fx/ (fx* ra rb) denom))
-                       (t mx))))
-            (mb-sat-add (mb-sat-add t1 t2) t3))))))
+    (mul-div-core a b denom nil 0))
+
+  ;; Branchless non-negative clamp and minimum for non-negative 61-bit fixnums.
+  (def- clamp-nonneg ((x i64)) -> i64
+    (fxand x (fxxor (fxshr x 60) -1)))
+
+  (def- min-nonneg ((a i64) (b i64)) -> i64
+    (let ((d (fx- a b)))
+      (fx+ b (fxand d (fxshr d 60)))))
 
   ;; ---- Component Byte Accounting ----
 
@@ -170,10 +175,11 @@
 
   ;; Bytes for one paged KV block (both K and V) in one full-attention layer.
   (def mb-kv-bytes-per-block ((n-kv-heads i64) (head-dim i64) (block-size i64) (kv-bytes-x100 i64)) -> i64
-    (if (or (fx< n-kv-heads 0) (fx< head-dim 0) (fx< block-size 0) (fx< kv-bytes-x100 0))
-      (MB-MAX-FX)
-      (let* ((kv-elems (mb-sat-mul (mb-sat-mul 2 n-kv-heads) (mb-sat-mul head-dim block-size))))
-        (mb-sat-mul-div-ceil kv-elems kv-bytes-x100 100))))
+    (let ((mx (MB-MAX-FX)))
+      (if (or (fx< n-kv-heads 0) (fx< head-dim 0) (fx< block-size 0))
+        mx
+        (let ((kv-elems (mb-sat-mul (mb-sat-mul 2 n-kv-heads) (mb-sat-mul head-dim block-size))))
+          (if (fx= kv-elems mx) mx (mb-sat-mul-div-ceil kv-elems kv-bytes-x100 100))))))
 
   ;; Total paged KV cache bytes across all full-attention layers and batch slots.
   ;; Fails closed to MB-MAX-FX on negative inputs or invalid zero geometry when KV is active.
@@ -185,17 +191,17 @@
         ((or (fx< n-full-attn-layers 0) (fx< n-kv-heads 0) (fx< head-dim 0)
              (fx< block-size 0) (fx< max-seq-per-slot 0) (fx< batch-slots 0)
              (fx< kv-bytes-x100 0))
-          mx)
+         mx)
         ((or (fx= n-full-attn-layers 0) (fx= max-seq-per-slot 0) (fx= batch-slots 0))
-          0)
+         0)
         ((or (fx= block-size 0) (fx= n-kv-heads 0) (fx= head-dim 0) (fx= kv-bytes-x100 0))
-          mx)
+         mx)
         (t
-          (let* ((blocks-per-slot (ceil-div-pos max-seq-per-slot block-size))
-                 (bpb (mb-kv-bytes-per-block n-kv-heads head-dim block-size kv-bytes-x100))
-                 (per-layer (mb-sat-mul blocks-per-slot bpb))
-                 (per-slot (mb-sat-mul per-layer n-full-attn-layers)))
-            (mb-sat-mul per-slot batch-slots))))))
+         (let* ((blocks-per-slot (ceil-div-pos max-seq-per-slot block-size))
+                (bpb (mb-kv-bytes-per-block n-kv-heads head-dim block-size kv-bytes-x100))
+                (per-layer (mb-sat-mul blocks-per-slot bpb))
+                (per-slot (mb-sat-mul per-layer n-full-attn-layers)))
+           (mb-sat-mul per-slot batch-slots))))))
 
   ;; Constant recurrent/SSM state bytes for linear-attention layers (independent of seq length).
   (def mb-linear-state-bytes ((n-linear-layers i64) (state-bytes-per-layer i64) (batch-slots i64)) -> i64
@@ -261,34 +267,29 @@
   ;; Exact maximum batch slots in [0..cap-slots] fitting within device-limit-bytes (0 on fail/OOM).
   (def mb-max-batch-slots ((spec ModelSpec) (max-seq-per-slot i64)
                            (device-limit-bytes i64) (reserve-bytes i64) (cap-slots i64)) -> i64
-    (let ((mx (MB-MAX-FX)))
-      (if (or (fx<= device-limit-bytes 0) (fx<= cap-slots 0)
-              (fx< max-seq-per-slot 0) (fx< reserve-bytes 0))
+    (let* ((mx (MB-MAX-FX))
+           (base (mb-account-budget spec max-seq-per-slot 0 reserve-bytes))
+           (fixed (MemBreakdown-total-bytes base)))
+      (if (not (mb-fits-device? fixed device-limit-bytes))
         0
-        (let* ((base (mb-account-budget spec max-seq-per-slot 0 reserve-bytes))
-               (fixed (MemBreakdown-total-bytes base)))
-          (if (or (MemBreakdown-overflowed base) (fx> fixed device-limit-bytes))
-            0
-            (let* ((kv1 (mb-paged-kv-bytes (ModelSpec-n-full-attn-layers spec)
-                                           (ModelSpec-n-kv-heads spec)
-                                           (ModelSpec-head-dim spec)
-                                           (ModelSpec-block-size spec)
-                                           max-seq-per-slot
-                                           1
-                                           (ModelSpec-kv-bytes-x100 spec)))
-                   (lin1 (mb-linear-state-bytes (ModelSpec-n-linear-layers spec)
-                                                (ModelSpec-linear-state-bytes-per-layer spec)
-                                                1))
-                   (scr1 (let ((s (ModelSpec-scratch-bytes-per-slot spec)))
-                           (if (fx< s 0) mx s)))
-                   (per-slot (mb-sat-add (mb-sat-add kv1 lin1) scr1))
-                   (headroom (fx- device-limit-bytes fixed)))
-              (cond
-                ((fx= per-slot mx) 0)
-                ((fx= per-slot 0) cap-slots)
-                (t
-                  (let ((fit (fx/ headroom per-slot)))
-                    (if (fx> fit cap-slots) cap-slots fit))))))))))
+        (let* ((cap (clamp-nonneg cap-slots))
+               (eff-lim (if (fx= device-limit-bytes mx) (fx- mx 1) device-limit-bytes))
+               (kv1 (mb-paged-kv-bytes (ModelSpec-n-full-attn-layers spec)
+                                       (ModelSpec-n-kv-heads spec)
+                                       (ModelSpec-head-dim spec)
+                                       (ModelSpec-block-size spec)
+                                       max-seq-per-slot
+                                       1
+                                       (ModelSpec-kv-bytes-x100 spec)))
+               (lin1 (mb-linear-state-bytes (ModelSpec-n-linear-layers spec)
+                                            (ModelSpec-linear-state-bytes-per-layer spec)
+                                            1))
+               (per-slot (mb-sat-add (mb-sat-add kv1 lin1) (ModelSpec-scratch-bytes-per-slot spec)))
+               (headroom (fx- eff-lim fixed)))
+          (cond
+            ((fx= per-slot mx) 0)
+            ((fx= per-slot 0) cap)
+            (t (min-nonneg (fx/ headroom per-slot) cap)))))))
 
   ;; ---- Bandwidth Roofline Calculator ----
 
@@ -298,20 +299,16 @@
   (def mb-roofline-toks-x100 ((bw-gbs i64) (active-weight-bytes i64) (kv-bytes-read i64)
                               (batch-b i64) (accepted-a-x100 i64)) -> i64
     (let* ((mx (MB-MAX-FX))
-           (bytes-per-pass (mb-sat-add active-weight-bytes kv-bytes-read)))
-      (if (or (fx<= bw-gbs 0) (fx<= batch-b 0) (fx< accepted-a-x100 0)
-              (fx<= bytes-per-pass 0) (fx= bytes-per-pass mx))
+           (bytes-per-pass (mb-sat-add active-weight-bytes kv-bytes-read))
+           (bw-bps (mb-sat-mul bw-gbs 1000000000))
+           (tpp-x100 (mb-sat-mul batch-b (mb-sat-add 100 accepted-a-x100))))
+      (if (or (fx= bytes-per-pass mx) (fx= bw-bps mx) (fx= tpp-x100 mx))
         0
-        (let* ((bw-bps (mb-sat-mul bw-gbs 1000000000))
-               (tpp-x100 (mb-sat-mul batch-b (mb-sat-add 100 accepted-a-x100))))
-          (if (or (fx= bw-bps mx) (fx= tpp-x100 mx))
-            0
-            (mb-sat-mul-div-floor tpp-x100 bw-bps bytes-per-pass))))))
+        (mb-sat-mul-div-floor bw-bps tpp-x100 bytes-per-pass))))
 
   ;; Achieved percentage of roofline ceiling scaled by 100 (e.g. 7500 = 75.00%).
   (def mb-roofline-achieved-pct-x100 ((achieved-toks-x100 i64) (ceiling-toks-x100 i64)) -> i64
     (let ((mx (MB-MAX-FX)))
-      (if (or (fx< achieved-toks-x100 0) (fx<= ceiling-toks-x100 0)
-              (fx= achieved-toks-x100 mx) (fx= ceiling-toks-x100 mx))
+      (if (or (fx= achieved-toks-x100 mx) (fx= ceiling-toks-x100 mx))
         0
         (mb-sat-mul-div-floor achieved-toks-x100 10000 ceiling-toks-x100)))))

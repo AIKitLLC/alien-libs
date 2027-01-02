@@ -8,38 +8,43 @@
   (import ml.math_pure :as m)
   (export shift linear-mu empirical-mu shifted-sigmas euler-step time-embedding)
 
-  ;; e^mu / (e^mu + 1/t - 1) for t in (0, 1]; 0 stays 0.
+  ;; Shifted sigma using precomputed em = e^(-mu): s / (s + (1 - s) * e^(-mu)), overflow-free across all IEEE-754 inputs.
+  (def- shift-em ((em f64) (s f64)) -> f64
+    (cond
+      ((or (not (f64= em em)) (not (f64= s s))) (f64/ 0.0 0.0))
+      ((not (f64> s 0.0)) 0.0)
+      ((not (f64< s 1.0)) 1.0)
+      (t (f64/ s (f64+ s (f64* (f64- 1.0 s) em))))))
+
+  ;; e^mu / (e^mu + 1/s - 1) for s in (0, 1]; <=0 stays 0, >=1 stays 1, NaN propagates.
   (def shift ((mu f64) (s f64)) -> f64
-    (if (not (f64> s 0.0))
-      0.0
-      (let ((e (m/exp mu))) (f64/ e (f64+ e (f64- (f64/ 1.0 s) 1.0))))))
+    (shift-em (m/exp (f64- 0.0 mu)) s))
 
   ;; FLUX.1 rule: mu grows linearly from 0.5 at 256 tokens to 1.15 at 4096 tokens.
   (def linear-mu ((tokens i64)) -> f64
-    (let* ((slope (f64/ 0.65 3840.0)))
-      (f64+ (f64* slope (f64 tokens)) (f64- 0.5 (f64* slope 256.0)))))
+    (f64+ 0.5 (f64* (f64/ 0.65 3840.0) (f64 (fx- tokens 256)))))
 
   ;; FLUX.2 rule: fitted at 10 and 200 steps and interpolated between them; above 4300 tokens only the second fit counts.
   (def empirical-mu ((tokens i64) (steps i64)) -> f64
     (let* ((n (f64 tokens))
-           (m200 (f64+ (f64* 0.00016927 n) 0.45666666))
-           (m10 (f64+ (f64* 0.0000873809524 n) 1.89833333))
-           (slope (f64/ (f64- m200 m10) 190.0)))
+           (m200 (f64+ (f64* 0.00016927 n) 0.45666666)))
       (if (fx> tokens 4300)
         m200
-        (f64+ (f64* slope (f64 steps)) (f64- m200 (f64* 200.0 slope))))))
+        (let* ((m10 (f64+ (f64* 0.0000873809524 n) 1.89833333))
+               (slope (f64/ (f64- m200 m10) 190.0)))
+          (f64+ m200 (f64* slope (f64 (fx- steps 200))))))))
 
-  (def- sig-loop ((mu f64) (i i64) (n i64) (out !f64-vec)) -> f64-vec
-    (if (fx>= i n)
+  (def- sig-loop ((em f64) (i i64) (n i64) (out !f64-vec)) -> f64-vec
+    (if (fx> i n)
       out
-      (sig-loop mu (fx+ i 1) n
-                (f64-vec-set out i (shift mu (f64- 1.0 (f64/ (f64 i) (f64 n))))))))
+      (sig-loop em (fx+ i 1) n
+                (f64-vec-set out i (shift-em em (f64/ (f64 (fx- n i)) (f64 n)))))))
 
   ;; steps + 1 sigmas from 1 down to 0. The model's timestep at step i is 1000 times sigma i.
   (def shifted-sigmas ((mu f64) (steps i64)) -> f64-vec
     (if (fx< steps 1)
       (error "flowmatch: at least one step is needed" steps)
-      (sig-loop mu 0 steps (f64-vec-make (fx+ steps 1) 0.0))))
+      (sig-loop (m/exp (f64- 0.0 mu)) 0 steps (f64-vec-make (fx+ steps 1) -1.0))))
 
   (def- step-loop ((x f32-vec) (v f32-vec) (d f64) (i i64) (n i64) (out !f32-vec)) -> f32-vec
     (if (fx>= i n)
@@ -54,15 +59,17 @@
         (step-loop x velocity (f64- to from) 0 n (f32-vec-make n 0.0))
         (error "flowmatch: sample and velocity differ in length" n (len velocity)))))
 
-  (def- emb-loop ((t f64) (half i64) (i i64) (out !f32-vec)) -> f32-vec
+  (def- emb-loop ((ts f64) (step f64) (half i64) (i i64) (out !f32-vec)) -> f32-vec
     (if (fx>= i half)
       out
-      (let* ((a (f64* t (m/exp (f64/ (f64* -9.210340371976184 (f64 i)) (f64 half)))))
-             ((o1 !f32-vec) (f32-vec-set out i (m/cos a))))
-        (emb-loop t half (fx+ i 1) (f32-vec-set o1 (fx+ half i) (m/sin a))))))
+      (let ((a (f64* ts (m/exp (f64* step (f64 i))))))
+        (m/with-sincos-m co si a
+          (let (((o1 !f32-vec) (f32-vec-set out i co)))
+            (emb-loop ts step half (fx+ i 1) (f32-vec-set o1 (fx+ half i) si)))))))
 
   ;; Sinusoidal embedding of a timestep: dim/2 cosines, then dim/2 sines, with periods up to 10000.
-  (def time-embedding ((t f64) (dim i64)) -> f32-vec
+  (def time-embedding ((ts f64) (dim i64)) -> f32-vec
     (if (or (fx< dim 2) (fx= (fxmod dim 2) 1))
       (error "flowmatch: embedding size must be even" dim)
-      (emb-loop t (fx/ dim 2) 0 (f32-vec-make dim 0.0)))))
+      (let ((half (fx/ dim 2)))
+        (emb-loop ts (f64/ -9.210340371976184 (f64 half)) half 0 (f32-vec-make dim 0.0))))))

@@ -1,0 +1,215 @@
+;;; pit_weighted_axes_30_test.aln -- Mutation-killing test suite for weighted_axes_30.aln
+;;;
+;;; Targets >= 9000 bps alien-pit score (0 unviable) under both default GC and --gc-size 65536.
+
+(import weightedaxes :as wa)
+
+(def check-eq ((name str) (got i64) (want i64)) -> i64 !io
+  (if (fx= got want)
+    0
+    (progn
+      (print (cat "FAIL " name ": got=" (format-sexp got) " want=" (format-sexp want)))
+      1)))
+
+(def check-bool ((name str) (got bool) (want bool)) -> i64 !io
+  (if (if got want (not want))
+    0
+    (progn
+      (print (cat "FAIL " name ": bool mismatch"))
+      1)))
+
+(def vec-replace-loop ((src (vec i64)) (dst (!vec i64)) (i i64) (n i64) (idx i64) (val i64)) -> (vec i64)
+  (if (fx>= i n)
+    (let ((done dst)) done)
+    (vec-replace-loop src (put dst i (if (fx= i idx) val (vec-ref src i))) (fx+ i 1) n idx val)))
+
+(def vec-with ((src (vec i64)) (idx i64) (val i64)) -> (vec i64)
+  (let ((n (vec-len src)))
+    (vec-replace-loop src (vec-make n 0) 0 n idx val)))
+
+(def make-const-scores ((val i64)) -> (vec i64)
+  (let ((v (vec-make 30 val))) v))
+
+(def make-asymmetric-scores () -> (vec i64)
+  (vec
+    91 83 77 69 64 58
+    88 79 73 66 61 54
+    85 76 71 63 59 52
+    47 41 38 33 29 24
+    55 49 44 37 31 27))
+
+(def sum-checks ((xs (list i64)) (acc i64)) -> i64
+  (if (pairp xs)
+    (sum-checks (cdr xs) (fx+ acc (car xs)))
+    acc))
+
+(def xa-cli-main () -> i64 !io
+  (let* ((dw (wa/default-axis-weights))
+         (dl (wa/default-level-weights))
+         (ew (wa/equal-level-axis-weights))
+         (el (wa/equal-level-weights))
+         (iw (wa/incumbent-stress-axis-weights))
+         (il (wa/incumbent-stress-level-weights))
+         (asym (make-asymmetric-scores))
+         (zero-w (vec-with (vec-with dw 0 0) 1 950))
+         (neg-w (vec-with (vec-with dw 29 -10) 28 210))
+         (bad-lvl (vec-with (vec-with dl 0 2499) 1 2501))
+         (bad-tot-w (vec-with dw 29 201))
+         (bad-tot-l (vec-with dl 4 1501))
+         (s-neg (vec-with (make-const-scores 50) 14 -1))
+         (s-hi (vec-with (make-const-scores 50) 29 101))
+         (w-ones (let ((v (vec-make 30 1))) v))
+         (w-zeros (let ((v (vec-make 30 0))) v))
+         (s-r50 (vec-with (make-const-scores 0) 0 50))
+         (s-r49 (vec-with (make-const-scores 0) 0 49))
+         (totals (vec 7200 8450 7200 6100 9100))
+         (ord (wa/sort-indices-desc totals))
+         (nan-v (f64/ 0.0 0.0))
+         (pinf-v (f64/ 1.0 0.0))
+         (ninf-v (f64/ -1.0 0.0))
+         (fails
+           (sum-checks
+             (list
+               ;; 1. Weight profiles & exact values
+               (check-bool "default-weights-valid" (wa/weights-valid? dw dl) t)
+               (check-bool "equal-weights-valid" (wa/weights-valid? ew el) t)
+               (check-bool "incumbent-weights-valid" (wa/weights-valid? iw il) t)
+               (check-eq "dw-0" (vec-ref dw 0) 500)
+               (check-eq "dw-5" (vec-ref dw 5) 350)
+               (check-eq "dw-11" (vec-ref dw 11) 350)
+               (check-eq "dw-13" (vec-ref dw 13) 400)
+               (check-eq "dw-17" (vec-ref dw 17) 250)
+               (check-eq "dw-23" (vec-ref dw 23) 250)
+               (check-eq "dw-24" (vec-ref dw 24) 300)
+               (check-eq "dw-29" (vec-ref dw 29) 200)
+               (check-eq "ew-18" (vec-ref ew 18) 334)
+               (check-eq "ew-29" (vec-ref ew 29) 266)
+               (check-eq "iw-0" (vec-ref iw 0) 300)
+               (check-eq "iw-24" (vec-ref iw 24) 500)
+               (check-eq "iw-29" (vec-ref iw 29) 333)
+               (check-bool "weights-short-axis" (wa/weights-valid? (let ((v (vec-make 29 100))) v) dl) nil)
+               (check-bool "weights-long-axis" (wa/weights-valid? (let ((v (vec-make 31 100))) v) dl) nil)
+               (check-bool "weights-short-lvl" (wa/weights-valid? dw (vec 2500 2500 2000 3000)) nil)
+               (check-bool "weights-long-lvl" (wa/weights-valid? dw (vec 2500 2500 2000 1500 1500 0)) nil)
+               (check-bool "weights-zero-entry" (wa/weights-valid? zero-w dl) nil)
+               (check-bool "weights-neg-entry" (wa/weights-valid? neg-w dl) nil)
+               (check-bool "weights-lvl-mismatch" (wa/weights-valid? dw bad-lvl) nil)
+               (check-bool "weights-total-10001" (wa/weights-valid? bad-tot-w bad-tot-l) nil)
+
+               ;; 2. scores-valid?
+               (check-bool "scores-all-0" (wa/scores-valid? (make-const-scores 0)) t)
+               (check-bool "scores-all-100" (wa/scores-valid? (make-const-scores 100)) t)
+               (check-bool "scores-len-29" (wa/scores-valid? (let ((v (vec-make 29 50))) v)) nil)
+               (check-bool "scores-len-31" (wa/scores-valid? (let ((v (vec-make 31 50))) v)) nil)
+               (check-bool "scores-neg-1" (wa/scores-valid? s-neg) nil)
+               (check-bool "scores-101" (wa/scores-valid? s-hi) nil)
+
+               ;; 3. weighted-raw-sum & weighted-score-bps
+               (check-eq "raw-all-0" (wa/weighted-raw-sum (make-const-scores 0) dw) 0)
+               (check-eq "raw-all-100" (wa/weighted-raw-sum (make-const-scores 100) dw) 1000000)
+               (check-eq "bps-all-0" (wa/weighted-score-bps (make-const-scores 0) dw) 0)
+               (check-eq "bps-all-100" (wa/weighted-score-bps (make-const-scores 100) dw) 10000)
+               (check-eq "raw-bad-scores" (wa/weighted-raw-sum (let ((v (vec-make 29 50))) v) dw) -1)
+               (check-eq "raw-bad-weights" (wa/weighted-raw-sum (make-const-scores 50) (let ((v (vec-make 29 100))) v)) -1)
+               (check-eq "bps-bad" (wa/weighted-score-bps (let ((v (vec-make 29 50))) v) dw) -1)
+               (check-eq "bps-round-50-up" (wa/weighted-score-bps s-r50 w-ones) 1)
+               (check-eq "bps-round-49-down" (wa/weighted-score-bps s-r49 w-ones) 0)
+               (check-eq "raw-asym" (wa/weighted-raw-sum asym dw) 618700)
+               (check-eq "bps-asym" (wa/weighted-score-bps asym dw) 6187)
+
+               ;; 4. level-score-bps & level-contrib-bps
+               (check-eq "lvl0-score" (wa/level-score-bps asym dw 0) 7512)
+               (check-eq "lvl1-score" (wa/level-score-bps asym dw 1) 7108)
+               (check-eq "lvl2-score" (wa/level-score-bps asym dw 2) 6888)
+               (check-eq "lvl3-score" (wa/level-score-bps asym dw 3) 3533)
+               (check-eq "lvl4-score" (wa/level-score-bps asym dw 4) 4163)
+               (check-eq "lvl-neg" (wa/level-score-bps asym dw -1) -1)
+               (check-eq "lvl-5" (wa/level-score-bps asym dw 5) -1)
+               (check-eq "lvl-bad-scores" (wa/level-score-bps (let ((v (vec-make 29 50))) v) dw 0) -1)
+               (check-eq "lvl-bad-w" (wa/level-score-bps asym (let ((v (vec-make 29 100))) v) 0) -1)
+               (check-eq "lvl-zero-wsum" (wa/level-score-bps asym w-zeros 0) -1)
+               (check-eq "lvl0-contrib" (wa/level-contrib-bps asym dw 0) 1878)
+               (check-eq "lvl1-contrib" (wa/level-contrib-bps asym dw 1) 1777)
+               (check-eq "lvl2-contrib" (wa/level-contrib-bps asym dw 2) 1378)
+               (check-eq "lvl3-contrib" (wa/level-contrib-bps asym dw 3) 530)
+               (check-eq "lvl4-contrib" (wa/level-contrib-bps asym dw 4) 625)
+               (check-eq "contrib-neg" (wa/level-contrib-bps asym dw -1) -1)
+               (check-eq "contrib-5" (wa/level-contrib-bps asym dw 5) -1)
+               (check-eq "contrib-bad-s" (wa/level-contrib-bps (let ((v (vec-make 29 50))) v) dw 0) -1)
+               (check-eq "contrib-bad-w" (wa/level-contrib-bps asym (let ((v (vec-make 29 100))) v) 0) -1)
+
+               ;; 5. sensitivity-delta-bps
+               (check-eq "sens-equal-bps" (wa/weighted-score-bps asym ew) 5841)
+               (check-eq "sens-delta-equal" (wa/sensitivity-delta-bps asym dw ew) -346)
+               (check-eq "sens-delta-zeros" (wa/sensitivity-delta-bps (make-const-scores 0) dw ew) 0)
+               (check-eq "sens-delta-bad-base" (wa/sensitivity-delta-bps asym (let ((v (vec-make 29 100))) v) ew) -10001)
+               (check-eq "sens-delta-bad-alt" (wa/sensitivity-delta-bps asym dw (let ((v (vec-make 29 100))) v)) -10001)
+
+               ;; 6. rank-of-index & sort-indices-desc
+               (check-eq "rank-neg" (wa/rank-of-index totals -1) -1)
+               (check-eq "rank-oob" (wa/rank-of-index totals 5) -1)
+               (check-eq "rank-leader" (wa/rank-of-index totals 4) 1)
+               (check-eq "rank-second" (wa/rank-of-index totals 1) 2)
+               (check-eq "rank-tie-a" (wa/rank-of-index totals 0) 3)
+               (check-eq "rank-tie-b" (wa/rank-of-index totals 2) 3)
+               (check-eq "rank-last" (wa/rank-of-index totals 3) 5)
+               (check-eq "ord-len" (vec-len ord) 5)
+               (check-eq "ord-0" (vec-ref ord 0) 4)
+               (check-eq "ord-1" (vec-ref ord 1) 1)
+               (check-eq "ord-2-tie-stable" (vec-ref ord 2) 0)
+               (check-eq "ord-3-tie-stable" (vec-ref ord 3) 2)
+               (check-eq "ord-4" (vec-ref ord 4) 3)
+
+               ;; 7. axis-gap-raw
+               (check-eq "gap-normal" (wa/axis-gap-raw 92 67 350) 8750)
+               (check-eq "gap-equal" (wa/axis-gap-raw 70 70 300) 0)
+               (check-eq "gap-zero-zero" (wa/axis-gap-raw 0 0 300) 0)
+               (check-eq "gap-hundred-hundred" (wa/axis-gap-raw 100 100 300) 0)
+               (check-eq "gap-subject-ahead" (wa/axis-gap-raw 65 80 300) 0)
+               (check-eq "gap-zero-bounds-ok" (wa/axis-gap-raw 100 0 1) 100)
+               (check-eq "gap-bad-leader-neg" (wa/axis-gap-raw -1 50 300) -1)
+               (check-eq "gap-bad-leader-hi" (wa/axis-gap-raw 101 50 300) -1)
+               (check-eq "gap-bad-subj-neg" (wa/axis-gap-raw 50 -1 300) -1)
+               (check-eq "gap-bad-subj-hi" (wa/axis-gap-raw 50 101 300) -1)
+               (check-eq "gap-bad-w-0" (wa/axis-gap-raw 80 50 0) -1)
+               (check-eq "gap-bad-w-neg" (wa/axis-gap-raw 80 50 -5) -1)
+
+               ;; 8. ice-score-x100 & ice-tier-code
+               (check-eq "ice-5-5-2" (wa/ice-score-x100 5 5 2) 1250)
+               (check-eq "ice-4-3-5" (wa/ice-score-x100 4 3 5) 240)
+               (check-eq "ice-1-1-1" (wa/ice-score-x100 1 1 1) 100)
+               (check-eq "ice-4-4-3" (wa/ice-score-x100 4 4 3) 533)
+               (check-eq "ice-5-4-3" (wa/ice-score-x100 5 4 3) 667)
+               (check-eq "ice-bad-i-0" (wa/ice-score-x100 0 3 2) -1)
+               (check-eq "ice-bad-i-6" (wa/ice-score-x100 6 3 2) -1)
+               (check-eq "ice-bad-c-0" (wa/ice-score-x100 3 0 2) -1)
+               (check-eq "ice-bad-c-6" (wa/ice-score-x100 3 6 2) -1)
+               (check-eq "ice-bad-e-0" (wa/ice-score-x100 3 3 0) -1)
+               (check-eq "ice-bad-e-6" (wa/ice-score-x100 3 3 6) -1)
+               (check-eq "tier-neg" (wa/ice-tier-code -1) -1)
+               (check-eq "tier-0-p3" (wa/ice-tier-code 0) 3)
+               (check-eq "tier-299-p3" (wa/ice-tier-code 299) 3)
+               (check-eq "tier-300-p2" (wa/ice-tier-code 300) 2)
+               (check-eq "tier-599-p2" (wa/ice-tier-code 599) 2)
+               (check-eq "tier-600-p1" (wa/ice-tier-code 600) 1)
+               (check-eq "tier-999-p1" (wa/ice-tier-code 999) 1)
+               (check-eq "tier-1000-p0" (wa/ice-tier-code 1000) 0)
+
+               ;; 9. safe-f64-to-score (incl. NaN / +/-Inf)
+               (check-eq "f64-zero" (wa/safe-f64-to-score 0.0) 0)
+               (check-eq "f64-hundred" (wa/safe-f64-to-score 100.0) 100)
+               (check-eq "f64-round-up" (wa/safe-f64-to-score 73.5) 74)
+               (check-eq "f64-round-down" (wa/safe-f64-to-score 73.49) 73)
+               (check-eq "f64-neg" (wa/safe-f64-to-score -0.01) -1)
+               (check-eq "f64-over" (wa/safe-f64-to-score 100.01) -1)
+               (check-eq "f64-nan" (wa/safe-f64-to-score nan-v) -1)
+               (check-eq "f64-pinf" (wa/safe-f64-to-score pinf-v) -1)
+               (check-eq "f64-ninf" (wa/safe-f64-to-score ninf-v) -1))
+             0)))
+    (if (fx= fails 0)
+      (progn
+        (print "PASS weighted_axes_30 all tests")
+        0)
+      (progn
+        (print (cat "FAILED count=" (format-sexp fails)))
+        1))))

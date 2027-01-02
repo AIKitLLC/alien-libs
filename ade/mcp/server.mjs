@@ -45,6 +45,8 @@ const REGCHECK_CLI = join(ALIEN_LIBS_DIR, "registry", "regcheck_cli.aln");
 const REGCHECK_LIB = join(ALIEN_LIBS_DIR, "regcheck", "lib");
 const REGISTRY_JSON = join(ALIEN_LIBS_DIR, "registry", "registry.json");
 const ABI_JSON = join(ALIEN_LIBS_DIR, "registry", "alien_abi.json");
+const VITALS_LEDGER_JSON = join(ALIEN_LIBS_DIR, "vitals", "vitals_ledger.json");
+const VITALS_PIN_LOCK = join(ALIEN_LIBS_DIR, "vitals", "vitals_pin.lock");
 const ALIEN_RUN_BIN = join(ALIEN_BIN_DIR, "alien-run");
 const ALIEN_BIN = join(ALIEN_BIN_DIR, "alien");
 const WASM_PATH = join(ALIEN_LIBS_DIR, "ade", "wasm", "aikit_ade_kernels.wasm");
@@ -95,6 +97,48 @@ function loadRegistryData() {
   const registry = JSON.parse(readFileSync(REGISTRY_JSON, "utf8"));
   const abi = JSON.parse(readFileSync(ABI_JSON, "utf8"));
   return { registry, abi };
+}
+
+function loadVitalsLedger() {
+  if (!existsSync(VITALS_LEDGER_JSON)) {
+    throw new Error("vitals/vitals_ledger.json not found in ALIEN_LIBS_DIR");
+  }
+  return JSON.parse(readFileSync(VITALS_LEDGER_JSON, "utf8"));
+}
+
+function computeLiveSourceSha(entry) {
+  const spec = entry.source_files || `${entry.folder}/lib/${entry.folder}.aln`;
+  const rels = String(spec)
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  for (const r of rels) {
+    if (!existsSync(join(ALIEN_LIBS_DIR, r))) return null;
+  }
+  if (rels.length === 1) {
+    return createHash("sha256").update(readFileSync(join(ALIEN_LIBS_DIR, rels[0]))).digest("hex");
+  }
+  const combined = rels.map((r) => readFileSync(join(ALIEN_LIBS_DIR, r), "utf8")).join("\n");
+  return createHash("sha256").update(Buffer.from(combined, "utf8")).digest("hex");
+}
+
+function inspectVitalsPin(pkgQuery) {
+  if (typeof pkgQuery !== "string" || !PKG_NAME_RE.test(pkgQuery)) {
+    throw new Error("Invalid package name; must match ^[a-z][a-z0-9_-]{0,31}$");
+  }
+  const ledger = loadVitalsLedger();
+  const entry = (ledger.packages || []).find((p) => p.folder === pkgQuery || p.name === pkgQuery);
+  if (!entry) {
+    throw new Error(`Package '${pkgQuery}' not found in vitals/vitals_ledger.json`);
+  }
+  const liveSrcSha = computeLiveSourceSha(entry);
+  return {
+    ...entry,
+    liveSourceSha256: liveSrcSha,
+    sourceHashMatchesPin: liveSrcSha !== null && liveSrcSha === entry.source_sha256,
+    depsLockLine: `${entry.folder} ${entry.folder}-v${entry.version} ${entry.source_sha256} ${entry.pin_spec}`,
+    checkCommand: "make check-vitals",
+  };
 }
 
 function auditRegistryZeroInstall(registry, compilerVersion) {
@@ -403,6 +447,43 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: "alien_libs.vitals.list",
+    description:
+      "Lists per-library Speed, Memory Footprint (Peak RSS & --gc-size 65536), alien-pit bps, Vitals SLA Grade, and immutable SHA-256 pin_spec from vitals/vitals_ledger.json.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        bumpedOnly: {
+          type: "boolean",
+          default: false,
+          description: "If true, return only packages bumped in the latest maintenance wave.",
+        },
+        grade: {
+          type: "string",
+          enum: ["A_PLUS", "A", "B"],
+          description: "Optional exact Vitals SLA grade filter.",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "alien_libs.vitals.pin_inspect",
+    description:
+      "Inspects one package's full per-version vitals history, immutable pin_spec (<name>@<ver>#sha256:<source_sha256>), live source SHA-256 drift check, and drop-in deps.lock entry.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        package: {
+          type: "string",
+          description: "Package folder or alien-<folder> name (e.g. libvitals, tokenizer, alien-redact).",
+        },
+      },
+      required: ["package"],
+      additionalProperties: false,
+    },
+  },
 ];
 
 const RESOURCES = [
@@ -418,6 +499,13 @@ const RESOURCES = [
     name: "AIKitLLC/alien-libs Pure-Alien Leaf Registry & ABI Index",
     description:
       "Read-only deterministic registry index (registry/registry.json + registry/alien_abi.json) validated live via Pure-Alien 0-import WASM / regcheck.",
+    mimeType: "application/json",
+  },
+  {
+    uri: "studio://vitals/ledger",
+    name: "AIKitLLC/alien-libs 18-Package Vitals & Immutable Pin Ledger",
+    description:
+      "Read-only per-version Speed, Peak RSS, --gc-size 65536, alien-pit bps, and SHA-256 source pin ledger (vitals/vitals_ledger.json).",
     mimeType: "application/json",
   },
 ];
@@ -496,6 +584,29 @@ function handleRequest(req) {
                 uri: "studio://registry/index",
                 mimeType: "application/json",
                 text: JSON.stringify(indexPayload),
+              },
+            ],
+          },
+        };
+      }
+      if (uri === "studio://vitals/ledger") {
+        const ledger = loadVitalsLedger();
+        const lockExists = existsSync(VITALS_PIN_LOCK);
+        const payload = {
+          uri: "studio://vitals/ledger",
+          readOnly: true,
+          pinLockPresent: lockExists,
+          ...ledger,
+        };
+        return {
+          jsonrpc: "2.0",
+          id,
+          result: {
+            contents: [
+              {
+                uri: "studio://vitals/ledger",
+                mimeType: "application/json",
+                text: JSON.stringify(payload),
               },
             ],
           },
@@ -650,6 +761,24 @@ function handleRequest(req) {
         };
       } else if (name === "alien_libs.registry.inspect") {
         payload = inspectRegistryPackage(args.package);
+      } else if (name === "alien_libs.vitals.list") {
+        const ledger = loadVitalsLedger();
+        const bumpedOnly = Boolean(args.bumpedOnly);
+        const gradeFilter = typeof args.grade === "string" ? args.grade : null;
+        const pkgs = (ledger.packages || []).filter((p) => {
+          if (bumpedOnly && p.prev_version === p.version) return false;
+          if (gradeFilter && p.sla_grade !== gradeFilter) return false;
+          return true;
+        });
+        payload = {
+          schemaVersion: ledger.schemaVersion,
+          anchorRef: ledger.anchorRef,
+          totalPackages: (ledger.packages || []).length,
+          returnedPackages: pkgs.length,
+          packages: pkgs,
+        };
+      } else if (name === "alien_libs.vitals.pin_inspect") {
+        payload = inspectVitalsPin(args.package);
       } else {
         return {
           jsonrpc: "2.0",

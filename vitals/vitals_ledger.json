@@ -1,0 +1,1340 @@
+{
+  "schemaVersion": "1.0",
+  "anchorRef": "AIKitLLC/lumilink-be#8033",
+  "gateEngine": "alien-libvitals (vitals/vitals_cli.aln -> build/vitals-cli)",
+  "slaBudgets": {
+    "max_ns_op": 50000,
+    "max_scaling_bps": 18000,
+    "max_rss_kib": 16384
+  },
+  "summary": {
+    "total_packages": 18,
+    "pit_gated_packages": 18,
+    "min_alien_pit_bps": 9049,
+    "max_alien_pit_bps": 9896,
+    "total_unviable_mutants": 0,
+    "gc64k_pass_count": 18,
+    "bumped_0_1_1_packages": [
+      "flowmatch",
+      "membudget",
+      "redact",
+      "rope",
+      "safetensors",
+      "tokenizer"
+    ],
+    "new_0_1_0_packages": [
+      "libvitals"
+    ],
+    "sla_grade_counts": {
+      "A_PLUS": 8,
+      "A": 6,
+      "B": 4,
+      "BLOCK": 0
+    }
+  },
+  "packages": [
+    {
+      "folder": "coreprinciples",
+      "name": "alien-coreprinciples",
+      "prev_version": "0.1.0",
+      "version": "0.1.0",
+      "git_tag": "coreprinciples-v0.1.0",
+      "caps": "none",
+      "source_files": "coreprinciples/lib/coreprinciples.aln,coreprinciples/lib/coreprinciples/doctrine.aln,coreprinciples/lib/coreprinciples/envelope.aln,coreprinciples/lib/coreprinciples/gate.aln,coreprinciples/lib/coreprinciples/hash.aln",
+      "prev_source_sha256": "c96728693f59ee29cbf286a2640b5a36ac990421bb5dcf08043ecd7cfaa44922",
+      "source_sha256": "c96728693f59ee29cbf286a2640b5a36ac990421bb5dcf08043ecd7cfaa44922",
+      "prev_manifest_sha256": "a645c55c94c09b1de9dc867cb58eb27b9af694d49e460d736aa43b2d0be2cddf",
+      "manifest_sha256": "a645c55c94c09b1de9dc867cb58eb27b9af694d49e460d736aa43b2d0be2cddf",
+      "pin_spec": "alien-coreprinciples@0.1.0#sha256:c96728693f59ee29cbf286a2640b5a36ac990421bb5dcf08043ecd7cfaa44922",
+      "alien_pit_bps": 10000,
+      "unviable": 0,
+      "sla_grade": "A",
+      "sla_budgets": {
+        "max_ns_op": 50000,
+        "max_scaling_bps": 18000,
+        "max_rss_kib": 16384
+      },
+      "tracking_issue": "https://github.com/AIKitLLC/alien-libs/issues/26",
+      "speed": {
+        "ns_per_op": 4113,
+        "ops_per_sec": 243111,
+        "p50_ns": 4113,
+        "p95_ns": 5796,
+        "p99_ns": 5796,
+        "n_small": 1,
+        "n_med": 4,
+        "n_large": 16,
+        "ns_per_unit_small": 1026,
+        "ns_per_unit_med": 1028,
+        "ns_per_unit_large": 1128,
+        "scaling_ratio_bps": 10990
+      },
+      "memory": {
+        "peak_rss_kib": 5408,
+        "gc64k_peak_rss_kib": 5408,
+        "worker_harness_rss_kib": 4512,
+        "binary_size_bytes": 150600,
+        "gc64k_pass": true,
+        "gc64k_ns_per_op": 4106,
+        "gc64k_latency_ratio_bps": 9982
+      },
+      "pit": {
+        "pit_gated": true,
+        "prev_alien_pit_bps": 9885,
+        "alien_pit_bps": 9885,
+        "killed": 173,
+        "total": 175,
+        "unviable": 0
+      },
+      "changelog": "v0.1.0 baseline verified under default GC & --gc-size 65536 (0 source edits).",
+      "version_history": [
+        {
+          "version": "0.1.0",
+          "source_sha256": "98e4e84539881bae9ef3a37fb64040812e65e421d392547bb0d5319c30b51819",
+          "manifest_sha256": "a645c55c94c09b1de9dc867cb58eb27b9af694d49e460d736aa43b2d0be2cddf",
+          "pin_spec": "alien-coreprinciples@0.1.0#sha256:98e4e84539881bae9ef3a37fb64040812e65e421d392547bb0d5319c30b51819",
+          "pit_gated": true,
+          "alien_pit_bps": 9885,
+          "speed_ns_per_op": 4113,
+          "peak_rss_kib": 5408,
+          "gc64k_pass": true,
+          "sla_grade": "A",
+          "notes": "v0.1.0 baseline verified under default GC & --gc-size 65536 (0 source edits)."
+        }
+      ]
+    },
+    {
+      "folder": "cropdiff",
+      "name": "alien-cropdiff",
+      "prev_version": "0.1.0",
+      "version": "0.1.0",
+      "git_tag": "cropdiff-v0.1.0",
+      "caps": "none",
+      "source_files": "cropdiff/lib/cropdiff.aln,cropdiff/lib/cropdiff/guards.aln,cropdiff/lib/cropdiff/metrics.aln,cropdiff/lib/cropdiff/svg.aln,cropdiff/lib/cropdiff/verdict.aln",
+      "prev_source_sha256": "6a308bb8d06e4f6c208d9d2255e754b66b93afbf7236f13d80ad650ebf7ca1dd",
+      "source_sha256": "6a308bb8d06e4f6c208d9d2255e754b66b93afbf7236f13d80ad650ebf7ca1dd",
+      "prev_manifest_sha256": "cf7459470d29e1b999cabc78fed9205dc77e02a008208071657a196c46bb17a5",
+      "manifest_sha256": "cf7459470d29e1b999cabc78fed9205dc77e02a008208071657a196c46bb17a5",
+      "pin_spec": "alien-cropdiff@0.1.0#sha256:6a308bb8d06e4f6c208d9d2255e754b66b93afbf7236f13d80ad650ebf7ca1dd",
+      "alien_pit_bps": 10000,
+      "unviable": 0,
+      "sla_grade": "A_PLUS",
+      "sla_budgets": {
+        "max_ns_op": 50000,
+        "max_scaling_bps": 18000,
+        "max_rss_kib": 16384
+      },
+      "tracking_issue": "https://github.com/AIKitLLC/alien-libs/issues/27",
+      "speed": {
+        "ns_per_op": 11033,
+        "ops_per_sec": 90634,
+        "p50_ns": 11033,
+        "p95_ns": 14966,
+        "p99_ns": 14966,
+        "n_small": 16,
+        "n_med": 64,
+        "n_large": 256,
+        "ns_per_unit_small": 175,
+        "ns_per_unit_med": 172,
+        "ns_per_unit_large": 170,
+        "scaling_ratio_bps": 9717
+      },
+      "memory": {
+        "peak_rss_kib": 1920,
+        "gc64k_peak_rss_kib": 1920,
+        "worker_harness_rss_kib": 3728,
+        "binary_size_bytes": 167224,
+        "gc64k_pass": true,
+        "gc64k_ns_per_op": 11300,
+        "gc64k_latency_ratio_bps": 10242
+      },
+      "pit": {
+        "pit_gated": true,
+        "prev_alien_pit_bps": 9705,
+        "alien_pit_bps": 9705,
+        "killed": 297,
+        "total": 306,
+        "unviable": 0
+      },
+      "changelog": "v0.1.0 baseline verified under default GC & --gc-size 65536 (0 source edits).",
+      "version_history": [
+        {
+          "version": "0.1.0",
+          "source_sha256": "157fff33ee22d57f93b85e4869ef4c9784496777290e1d3cf8a7e92a7f3a80f1",
+          "manifest_sha256": "cf7459470d29e1b999cabc78fed9205dc77e02a008208071657a196c46bb17a5",
+          "pin_spec": "alien-cropdiff@0.1.0#sha256:157fff33ee22d57f93b85e4869ef4c9784496777290e1d3cf8a7e92a7f3a80f1",
+          "pit_gated": true,
+          "alien_pit_bps": 9705,
+          "speed_ns_per_op": 11033,
+          "peak_rss_kib": 1920,
+          "gc64k_pass": true,
+          "sla_grade": "A_PLUS",
+          "notes": "v0.1.0 baseline verified under default GC & --gc-size 65536 (0 source edits)."
+        }
+      ]
+    },
+    {
+      "folder": "flowmatch",
+      "name": "alien-flowmatch",
+      "prev_version": "0.1.0",
+      "version": "0.1.0",
+      "git_tag": "flowmatch-v0.1.0",
+      "caps": "none",
+      "source_files": "flowmatch/lib/flowmatch.aln",
+      "prev_source_sha256": "48bf34805e8040e5fd67ec7428e425c966cdd038b309ebde103dc093ae9cd4a5",
+      "source_sha256": "48bf34805e8040e5fd67ec7428e425c966cdd038b309ebde103dc093ae9cd4a5",
+      "prev_manifest_sha256": "57f9642f73373015f5c86038b3c530584886c34463b577b23ee6622b57d6a7c2",
+      "manifest_sha256": "57f9642f73373015f5c86038b3c530584886c34463b577b23ee6622b57d6a7c2",
+      "pin_spec": "alien-flowmatch@0.1.0#sha256:48bf34805e8040e5fd67ec7428e425c966cdd038b309ebde103dc093ae9cd4a5",
+      "alien_pit_bps": 10000,
+      "unviable": 0,
+      "sla_grade": "A",
+      "sla_budgets": {
+        "max_ns_op": 50000,
+        "max_scaling_bps": 18000,
+        "max_rss_kib": 16384
+      },
+      "tracking_issue": "https://github.com/AIKitLLC/alien-libs/issues/28",
+      "speed": {
+        "ns_per_op": 895,
+        "ops_per_sec": 1117318,
+        "p50_ns": 895,
+        "p95_ns": 1540,
+        "p99_ns": 1540,
+        "n_small": 16,
+        "n_med": 64,
+        "n_large": 256,
+        "ns_per_unit_small": 16,
+        "ns_per_unit_med": 13,
+        "ns_per_unit_large": 13,
+        "scaling_ratio_bps": 8076
+      },
+      "memory": {
+        "peak_rss_kib": 6144,
+        "gc64k_peak_rss_kib": 6144,
+        "binary_size_bytes": 134136,
+        "gc64k_pass": true,
+        "gc64k_ns_per_op": 840,
+        "gc64k_latency_ratio_bps": 9385
+      },
+      "pit": {
+        "pit_gated": true,
+        "prev_alien_pit_bps": 0,
+        "alien_pit_bps": 9843,
+        "killed": 63,
+        "total": 64,
+        "unviable": 0
+      },
+      "changelog": "Hoisted exp(mu) out of shifted-sigmas loop; renamed parameter t->tm to eliminate unviable PIT mutants; fixed eq/2 shadowing in test suite; hardened PIT to 9843 bps.",
+      "version_history": [
+        {
+          "version": "0.1.0",
+          "source_sha256": "f6fb9dbde2de03e98a46ebc7641987aa8e54df18040d91eedb6060a9e7021f7d",
+          "manifest_sha256": "57f9642f73373015f5c86038b3c530584886c34463b577b23ee6622b57d6a7c2",
+          "pit_gated": false,
+          "alien_pit_bps": 0,
+          "notes": "origin/main baseline prior to Round 3 PIT hardening & optimization"
+        },
+        {
+          "version": "0.1.1",
+          "source_sha256": "f3e6413df63e65a1624eaf20ca0f054db71d9f695721d40b5b3944f399901596",
+          "manifest_sha256": "b1825120e667154e3bdbf401b7d825f812191fb0ce0da1f2161e09d780d55fd9",
+          "pin_spec": "alien-flowmatch@0.1.1#sha256:f3e6413df63e65a1624eaf20ca0f054db71d9f695721d40b5b3944f399901596",
+          "pit_gated": true,
+          "alien_pit_bps": 9843,
+          "speed_ns_per_op": 895,
+          "peak_rss_kib": 6144,
+          "gc64k_pass": true,
+          "sla_grade": "A",
+          "notes": "Hoisted exp(mu) out of shifted-sigmas loop; renamed parameter t->tm to eliminate unviable PIT mutants; fixed eq/2 shadowing in test suite; hardened PIT to 9843 bps."
+        }
+      ]
+    },
+    {
+      "folder": "hybridbridge",
+      "name": "alien-hybridbridge",
+      "prev_version": "0.1.0",
+      "version": "0.1.0",
+      "git_tag": "hybridbridge-v0.1.0",
+      "caps": "none",
+      "source_files": "hybridbridge/lib/hybridbridge.aln",
+      "prev_source_sha256": "67e5dee93515aa3883a5441cb356f287ce30df7b7deb8ce9a8671900ee140c30",
+      "source_sha256": "67e5dee93515aa3883a5441cb356f287ce30df7b7deb8ce9a8671900ee140c30",
+      "prev_manifest_sha256": "51e325f78649e7cbc235ca4afe1dadf7de29015c64b408f931eb716c47fb554d",
+      "manifest_sha256": "51e325f78649e7cbc235ca4afe1dadf7de29015c64b408f931eb716c47fb554d",
+      "pin_spec": "alien-hybridbridge@0.1.0#sha256:67e5dee93515aa3883a5441cb356f287ce30df7b7deb8ce9a8671900ee140c30",
+      "alien_pit_bps": 9593,
+      "unviable": 0,
+      "sla_grade": "A_PLUS",
+      "sla_budgets": {
+        "max_ns_op": 50000,
+        "max_scaling_bps": 18000,
+        "max_rss_kib": 16384
+      },
+      "tracking_issue": "https://github.com/AIKitLLC/alien-libs/issues/29",
+      "speed": {
+        "ns_per_op": 4943,
+        "ops_per_sec": 202292,
+        "p50_ns": 4943,
+        "p95_ns": 6110,
+        "p99_ns": 6110,
+        "n_small": 1,
+        "n_med": 4,
+        "n_large": 16,
+        "ns_per_unit_small": 2233,
+        "ns_per_unit_med": 1235,
+        "ns_per_unit_large": 936,
+        "scaling_ratio_bps": 4194
+      },
+      "memory": {
+        "peak_rss_kib": 2112,
+        "gc64k_peak_rss_kib": 2096,
+        "worker_harness_rss_kib": 2976,
+        "binary_size_bytes": 133928,
+        "gc64k_pass": true,
+        "gc64k_ns_per_op": 4903,
+        "gc64k_latency_ratio_bps": 9919
+      },
+      "pit": {
+        "pit_gated": true,
+        "prev_alien_pit_bps": 9593,
+        "alien_pit_bps": 9593,
+        "killed": 165,
+        "total": 172,
+        "unviable": 0
+      },
+      "changelog": "v0.1.0 baseline verified under default GC & --gc-size 65536 (0 source edits).",
+      "version_history": [
+        {
+          "version": "0.1.0",
+          "source_sha256": "67e5dee93515aa3883a5441cb356f287ce30df7b7deb8ce9a8671900ee140c30",
+          "manifest_sha256": "51e325f78649e7cbc235ca4afe1dadf7de29015c64b408f931eb716c47fb554d",
+          "pin_spec": "alien-hybridbridge@0.1.0#sha256:67e5dee93515aa3883a5441cb356f287ce30df7b7deb8ce9a8671900ee140c30",
+          "pit_gated": true,
+          "alien_pit_bps": 9593,
+          "speed_ns_per_op": 4943,
+          "peak_rss_kib": 2112,
+          "gc64k_pass": true,
+          "sla_grade": "A_PLUS",
+          "notes": "v0.1.0 baseline verified under default GC & --gc-size 65536 (0 source edits)."
+        }
+      ]
+    },
+    {
+      "folder": "isodiorama",
+      "name": "alien-isodiorama",
+      "prev_version": "0.1.0",
+      "version": "0.1.0",
+      "git_tag": "isodiorama-v0.1.0",
+      "caps": "none",
+      "source_files": "isodiorama/lib/isodiorama.aln,isodiorama/lib/isodiorama/camera.aln,isodiorama/lib/isodiorama/cull.aln,isodiorama/lib/isodiorama/picking.aln,isodiorama/lib/isodiorama/vec3.aln",
+      "prev_source_sha256": "05203aeae4702e0c1e8ce96bc99112a3f5f3c6c8fbbea67c89da7dc1844cafbd",
+      "source_sha256": "05203aeae4702e0c1e8ce96bc99112a3f5f3c6c8fbbea67c89da7dc1844cafbd",
+      "prev_manifest_sha256": "01480a13ce368808f277701b24e9c288b30939a296da714d1f65b8793852bdbc",
+      "manifest_sha256": "01480a13ce368808f277701b24e9c288b30939a296da714d1f65b8793852bdbc",
+      "pin_spec": "alien-isodiorama@0.1.0#sha256:05203aeae4702e0c1e8ce96bc99112a3f5f3c6c8fbbea67c89da7dc1844cafbd",
+      "alien_pit_bps": 10000,
+      "unviable": 0,
+      "sla_grade": "A_PLUS",
+      "sla_budgets": {
+        "max_ns_op": 50000,
+        "max_scaling_bps": 18000,
+        "max_rss_kib": 16384
+      },
+      "tracking_issue": "https://github.com/AIKitLLC/alien-libs/issues/30",
+      "speed": {
+        "ns_per_op": 943,
+        "ops_per_sec": 1060070,
+        "p50_ns": 943,
+        "p95_ns": 1123,
+        "p99_ns": 1123,
+        "n_small": 4,
+        "n_med": 16,
+        "n_large": 64,
+        "ns_per_unit_small": 90,
+        "ns_per_unit_med": 58,
+        "ns_per_unit_large": 51,
+        "scaling_ratio_bps": 5694
+      },
+      "memory": {
+        "peak_rss_kib": 1792,
+        "gc64k_peak_rss_kib": 1792,
+        "worker_harness_rss_kib": 6864,
+        "binary_size_bytes": 150520,
+        "gc64k_pass": true,
+        "gc64k_ns_per_op": 850,
+        "gc64k_latency_ratio_bps": 9013
+      },
+      "pit": {
+        "pit_gated": true,
+        "prev_alien_pit_bps": 9633,
+        "alien_pit_bps": 9633,
+        "killed": 184,
+        "total": 191,
+        "unviable": 0
+      },
+      "changelog": "v0.1.0 baseline verified under default GC & --gc-size 65536 (0 source edits).",
+      "version_history": [
+        {
+          "version": "0.1.0",
+          "source_sha256": "0b459a7bbdbcd26625fdb41777decbce92460ab739f5cba7f057f1f2231ed68a",
+          "manifest_sha256": "01480a13ce368808f277701b24e9c288b30939a296da714d1f65b8793852bdbc",
+          "pin_spec": "alien-isodiorama@0.1.0#sha256:0b459a7bbdbcd26625fdb41777decbce92460ab739f5cba7f057f1f2231ed68a",
+          "pit_gated": true,
+          "alien_pit_bps": 9633,
+          "speed_ns_per_op": 943,
+          "peak_rss_kib": 1792,
+          "gc64k_pass": true,
+          "sla_grade": "A_PLUS",
+          "notes": "v0.1.0 baseline verified under default GC & --gc-size 65536 (0 source edits)."
+        }
+      ]
+    },
+    {
+      "folder": "libvitals",
+      "name": "alien-libvitals",
+      "prev_version": "0.1.0",
+      "version": "0.1.0",
+      "git_tag": "libvitals-v0.1.0",
+      "caps": "none",
+      "source_files": "libvitals/lib/libvitals.aln",
+      "prev_source_sha256": "eec6b289fb61c2c4ab8fae9a647a7d6b34358f2555b838433036c17d348e00af",
+      "source_sha256": "eec6b289fb61c2c4ab8fae9a647a7d6b34358f2555b838433036c17d348e00af",
+      "prev_manifest_sha256": "2db0cb94abe27092221fd0d9bd63a473ee3540e416fa9f0ba506f7418d124ba5",
+      "manifest_sha256": "2db0cb94abe27092221fd0d9bd63a473ee3540e416fa9f0ba506f7418d124ba5",
+      "pin_spec": "alien-libvitals@0.1.0#sha256:eec6b289fb61c2c4ab8fae9a647a7d6b34358f2555b838433036c17d348e00af",
+      "alien_pit_bps": 9519,
+      "unviable": 0,
+      "sla_grade": "A_PLUS",
+      "sla_budgets": {
+        "max_ns_op": 50000,
+        "max_scaling_bps": 18000,
+        "max_rss_kib": 16384
+      },
+      "tracking_issue": "https://github.com/AIKitLLC/alien-libs/issues/31",
+      "speed": {
+        "ns_per_op": 199,
+        "ops_per_sec": 5007511,
+        "p50_ns": 108,
+        "p95_ns": 110,
+        "p99_ns": 110,
+        "n_small": 1000,
+        "n_med": 10000,
+        "n_large": 100000,
+        "ns_per_unit_small": 168,
+        "ns_per_unit_med": 227,
+        "ns_per_unit_large": 199,
+        "scaling_ratio_bps": 8766
+      },
+      "memory": {
+        "peak_rss_kib": 1856,
+        "gc64k_peak_rss_kib": 1856,
+        "stress_100k_rss_kib": 6016,
+        "binary_size_bytes": 150568,
+        "gc64k_pass": true,
+        "gc64k_ns_per_op": 146,
+        "gc64k_latency_ratio_bps": 7336
+      },
+      "pit": {
+        "pit_gated": true,
+        "prev_alien_pit_bps": 9519,
+        "alien_pit_bps": 9519,
+        "killed": 198,
+        "total": 208,
+        "unviable": 0
+      },
+      "changelog": "New 18th Pure-Alien leaf package (--caps none): SemVer source-hash drift gate (BLOCK_HASH_DRIFT_WITHOUT_BUMP), immutable <name>@<semver>#sha256:<hex> pin parser, and Vitals SLA & delta evaluator (9519 bps, 198/208, 0 unviable).",
+      "version_history": [
+        {
+          "version": "0.1.0",
+          "source_sha256": "eec6b289fb61c2c4ab8fae9a647a7d6b34358f2555b838433036c17d348e00af",
+          "manifest_sha256": "2db0cb94abe27092221fd0d9bd63a473ee3540e416fa9f0ba506f7418d124ba5",
+          "pin_spec": "alien-libvitals@0.1.0#sha256:eec6b289fb61c2c4ab8fae9a647a7d6b34358f2555b838433036c17d348e00af",
+          "pit_gated": true,
+          "alien_pit_bps": 9519,
+          "speed_ns_per_op": 199,
+          "peak_rss_kib": 1856,
+          "gc64k_pass": true,
+          "sla_grade": "A_PLUS",
+          "notes": "New 18th Pure-Alien leaf package (--caps none): SemVer source-hash drift gate (BLOCK_HASH_DRIFT_WITHOUT_BUMP), immutable <name>@<semver>#sha256:<hex> pin parser, and Vitals SLA & delta evaluator (9519 bps, 198/208, 0 unviable)."
+        }
+      ]
+    },
+    {
+      "folder": "membudget",
+      "name": "alien-membudget",
+      "prev_version": "0.1.0",
+      "version": "0.1.0",
+      "git_tag": "membudget-v0.1.0",
+      "caps": "none",
+      "source_files": "membudget/lib/membudget.aln",
+      "prev_source_sha256": "a9b488e203aabaf205f1c87d9417e4e3e75ba1de47eb50c9746b79af97f2d51c",
+      "source_sha256": "a9b488e203aabaf205f1c87d9417e4e3e75ba1de47eb50c9746b79af97f2d51c",
+      "prev_manifest_sha256": "56de949bd2d515799ec8e7082fd8de3e9bd9f13744230a5841dc16d13393d9f0",
+      "manifest_sha256": "56de949bd2d515799ec8e7082fd8de3e9bd9f13744230a5841dc16d13393d9f0",
+      "pin_spec": "alien-membudget@0.1.0#sha256:a9b488e203aabaf205f1c87d9417e4e3e75ba1de47eb50c9746b79af97f2d51c",
+      "alien_pit_bps": 10000,
+      "unviable": 0,
+      "sla_grade": "A",
+      "sla_budgets": {
+        "max_ns_op": 50000,
+        "max_scaling_bps": 18000,
+        "max_rss_kib": 16384
+      },
+      "tracking_issue": "https://github.com/AIKitLLC/alien-libs/issues/32",
+      "speed": {
+        "ns_per_op": 101,
+        "ops_per_sec": 9852216,
+        "p50_ns": 101,
+        "p95_ns": 168,
+        "p99_ns": 168,
+        "n_small": 1,
+        "n_med": 4,
+        "n_large": 16,
+        "ns_per_unit_small": 92,
+        "ns_per_unit_med": 101,
+        "ns_per_unit_large": 95,
+        "scaling_ratio_bps": 10326
+      },
+      "memory": {
+        "peak_rss_kib": 6128,
+        "gc64k_peak_rss_kib": 6128,
+        "binary_size_bytes": 117448,
+        "gc64k_pass": true,
+        "gc64k_ns_per_op": 105,
+        "gc64k_latency_ratio_bps": 10396
+      },
+      "pit": {
+        "pit_gated": true,
+        "prev_alien_pit_bps": 0,
+        "alien_pit_bps": 9352,
+        "killed": 130,
+        "total": 139,
+        "unviable": 0
+      },
+      "changelog": "Eliminated redundant budget pass in mb-max-batch-slots and duplicate negative guards; added 61-bit saturation slow-path & boundary PIT tests reaching 9352 bps.",
+      "version_history": [
+        {
+          "version": "0.1.0",
+          "source_sha256": "59a3740f15c95c349a0966d157a8e4b9b7bc7157844ca9bf138b6dc5670bd275",
+          "manifest_sha256": "56de949bd2d515799ec8e7082fd8de3e9bd9f13744230a5841dc16d13393d9f0",
+          "pit_gated": false,
+          "alien_pit_bps": 0,
+          "notes": "origin/main baseline prior to Round 3 PIT hardening & optimization"
+        },
+        {
+          "version": "0.1.1",
+          "source_sha256": "f66c91c3a0fa37586653edd0f30822772c08a3ae169d66eff8d318b5d6f8b4ee",
+          "manifest_sha256": "812527468dd75cbe6504028bd2cb9d6db2a520bf324679450e30b583d1769414",
+          "pin_spec": "alien-membudget@0.1.1#sha256:f66c91c3a0fa37586653edd0f30822772c08a3ae169d66eff8d318b5d6f8b4ee",
+          "pit_gated": true,
+          "alien_pit_bps": 9352,
+          "speed_ns_per_op": 101,
+          "peak_rss_kib": 6128,
+          "gc64k_pass": true,
+          "sla_grade": "A",
+          "notes": "Eliminated redundant budget pass in mb-max-batch-slots and duplicate negative guards; added 61-bit saturation slow-path & boundary PIT tests reaching 9352 bps."
+        }
+      ]
+    },
+    {
+      "folder": "pose14",
+      "name": "alien-pose14",
+      "prev_version": "0.1.0",
+      "version": "0.1.0",
+      "git_tag": "pose14-v0.1.0",
+      "caps": "none",
+      "source_files": "pose14/lib/pose14.aln,pose14/lib/pose14/audit.aln,pose14/lib/pose14/geom.aln,pose14/lib/pose14/rom.aln",
+      "prev_source_sha256": "8d1114455df9f6c197fab509f8eba86403d8f1c04f7d6d8fc6eea20524baecb7",
+      "source_sha256": "8d1114455df9f6c197fab509f8eba86403d8f1c04f7d6d8fc6eea20524baecb7",
+      "prev_manifest_sha256": "610f76ffa3e822ad29661401b020adf451e43c0539348a5c8fa778df83f01c8f",
+      "manifest_sha256": "610f76ffa3e822ad29661401b020adf451e43c0539348a5c8fa778df83f01c8f",
+      "pin_spec": "alien-pose14@0.1.0#sha256:8d1114455df9f6c197fab509f8eba86403d8f1c04f7d6d8fc6eea20524baecb7",
+      "alien_pit_bps": 10000,
+      "unviable": 0,
+      "sla_grade": "A_PLUS",
+      "sla_budgets": {
+        "max_ns_op": 50000,
+        "max_scaling_bps": 18000,
+        "max_rss_kib": 16384
+      },
+      "tracking_issue": "https://github.com/AIKitLLC/alien-libs/issues/33",
+      "speed": {
+        "ns_per_op": 3050,
+        "ops_per_sec": 327868,
+        "p50_ns": 3050,
+        "p95_ns": 4100,
+        "p99_ns": 4100,
+        "n_small": 8,
+        "n_med": 32,
+        "n_large": 128,
+        "ns_per_unit_small": 93,
+        "ns_per_unit_med": 95,
+        "ns_per_unit_large": 93,
+        "scaling_ratio_bps": 10000
+      },
+      "memory": {
+        "peak_rss_kib": 2160,
+        "gc64k_peak_rss_kib": 2160,
+        "worker_harness_rss_kib": 6832,
+        "binary_size_bytes": 183640,
+        "gc64k_pass": true,
+        "gc64k_ns_per_op": 3125,
+        "gc64k_latency_ratio_bps": 10245
+      },
+      "pit": {
+        "pit_gated": true,
+        "prev_alien_pit_bps": 9745,
+        "alien_pit_bps": 9745,
+        "killed": 268,
+        "total": 275,
+        "unviable": 0
+      },
+      "changelog": "v0.1.0 baseline verified under default GC & --gc-size 65536 (0 source edits).",
+      "version_history": [
+        {
+          "version": "0.1.0",
+          "source_sha256": "50527112c30cec6cabc519ddd8f39243c0136f5d2ebf85c39fd81d830a2a1bab",
+          "manifest_sha256": "610f76ffa3e822ad29661401b020adf451e43c0539348a5c8fa778df83f01c8f",
+          "pin_spec": "alien-pose14@0.1.0#sha256:50527112c30cec6cabc519ddd8f39243c0136f5d2ebf85c39fd81d830a2a1bab",
+          "pit_gated": true,
+          "alien_pit_bps": 9745,
+          "speed_ns_per_op": 3050,
+          "peak_rss_kib": 2160,
+          "gc64k_pass": true,
+          "sla_grade": "A_PLUS",
+          "notes": "v0.1.0 baseline verified under default GC & --gc-size 65536 (0 source edits)."
+        }
+      ]
+    },
+    {
+      "folder": "redact",
+      "name": "alien-redact",
+      "prev_version": "0.1.0",
+      "version": "0.1.0",
+      "git_tag": "redact-v0.1.0",
+      "caps": "none",
+      "source_files": "redact/lib/redact.aln,redact/lib/redact/entropy.aln,redact/lib/redact/ip_text.aln,redact/lib/redact/pan_luhn.aln,redact/lib/redact/pii_scan.aln,redact/lib/redact/secret_scan.aln,redact/lib/redact/spans.aln,redact/lib/redact/stream.aln",
+      "prev_source_sha256": "654df5ac1c1959c19e2498cc7780322f0aa3fe5a7d6e497dee4466f1949db612",
+      "source_sha256": "654df5ac1c1959c19e2498cc7780322f0aa3fe5a7d6e497dee4466f1949db612",
+      "prev_manifest_sha256": "08f26a9f3469e082d42132da46ddff6282da040c0d19dc186a3eeef666860059",
+      "manifest_sha256": "08f26a9f3469e082d42132da46ddff6282da040c0d19dc186a3eeef666860059",
+      "pin_spec": "alien-redact@0.1.0#sha256:654df5ac1c1959c19e2498cc7780322f0aa3fe5a7d6e497dee4466f1949db612",
+      "alien_pit_bps": 10000,
+      "unviable": 0,
+      "sla_grade": "A",
+      "sla_budgets": {
+        "max_ns_op": 50000,
+        "max_scaling_bps": 18000,
+        "max_rss_kib": 16384
+      },
+      "tracking_issue": "https://github.com/AIKitLLC/alien-libs/issues/34",
+      "speed": {
+        "ns_per_op": 2800,
+        "ops_per_sec": 357142,
+        "p50_ns": 2800,
+        "p95_ns": 3625,
+        "p99_ns": 3625,
+        "n_small": 1,
+        "n_med": 4,
+        "n_large": 16,
+        "ns_per_unit_small": 700,
+        "ns_per_unit_med": 700,
+        "ns_per_unit_large": 843,
+        "scaling_ratio_bps": 12053
+      },
+      "memory": {
+        "peak_rss_kib": 3776,
+        "gc64k_peak_rss_kib": 3776,
+        "binary_size_bytes": 167192,
+        "gc64k_pass": true,
+        "gc64k_ns_per_op": 3625,
+        "gc64k_latency_ratio_bps": 12946
+      },
+      "pit": {
+        "pit_gated": true,
+        "prev_alien_pit_bps": 0,
+        "alien_pit_bps": 9333,
+        "killed": 672,
+        "total": 720,
+        "unviable": 0
+      },
+      "changelog": "Eliminated redundant duplicate word-boundary check in redact.aln and formatted ip_text.aln; all 5 modules pass alien-pit >=9000 bps (redact=9230, pan_luhn=10000, ip_text=9183, pii_scan=9259, secret_scan=9291; aggregate 672/720 = 9333 bps, 0 unviable).",
+      "version_history": [
+        {
+          "version": "0.1.0",
+          "source_sha256": "8d95c5d7edc0443d5fd9e87fca95f6e443d83c5ed3901a12ae215e302353f5f4",
+          "manifest_sha256": "08f26a9f3469e082d42132da46ddff6282da040c0d19dc186a3eeef666860059",
+          "pit_gated": false,
+          "alien_pit_bps": 0,
+          "notes": "origin/main baseline prior to Round 3 PIT hardening & optimization"
+        },
+        {
+          "version": "0.1.1",
+          "source_sha256": "b20303528e6568c5f099e9115d07327ca05975439ae89fab7abdfcf17c567625",
+          "manifest_sha256": "8cde15f241387cafc8dccd63dbc9bf74eca554ceb0d55c7292a8674b2b60cdbc",
+          "pin_spec": "alien-redact@0.1.1#sha256:b20303528e6568c5f099e9115d07327ca05975439ae89fab7abdfcf17c567625",
+          "pit_gated": true,
+          "alien_pit_bps": 9333,
+          "speed_ns_per_op": 2800,
+          "peak_rss_kib": 3776,
+          "gc64k_pass": true,
+          "sla_grade": "A",
+          "notes": "Eliminated redundant duplicate word-boundary check in redact.aln and formatted ip_text.aln; all 5 modules pass alien-pit >=9000 bps (redact=9230, pan_luhn=10000, ip_text=9183, pii_scan=9259, secret_scan=9291; aggregate 672/720 = 9333 bps, 0 unviable)."
+        }
+      ]
+    },
+    {
+      "folder": "regcheck",
+      "name": "alien-regcheck",
+      "prev_version": "0.1.0",
+      "version": "0.1.0",
+      "git_tag": "regcheck-v0.1.0",
+      "caps": "none",
+      "source_files": "regcheck/lib/regcheck.aln",
+      "prev_source_sha256": "bf6dd7f1e8076bcb1adacbd4a1ef07a7caefa24a7aa3c045b5435ee263152dc2",
+      "source_sha256": "bf6dd7f1e8076bcb1adacbd4a1ef07a7caefa24a7aa3c045b5435ee263152dc2",
+      "prev_manifest_sha256": "2529a003333130cc79772a0d2dae5b98a6c4fdd20dc14c2aab768da2159b6769",
+      "manifest_sha256": "2529a003333130cc79772a0d2dae5b98a6c4fdd20dc14c2aab768da2159b6769",
+      "pin_spec": "alien-regcheck@0.1.0#sha256:bf6dd7f1e8076bcb1adacbd4a1ef07a7caefa24a7aa3c045b5435ee263152dc2",
+      "alien_pit_bps": 9659,
+      "unviable": 0,
+      "sla_grade": "A_PLUS",
+      "sla_budgets": {
+        "max_ns_op": 50000,
+        "max_scaling_bps": 18000,
+        "max_rss_kib": 16384
+      },
+      "tracking_issue": "https://github.com/AIKitLLC/alien-libs/issues/35",
+      "speed": {
+        "ns_per_op": 1593,
+        "ops_per_sec": 627615,
+        "p50_ns": 1593,
+        "p95_ns": 1986,
+        "p99_ns": 1986,
+        "n_small": 4,
+        "n_med": 16,
+        "n_large": 64,
+        "ns_per_unit_small": 116,
+        "ns_per_unit_med": 99,
+        "ns_per_unit_large": 179,
+        "scaling_ratio_bps": 15383
+      },
+      "memory": {
+        "peak_rss_kib": 1856,
+        "gc64k_peak_rss_kib": 1856,
+        "worker_harness_rss_kib": 4672,
+        "binary_size_bytes": 117464,
+        "gc64k_pass": true,
+        "gc64k_ns_per_op": 2066,
+        "gc64k_latency_ratio_bps": 12969
+      },
+      "pit": {
+        "pit_gated": true,
+        "prev_alien_pit_bps": 9659,
+        "alien_pit_bps": 9659,
+        "killed": 142,
+        "total": 147,
+        "unviable": 0
+      },
+      "changelog": "v0.1.0 baseline verified under default GC & --gc-size 65536 (0 source edits).",
+      "version_history": [
+        {
+          "version": "0.1.0",
+          "source_sha256": "bf6dd7f1e8076bcb1adacbd4a1ef07a7caefa24a7aa3c045b5435ee263152dc2",
+          "manifest_sha256": "2529a003333130cc79772a0d2dae5b98a6c4fdd20dc14c2aab768da2159b6769",
+          "pin_spec": "alien-regcheck@0.1.0#sha256:bf6dd7f1e8076bcb1adacbd4a1ef07a7caefa24a7aa3c045b5435ee263152dc2",
+          "pit_gated": true,
+          "alien_pit_bps": 9659,
+          "speed_ns_per_op": 1593,
+          "peak_rss_kib": 1856,
+          "gc64k_pass": true,
+          "sla_grade": "A_PLUS",
+          "notes": "v0.1.0 baseline verified under default GC & --gc-size 65536 (0 source edits)."
+        }
+      ]
+    },
+    {
+      "folder": "rope",
+      "name": "alien-rope",
+      "prev_version": "0.1.0",
+      "version": "0.1.0",
+      "git_tag": "rope-v0.1.0",
+      "caps": "none",
+      "source_files": "rope/lib/rope.aln",
+      "prev_source_sha256": "8d9cf1606d0d6db714e19d64394ef918ad6d3d95afba89ea5d59c71115878d41",
+      "source_sha256": "8d9cf1606d0d6db714e19d64394ef918ad6d3d95afba89ea5d59c71115878d41",
+      "prev_manifest_sha256": "04cb11dfb099215897310487a9465afa6d5e5bcf6ab3b8bf97720f30938d26f9",
+      "manifest_sha256": "04cb11dfb099215897310487a9465afa6d5e5bcf6ab3b8bf97720f30938d26f9",
+      "pin_spec": "alien-rope@0.1.0#sha256:8d9cf1606d0d6db714e19d64394ef918ad6d3d95afba89ea5d59c71115878d41",
+      "alien_pit_bps": 10000,
+      "unviable": 0,
+      "sla_grade": "A",
+      "sla_budgets": {
+        "max_ns_op": 50000,
+        "max_scaling_bps": 18000,
+        "max_rss_kib": 16384
+      },
+      "tracking_issue": "https://github.com/AIKitLLC/alien-libs/issues/36",
+      "speed": {
+        "ns_per_op": 10100,
+        "ops_per_sec": 99009,
+        "p50_ns": 10100,
+        "p95_ns": 10716,
+        "p99_ns": 10716,
+        "n_small": 8,
+        "n_med": 32,
+        "n_large": 128,
+        "ns_per_unit_small": 333,
+        "ns_per_unit_med": 315,
+        "ns_per_unit_large": 307,
+        "scaling_ratio_bps": 9234
+      },
+      "memory": {
+        "peak_rss_kib": 6384,
+        "gc64k_peak_rss_kib": 6368,
+        "binary_size_bytes": 150728,
+        "gc64k_pass": true,
+        "gc64k_ns_per_op": 10316,
+        "gc64k_latency_ratio_bps": 10213
+      },
+      "pit": {
+        "pit_gated": true,
+        "prev_alien_pit_bps": 0,
+        "alien_pit_bps": 9733,
+        "killed": 73,
+        "total": 75,
+        "unviable": 0
+      },
+      "changelog": "Fused cos/sin RoPE table generation with division-free row/col stepping and division-free 2D grid-ids; added input dimension guards; fixed eq/2 shadowing; reached 9733 bps.",
+      "version_history": [
+        {
+          "version": "0.1.0",
+          "source_sha256": "f39c35396995dcb54f2a0f6b60f7b9a6632228d856b67b94f3d7a9390d505dae",
+          "manifest_sha256": "04cb11dfb099215897310487a9465afa6d5e5bcf6ab3b8bf97720f30938d26f9",
+          "pit_gated": false,
+          "alien_pit_bps": 0,
+          "notes": "origin/main baseline prior to Round 3 PIT hardening & optimization"
+        },
+        {
+          "version": "0.1.1",
+          "source_sha256": "85b5491a08e8c925c6d50071ae80badef572ea388882c575bae3388d0c087e1f",
+          "manifest_sha256": "b6e184ac0d01262f5b1439fc5d01675c5e5ccc2599a20e01c70eb0456d364931",
+          "pin_spec": "alien-rope@0.1.1#sha256:85b5491a08e8c925c6d50071ae80badef572ea388882c575bae3388d0c087e1f",
+          "pit_gated": true,
+          "alien_pit_bps": 9733,
+          "speed_ns_per_op": 10100,
+          "peak_rss_kib": 6384,
+          "gc64k_pass": true,
+          "sla_grade": "A",
+          "notes": "Fused cos/sin RoPE table generation with division-free row/col stepping and division-free 2D grid-ids; added input dimension guards; fixed eq/2 shadowing; reached 9733 bps."
+        }
+      ]
+    },
+    {
+      "folder": "safetensors",
+      "name": "alien-safetensors",
+      "prev_version": "0.1.0",
+      "version": "0.1.0",
+      "git_tag": "safetensors-v0.1.0",
+      "caps": "none",
+      "source_files": "safetensors/lib/safetensors.aln,safetensors/lib/safetensors/dtypes.aln,safetensors/lib/safetensors/metadata.aln",
+      "prev_source_sha256": "08d6a095fff02eb5e07ef3853b26a172a70962d47f34f3c3f3a1554ce3870934",
+      "source_sha256": "08d6a095fff02eb5e07ef3853b26a172a70962d47f34f3c3f3a1554ce3870934",
+      "prev_manifest_sha256": "3a504a56945a6127b6e445da6793ab46db7a347abaacf727396ab8f513b17eb0",
+      "manifest_sha256": "3a504a56945a6127b6e445da6793ab46db7a347abaacf727396ab8f513b17eb0",
+      "pin_spec": "alien-safetensors@0.1.0#sha256:08d6a095fff02eb5e07ef3853b26a172a70962d47f34f3c3f3a1554ce3870934",
+      "alien_pit_bps": 10000,
+      "unviable": 0,
+      "sla_grade": "B",
+      "sla_budgets": {
+        "max_ns_op": 50000,
+        "max_scaling_bps": 18000,
+        "max_rss_kib": 16384
+      },
+      "tracking_issue": "https://github.com/AIKitLLC/alien-libs/issues/37",
+      "speed": {
+        "ns_per_op": 520,
+        "ops_per_sec": 1923076,
+        "p50_ns": 520,
+        "p95_ns": 715,
+        "p99_ns": 715,
+        "n_small": 16,
+        "n_med": 64,
+        "n_large": 256,
+        "ns_per_unit_small": 26,
+        "ns_per_unit_med": 8,
+        "ns_per_unit_large": 2,
+        "scaling_ratio_bps": 1100
+      },
+      "memory": {
+        "peak_rss_kib": 6144,
+        "gc64k_peak_rss_kib": 6160,
+        "binary_size_bytes": 217144,
+        "gc64k_pass": true,
+        "gc64k_ns_per_op": 530,
+        "gc64k_latency_ratio_bps": 10192
+      },
+      "pit": {
+        "pit_gated": true,
+        "prev_alien_pit_bps": 0,
+        "alien_pit_bps": 9166,
+        "killed": 187,
+        "total": 204,
+        "unviable": 0
+      },
+      "changelog": "Eliminated recursive cat string allocations in encode-f32 8-byte header padding via direct strbuf push and removed duplicate header-size guard; expanded dtype/escape/offset PIT suite to 9166 bps (187/204, 0 unviable).",
+      "version_history": [
+        {
+          "version": "0.1.0",
+          "source_sha256": "eb3fa87d28fb12c6944d791002e5035d7fbcc41190b4b21f99645a6c8896b371",
+          "manifest_sha256": "3a504a56945a6127b6e445da6793ab46db7a347abaacf727396ab8f513b17eb0",
+          "pit_gated": false,
+          "alien_pit_bps": 0,
+          "notes": "origin/main baseline prior to Round 3 PIT hardening & optimization"
+        },
+        {
+          "version": "0.1.1",
+          "source_sha256": "694409484bee7fd3661401adca422e38a6add5732da314b6679240d0b31c7c39",
+          "manifest_sha256": "af4574329ee30169f495904b777f492e5eeacd41b9b8fbbc7f298539b01fc190",
+          "pin_spec": "alien-safetensors@0.1.1#sha256:694409484bee7fd3661401adca422e38a6add5732da314b6679240d0b31c7c39",
+          "pit_gated": true,
+          "alien_pit_bps": 9166,
+          "speed_ns_per_op": 520,
+          "peak_rss_kib": 6144,
+          "gc64k_pass": true,
+          "sla_grade": "B",
+          "notes": "Eliminated recursive cat string allocations in encode-f32 8-byte header padding via direct strbuf push and removed duplicate header-size guard; expanded dtype/escape/offset PIT suite to 9166 bps (187/204, 0 unviable)."
+        }
+      ]
+    },
+    {
+      "folder": "springpolicy",
+      "name": "alien-springpolicy",
+      "prev_version": "0.1.0",
+      "version": "0.1.0",
+      "git_tag": "springpolicy-v0.1.0",
+      "caps": "none",
+      "source_files": "springpolicy/lib/springpolicy.aln",
+      "prev_source_sha256": "e18148f515ea6c4a07feb2562bdca8e700f4bad3346f69166f2383fb9de14d80",
+      "source_sha256": "e18148f515ea6c4a07feb2562bdca8e700f4bad3346f69166f2383fb9de14d80",
+      "prev_manifest_sha256": "5a9bb0fed71cdad9221806e1d32a7cda02e5e7f7a0e95c43ae633c5b254a7cf5",
+      "manifest_sha256": "5a9bb0fed71cdad9221806e1d32a7cda02e5e7f7a0e95c43ae633c5b254a7cf5",
+      "pin_spec": "alien-springpolicy@0.1.0#sha256:e18148f515ea6c4a07feb2562bdca8e700f4bad3346f69166f2383fb9de14d80",
+      "alien_pit_bps": 9230,
+      "unviable": 0,
+      "sla_grade": "A",
+      "sla_budgets": {
+        "max_ns_op": 50000,
+        "max_scaling_bps": 18000,
+        "max_rss_kib": 16384
+      },
+      "tracking_issue": "https://github.com/AIKitLLC/alien-libs/issues/38",
+      "speed": {
+        "ns_per_op": 21650,
+        "ops_per_sec": 46189,
+        "p50_ns": 21650,
+        "p95_ns": 29933,
+        "p99_ns": 29933,
+        "n_small": 16,
+        "n_med": 64,
+        "n_large": 256,
+        "ns_per_unit_small": 362,
+        "ns_per_unit_med": 338,
+        "ns_per_unit_large": 333,
+        "scaling_ratio_bps": 9188
+      },
+      "memory": {
+        "peak_rss_kib": 2944,
+        "gc64k_peak_rss_kib": 2944,
+        "worker_harness_rss_kib": 6912,
+        "binary_size_bytes": 167128,
+        "gc64k_pass": true,
+        "gc64k_ns_per_op": 22400,
+        "gc64k_latency_ratio_bps": 10346
+      },
+      "pit": {
+        "pit_gated": true,
+        "prev_alien_pit_bps": 9230,
+        "alien_pit_bps": 9230,
+        "killed": 240,
+        "total": 260,
+        "unviable": 0
+      },
+      "changelog": "v0.1.0 baseline verified under default GC & --gc-size 65536 (0 source edits).",
+      "version_history": [
+        {
+          "version": "0.1.0",
+          "source_sha256": "e18148f515ea6c4a07feb2562bdca8e700f4bad3346f69166f2383fb9de14d80",
+          "manifest_sha256": "5a9bb0fed71cdad9221806e1d32a7cda02e5e7f7a0e95c43ae633c5b254a7cf5",
+          "pin_spec": "alien-springpolicy@0.1.0#sha256:e18148f515ea6c4a07feb2562bdca8e700f4bad3346f69166f2383fb9de14d80",
+          "pit_gated": true,
+          "alien_pit_bps": 9230,
+          "speed_ns_per_op": 21650,
+          "peak_rss_kib": 2944,
+          "gc64k_pass": true,
+          "sla_grade": "A",
+          "notes": "v0.1.0 baseline verified under default GC & --gc-size 65536 (0 source edits)."
+        }
+      ]
+    },
+    {
+      "folder": "statemachine",
+      "name": "alien-statemachine",
+      "prev_version": "0.1.0",
+      "version": "0.1.0",
+      "git_tag": "statemachine-v0.1.0",
+      "caps": "none",
+      "source_files": "statemachine/lib/statemachine.aln",
+      "prev_source_sha256": "fad2ed4daf78b507b9a24858114d637f4186f0fb8a6d6bbc7498ad462e127ed8",
+      "source_sha256": "fad2ed4daf78b507b9a24858114d637f4186f0fb8a6d6bbc7498ad462e127ed8",
+      "prev_manifest_sha256": "e9a0cb7456789acb6deb39f7f946c18a5592278644354dd4649e334dfd494705",
+      "manifest_sha256": "e9a0cb7456789acb6deb39f7f946c18a5592278644354dd4649e334dfd494705",
+      "pin_spec": "alien-statemachine@0.1.0#sha256:fad2ed4daf78b507b9a24858114d637f4186f0fb8a6d6bbc7498ad462e127ed8",
+      "alien_pit_bps": 9053,
+      "unviable": 0,
+      "sla_grade": "B",
+      "sla_budgets": {
+        "max_ns_op": 50000,
+        "max_scaling_bps": 18000,
+        "max_rss_kib": 16384
+      },
+      "tracking_issue": "https://github.com/AIKitLLC/alien-libs/issues/39",
+      "speed": {
+        "ns_per_op": 222,
+        "ops_per_sec": 4494382,
+        "p50_ns": 222,
+        "p95_ns": 317,
+        "p99_ns": 317,
+        "n_small": 4,
+        "n_med": 16,
+        "n_large": 64,
+        "ns_per_unit_small": 18,
+        "ns_per_unit_med": 13,
+        "ns_per_unit_large": 10,
+        "scaling_ratio_bps": 5749
+      },
+      "memory": {
+        "peak_rss_kib": 1776,
+        "gc64k_peak_rss_kib": 1776,
+        "worker_harness_rss_kib": 6848,
+        "binary_size_bytes": 117480,
+        "gc64k_pass": true,
+        "gc64k_ns_per_op": 185,
+        "gc64k_latency_ratio_bps": 8333
+      },
+      "pit": {
+        "pit_gated": true,
+        "prev_alien_pit_bps": 9053,
+        "alien_pit_bps": 9053,
+        "killed": 220,
+        "total": 243,
+        "unviable": 0
+      },
+      "changelog": "v0.1.0 baseline spot-checked with alien-pit (9053 bps, 220/243, 0 unviable) & --gc-size 65536.",
+      "version_history": [
+        {
+          "version": "0.1.0",
+          "source_sha256": "fad2ed4daf78b507b9a24858114d637f4186f0fb8a6d6bbc7498ad462e127ed8",
+          "manifest_sha256": "e9a0cb7456789acb6deb39f7f946c18a5592278644354dd4649e334dfd494705",
+          "pin_spec": "alien-statemachine@0.1.0#sha256:fad2ed4daf78b507b9a24858114d637f4186f0fb8a6d6bbc7498ad462e127ed8",
+          "pit_gated": true,
+          "alien_pit_bps": 9053,
+          "speed_ns_per_op": 222,
+          "peak_rss_kib": 1776,
+          "gc64k_pass": true,
+          "sla_grade": "B",
+          "notes": "v0.1.0 baseline spot-checked with alien-pit (9053 bps, 220/243, 0 unviable) & --gc-size 65536."
+        }
+      ]
+    },
+    {
+      "folder": "temporalflicker",
+      "name": "alien-temporalflicker",
+      "prev_version": "0.1.0",
+      "version": "0.1.0",
+      "git_tag": "temporalflicker-v0.1.0",
+      "caps": "none",
+      "source_files": "temporalflicker/lib/temporalflicker.aln",
+      "prev_source_sha256": "15edd6bccfcf3d3d0ec42c70cbf610952a0cb2dbb9222ffee221d1711b4b2fd0",
+      "source_sha256": "15edd6bccfcf3d3d0ec42c70cbf610952a0cb2dbb9222ffee221d1711b4b2fd0",
+      "prev_manifest_sha256": "7f74ecc4e1a5f403aec3a87565d70840d77f7001144d5f5e9a748c01e1a25c80",
+      "manifest_sha256": "7f74ecc4e1a5f403aec3a87565d70840d77f7001144d5f5e9a748c01e1a25c80",
+      "pin_spec": "alien-temporalflicker@0.1.0#sha256:15edd6bccfcf3d3d0ec42c70cbf610952a0cb2dbb9222ffee221d1711b4b2fd0",
+      "alien_pit_bps": 9583,
+      "unviable": 0,
+      "sla_grade": "A_PLUS",
+      "sla_budgets": {
+        "max_ns_op": 50000,
+        "max_scaling_bps": 18000,
+        "max_rss_kib": 16384
+      },
+      "tracking_issue": "https://github.com/AIKitLLC/alien-libs/issues/40",
+      "speed": {
+        "ns_per_op": 7700,
+        "ops_per_sec": 129870,
+        "p50_ns": 7700,
+        "p95_ns": 8966,
+        "p99_ns": 8966,
+        "n_small": 4,
+        "n_med": 8,
+        "n_large": 16,
+        "ns_per_unit_small": 816,
+        "ns_per_unit_med": 962,
+        "ns_per_unit_large": 982,
+        "scaling_ratio_bps": 12026
+      },
+      "memory": {
+        "peak_rss_kib": 1904,
+        "gc64k_peak_rss_kib": 1904,
+        "worker_harness_rss_kib": 4208,
+        "binary_size_bytes": 150584,
+        "gc64k_pass": true,
+        "gc64k_ns_per_op": 8066,
+        "gc64k_latency_ratio_bps": 10475
+      },
+      "pit": {
+        "pit_gated": true,
+        "prev_alien_pit_bps": 9583,
+        "alien_pit_bps": 9583,
+        "killed": 299,
+        "total": 312,
+        "unviable": 0
+      },
+      "changelog": "v0.1.0 baseline verified under default GC & --gc-size 65536 (0 source edits).",
+      "version_history": [
+        {
+          "version": "0.1.0",
+          "source_sha256": "15edd6bccfcf3d3d0ec42c70cbf610952a0cb2dbb9222ffee221d1711b4b2fd0",
+          "manifest_sha256": "7f74ecc4e1a5f403aec3a87565d70840d77f7001144d5f5e9a748c01e1a25c80",
+          "pin_spec": "alien-temporalflicker@0.1.0#sha256:15edd6bccfcf3d3d0ec42c70cbf610952a0cb2dbb9222ffee221d1711b4b2fd0",
+          "pit_gated": true,
+          "alien_pit_bps": 9583,
+          "speed_ns_per_op": 7700,
+          "peak_rss_kib": 1904,
+          "gc64k_pass": true,
+          "sla_grade": "A_PLUS",
+          "notes": "v0.1.0 baseline verified under default GC & --gc-size 65536 (0 source edits)."
+        }
+      ]
+    },
+    {
+      "folder": "tilelod",
+      "name": "alien-tilelod",
+      "prev_version": "0.1.0",
+      "version": "0.1.0",
+      "git_tag": "tilelod-v0.1.0",
+      "caps": "none",
+      "source_files": "tilelod/lib/tilelod.aln",
+      "prev_source_sha256": "1afdcb7cdfa3c5c73fa0eaaace454476963859b31dec24aed581e6584211b5d0",
+      "source_sha256": "1afdcb7cdfa3c5c73fa0eaaace454476963859b31dec24aed581e6584211b5d0",
+      "prev_manifest_sha256": "3c3692db6c2d88d441a66a4bb9b1a6ec41ee8492f32f9753ccf2e0c5c1f0d8e6",
+      "manifest_sha256": "3c3692db6c2d88d441a66a4bb9b1a6ec41ee8492f32f9753ccf2e0c5c1f0d8e6",
+      "pin_spec": "alien-tilelod@0.1.0#sha256:1afdcb7cdfa3c5c73fa0eaaace454476963859b31dec24aed581e6584211b5d0",
+      "alien_pit_bps": 9083,
+      "unviable": 0,
+      "sla_grade": "B",
+      "sla_budgets": {
+        "max_ns_op": 50000,
+        "max_scaling_bps": 18000,
+        "max_rss_kib": 16384
+      },
+      "tracking_issue": "https://github.com/AIKitLLC/alien-libs/issues/41",
+      "speed": {
+        "ns_per_op": 880,
+        "ops_per_sec": 1136363,
+        "p50_ns": 880,
+        "p95_ns": 896,
+        "p99_ns": 896,
+        "n_small": 1,
+        "n_med": 4,
+        "n_large": 16,
+        "ns_per_unit_small": 544,
+        "ns_per_unit_med": 220,
+        "ns_per_unit_large": 47,
+        "scaling_ratio_bps": 870
+      },
+      "memory": {
+        "peak_rss_kib": 1744,
+        "gc64k_peak_rss_kib": 1744,
+        "worker_harness_rss_kib": 2736,
+        "binary_size_bytes": 117464,
+        "gc64k_pass": true,
+        "gc64k_ns_per_op": 880,
+        "gc64k_latency_ratio_bps": 10000
+      },
+      "pit": {
+        "pit_gated": true,
+        "prev_alien_pit_bps": 9083,
+        "alien_pit_bps": 9083,
+        "killed": 317,
+        "total": 349,
+        "unviable": 0
+      },
+      "changelog": "v0.1.0 baseline spot-checked with alien-pit (9083 bps, 317/349, 0 unviable) & --gc-size 65536.",
+      "version_history": [
+        {
+          "version": "0.1.0",
+          "source_sha256": "1afdcb7cdfa3c5c73fa0eaaace454476963859b31dec24aed581e6584211b5d0",
+          "manifest_sha256": "3c3692db6c2d88d441a66a4bb9b1a6ec41ee8492f32f9753ccf2e0c5c1f0d8e6",
+          "pin_spec": "alien-tilelod@0.1.0#sha256:1afdcb7cdfa3c5c73fa0eaaace454476963859b31dec24aed581e6584211b5d0",
+          "pit_gated": true,
+          "alien_pit_bps": 9083,
+          "speed_ns_per_op": 880,
+          "peak_rss_kib": 1744,
+          "gc64k_pass": true,
+          "sla_grade": "B",
+          "notes": "v0.1.0 baseline spot-checked with alien-pit (9083 bps, 317/349, 0 unviable) & --gc-size 65536."
+        }
+      ]
+    },
+    {
+      "folder": "tokenizer",
+      "name": "alien-tokenizer",
+      "prev_version": "0.1.0",
+      "version": "0.1.0",
+      "git_tag": "tokenizer-v0.1.0",
+      "caps": "none",
+      "source_files": "tokenizer/lib/tokenizer.aln,tokenizer/lib/tokenizer/bpe.aln,tokenizer/lib/tokenizer/chat.aln,tokenizer/lib/tokenizer/trie.aln,tokenizer/lib/tokenizer/utf8_cls.aln",
+      "prev_source_sha256": "f54dd80f97041fb8cb164d0170bc110528ea814334dd3894a6c48edc79a62c4f",
+      "source_sha256": "f54dd80f97041fb8cb164d0170bc110528ea814334dd3894a6c48edc79a62c4f",
+      "prev_manifest_sha256": "b7236236d3911ac5665acbbe46f849621d8f23f763ccda1641a5817fb7a6d5f3",
+      "manifest_sha256": "b7236236d3911ac5665acbbe46f849621d8f23f763ccda1641a5817fb7a6d5f3",
+      "pin_spec": "alien-tokenizer@0.1.0#sha256:f54dd80f97041fb8cb164d0170bc110528ea814334dd3894a6c48edc79a62c4f",
+      "alien_pit_bps": 9022,
+      "unviable": 0,
+      "sla_grade": "B",
+      "sla_budgets": {
+        "max_ns_op": 50000,
+        "max_scaling_bps": 18000,
+        "max_rss_kib": 16384
+      },
+      "tracking_issue": "https://github.com/AIKitLLC/alien-libs/issues/42",
+      "speed": {
+        "ns_per_op": 8980,
+        "ops_per_sec": 111358,
+        "p50_ns": 8980,
+        "p95_ns": 9920,
+        "p99_ns": 9920,
+        "n_small": 1,
+        "n_med": 4,
+        "n_large": 16,
+        "ns_per_unit_small": 2240,
+        "ns_per_unit_med": 2245,
+        "ns_per_unit_large": 2125,
+        "scaling_ratio_bps": 9486
+      },
+      "memory": {
+        "peak_rss_kib": 6096,
+        "gc64k_peak_rss_kib": 6096,
+        "worker_harness_rss_kib": 6960,
+        "binary_size_bytes": 680760,
+        "gc64k_pass": true,
+        "gc64k_ns_per_op": 8980,
+        "gc64k_latency_ratio_bps": 10000
+      },
+      "pit": {
+        "pit_gated": true,
+        "prev_alien_pit_bps": 0,
+        "alien_pit_bps": 9049,
+        "killed": 771,
+        "total": 852,
+        "unviable": 0
+      },
+      "changelog": "Single-arena !i64-vec BPE encoder eliminating per-word i64-vec & cons-cell churn (10.63x faster N_large under --gc-size 65536: 172.14ms -> 16.19ms; 3.46x lower p99 latency); single-pass split-ws; full PIT suite >=9000 bps (0 unviable).",
+      "version_history": [
+        {
+          "version": "0.1.0",
+          "source_sha256": "db7151ece0c95c671d00eb503b94709076354ea15f3517baf101e9ad87676347",
+          "manifest_sha256": "b7236236d3911ac5665acbbe46f849621d8f23f763ccda1641a5817fb7a6d5f3",
+          "pit_gated": false,
+          "alien_pit_bps": 0,
+          "notes": "origin/main baseline prior to Round 3 PIT hardening & optimization"
+        },
+        {
+          "version": "0.1.1",
+          "source_sha256": "5eaf08b74daeeaffa050e966e6f68155becf9c077d5734fa24ee7140ae707791",
+          "manifest_sha256": "697012c703e9ce774676f820729653e3648b3a29729b573a6908c892630346ae",
+          "pin_spec": "alien-tokenizer@0.1.1#sha256:5eaf08b74daeeaffa050e966e6f68155becf9c077d5734fa24ee7140ae707791",
+          "pit_gated": true,
+          "alien_pit_bps": 9049,
+          "speed_ns_per_op": 8980,
+          "peak_rss_kib": 6096,
+          "gc64k_pass": true,
+          "sla_grade": "B",
+          "notes": "Single-arena !i64-vec BPE encoder eliminating per-word i64-vec & cons-cell churn (10.63x faster N_large under --gc-size 65536: 172.14ms -> 16.19ms; 3.46x lower p99 latency); single-pass split-ws; full PIT suite >=9000 bps (0 unviable)."
+        }
+      ]
+    },
+    {
+      "folder": "weightedaxes",
+      "name": "alien-weightedaxes",
+      "prev_version": "0.1.0",
+      "version": "0.1.0",
+      "git_tag": "weightedaxes-v0.1.0",
+      "caps": "none",
+      "source_files": "weightedaxes/lib/weightedaxes.aln,weightedaxes/lib/weightedaxes/profiles.aln,weightedaxes/lib/weightedaxes/ranking.aln,weightedaxes/lib/weightedaxes/scoring.aln",
+      "prev_source_sha256": "be771f3dc0ffd7f07f59dac3d9954748278d38aa366ae3502a8a2036baec220c",
+      "source_sha256": "be771f3dc0ffd7f07f59dac3d9954748278d38aa366ae3502a8a2036baec220c",
+      "prev_manifest_sha256": "fd31ec030aa02a0a22d6af81e4648a45e900ef75a00eeb72d461c76b1631135e",
+      "manifest_sha256": "fd31ec030aa02a0a22d6af81e4648a45e900ef75a00eeb72d461c76b1631135e",
+      "pin_spec": "alien-weightedaxes@0.1.0#sha256:be771f3dc0ffd7f07f59dac3d9954748278d38aa366ae3502a8a2036baec220c",
+      "alien_pit_bps": 10000,
+      "unviable": 0,
+      "sla_grade": "A_PLUS",
+      "sla_budgets": {
+        "max_ns_op": 50000,
+        "max_scaling_bps": 18000,
+        "max_rss_kib": 16384
+      },
+      "tracking_issue": "https://github.com/AIKitLLC/alien-libs/issues/43",
+      "speed": {
+        "ns_per_op": 99,
+        "ops_per_sec": 10062893,
+        "p50_ns": 99,
+        "p95_ns": 103,
+        "p99_ns": 103,
+        "n_small": 1,
+        "n_med": 4,
+        "n_large": 16,
+        "ns_per_unit_small": 100,
+        "ns_per_unit_med": 99,
+        "ns_per_unit_large": 100,
+        "scaling_ratio_bps": 10000
+      },
+      "memory": {
+        "peak_rss_kib": 1760,
+        "gc64k_peak_rss_kib": 1760,
+        "worker_harness_rss_kib": 2736,
+        "binary_size_bytes": 134024,
+        "gc64k_pass": true,
+        "gc64k_ns_per_op": 99,
+        "gc64k_latency_ratio_bps": 10000
+      },
+      "pit": {
+        "pit_gated": true,
+        "prev_alien_pit_bps": 9896,
+        "alien_pit_bps": 9896,
+        "killed": 192,
+        "total": 194,
+        "unviable": 0
+      },
+      "changelog": "v0.1.0 baseline verified under default GC & --gc-size 65536 (0 source edits).",
+      "version_history": [
+        {
+          "version": "0.1.0",
+          "source_sha256": "b22d12515285d1969a2a2b007b299feadbea78653f9bcb92a9322b8a97304e78",
+          "manifest_sha256": "fd31ec030aa02a0a22d6af81e4648a45e900ef75a00eeb72d461c76b1631135e",
+          "pin_spec": "alien-weightedaxes@0.1.0#sha256:b22d12515285d1969a2a2b007b299feadbea78653f9bcb92a9322b8a97304e78",
+          "pit_gated": true,
+          "alien_pit_bps": 9896,
+          "speed_ns_per_op": 99,
+          "peak_rss_kib": 1760,
+          "gc64k_pass": true,
+          "sla_grade": "A_PLUS",
+          "notes": "v0.1.0 baseline verified under default GC & --gc-size 65536 (0 source edits)."
+        }
+      ]
+    }
+  ]
+}

@@ -260,6 +260,20 @@ function runMcpSession(envOverrides = {}) {
         method: "tools/call",
         params: { name: "fixedarena_soak", arguments: { cap: 4294967360, iters: 10 } },
       },
+      { jsonrpc: "2.0", id: 20, method: "resources/read", params: { uri: "studio://vitals/ledger" } },
+      { jsonrpc: "2.0", id: 21, method: "tools/call", params: { name: "alien_libs.vitals.list", arguments: {} } },
+      {
+        jsonrpc: "2.0",
+        id: 22,
+        method: "tools/call",
+        params: { name: "alien_libs.vitals.pin_inspect", arguments: { package: "libvitals" } },
+      },
+      {
+        jsonrpc: "2.0",
+        id: 23,
+        method: "tools/call",
+        params: { name: "alien_libs.vitals.pin_inspect", arguments: { package: "../etc/passwd" } },
+      },
     ];
 
     for (const r of requests) {
@@ -347,6 +361,23 @@ function runMcpSession(envOverrides = {}) {
 
         const wrapSoak = responses.get(19);
         assert.ok(wrapSoak?.error, "i32 wraparound cap must be rejected over MCP");
+
+        assert.ok(resList.some((r) => r.uri === "studio://vitals/ledger"));
+        const vitalsRes = JSON.parse(responses.get(20)?.result?.contents?.[0]?.text || "{}");
+        assert.equal(vitalsRes.uri, "studio://vitals/ledger");
+        assert.equal(vitalsRes.packages?.length, 18);
+
+        const vitalsList = responses.get(21)?.result?.structuredContent;
+        assert.equal(vitalsList?.totalPackages, 18);
+        assert.ok(vitalsList.packages.every((p) => p.alien_pit_bps >= 9000 && p.unviable === 0));
+
+        const vitalsInspect = responses.get(22)?.result?.structuredContent;
+        assert.equal(vitalsInspect?.folder, "libvitals");
+        assert.equal(vitalsInspect?.sourceHashMatchesPin, true);
+        assert.match(vitalsInspect?.pin_spec || "", /^alien-libvitals@\d+\.\d+\.\d+#sha256:[0-9a-f]{64}$/);
+
+        const badVitalsInspect = responses.get(23);
+        assert.ok(badVitalsInspect?.error, "path traversal in vitals.pin_inspect must be rejected");
 
         resolvePromise({
           coreHash: coreJson.hash,

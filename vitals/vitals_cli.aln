@@ -1,0 +1,344 @@
+;;; vitals/vitals_cli.aln -- Pure-Alien Vitals, SemVer Source-Hash Drift & Pinning CLI Gate
+;;;
+;;; Modes:
+;;;   ./build/vitals-cli [--root <dir>] [--lock <vitals/vitals_pin.lock>]
+;;;     Verifies all 18 packages in vitals_pin.lock against live disk manifests & lib/*.aln
+;;;     SHA-256 digests using Pure-Alien `libvitals`. Fails closed (exit 1) on:
+;;;       - Silent lib/*.aln SHA-256 edit without SemVer bump (BLOCK_HASH_DRIFT_WITHOUT_BUMP)
+;;;       - Version regression (BLOCK_VERSION_REGRESSION)
+;;;       - Malformed or mismatched immutable pin_spec (<pkg>@<ver>#sha256:<hex>)
+;;;       - Failed Vitals SLA hard gate (grade == BLOCK, pit_bps < 9000, unviable != 0, gc64k != 1)
+;;;   ./build/vitals-cli --simulate-drift <folder>
+;;;     Simulates an unbumped live source-hash edit on <folder> to verify fail-closed blocking.
+;;;   ./build/vitals-cli --bench-self
+;;;     Measures libvitals speed (ns/op, ops/sec, p50/p95/p99, 3-size scaling ratio) for ledger.
+
+(import libvitals :as lv)
+
+;; ---- Hex SHA-256 Helper (native ARMv8/SHA-NI `sha256` -> 64-char lowercase hex) ----
+
+(def- hex-nib ((v i64)) -> i64
+  (if (fx< v 10) (fx+ 48 v) (fx+ 87 v)))
+
+(def- hex-push ((sb !strbuf) (raw str) (i i64) (n i64)) -> !strbuf
+  (if (fx>= i n)
+    sb
+    (let* ((b (byte raw i))
+           ((s1 !strbuf) (strbuf-push-byte! sb (hex-nib (fxshr b 4))))
+           ((s2 !strbuf) (strbuf-push-byte! s1 (hex-nib (fxand b 15)))))
+      (hex-push s2 raw (fx+ i 1) n))))
+
+(def- sha256-hex ((s str)) -> str
+  (let ((raw (sha256 s)))
+    (strbuf-to-str (hex-push (strbuf-new 64) raw 0 (len raw)))))
+
+;; ---- String & Parsing Utilities ----
+
+(def- ws-byte? ((b i64)) -> bool
+  (or (fx= b 32) (fx= b 9) (fx= b 13) (fx= b 10)))
+
+(def- trim-lo ((s str) (i i64) (n i64)) -> i64
+  (if (or (fx>= i n) (not (ws-byte? (byte s i)))) i (trim-lo s (fx+ i 1) n)))
+
+(def- trim-hi ((s str) (lo i64) (hi i64)) -> i64
+  (if (or (fx<= hi lo) (not (ws-byte? (byte s (fx- hi 1))))) hi (trim-hi s lo (fx- hi 1))))
+
+(def- trim-str ((s str)) -> str
+  (let* ((n (len s)) (lo (trim-lo s 0 n)) (hi (trim-hi s lo n)))
+    (if (fx>= lo hi) "" (sub s lo hi))))
+
+(def- split-byte-loop ((s str) (sep i64) (i i64) (start i64) (n i64) (acc (list str))) -> (list str)
+  (cond
+    ((fx>= i n) (reverse (cons (sub s start n) acc)))
+    ((fx= (byte s i) sep)
+     (split-byte-loop s sep (fx+ i 1) (fx+ i 1) n (cons (sub s start i) acc)))
+    (t (split-byte-loop s sep (fx+ i 1) start n acc))))
+
+(def- split-byte ((s str) (sep i64)) -> (list str)
+  (split-byte-loop s sep 0 0 (len s) nil))
+
+(def- parse-uint-loop ((s str) (i i64) (n i64) (acc i64)) -> i64
+  (if (fx>= i n)
+    acc
+    (let ((b (byte s i)))
+      (if (or (fx< b 48) (fx> b 57))
+        -1
+        (parse-uint-loop s (fx+ i 1) n (fx+ (fx* acc 10) (fx- b 48)))))))
+
+(def- parse-i64 ((raw str)) -> i64
+  (let ((s (trim-str raw)))
+    (if (fx= (len s) 0) -1 (parse-uint-loop s 0 (len s) 0))))
+
+(def- match-at? ((s str) (pos i64) (needle str) (i i64) (mlen i64)) -> bool
+  (cond
+    ((fx>= i mlen) t)
+    ((not (fx= (byte s (fx+ pos i)) (byte needle i))) nil)
+    (t (match-at? s pos needle (fx+ i 1) mlen))))
+
+(def- find-sub ((s str) (needle str) (pos i64) (slen i64) (nlen i64)) -> i64
+  (cond
+    ((fx= nlen 0) pos)
+    ((fx> (fx+ pos nlen) slen) -1)
+    ((match-at? s pos needle 0 nlen) pos)
+    (t (find-sub s needle (fx+ pos 1) slen nlen))))
+
+;; Extract `(version "<ver>")` from alien.sexp text.
+(def- extract-manifest-version ((sexp str)) -> str
+  (let* ((tag "(version \"")
+         (hit (find-sub sexp tag 0 (len sexp) (len tag))))
+    (if (fx< hit 0)
+      ""
+      (let* ((v0 (fx+ hit (len tag)))
+             (rest (sub sexp v0 (len sexp)))
+             (q (find-sub rest "\"" 0 (len rest) 1)))
+        (if (fx<= q 0) "" (sub rest 0 q))))))
+
+;; Extract `(name <pkg>)` from alien.sexp text.
+(def- extract-manifest-name ((sexp str)) -> str
+  (let* ((tag "(name ")
+         (hit (find-sub sexp tag 0 (len sexp) (len tag))))
+    (if (fx< hit 0)
+      ""
+      (let* ((v0 (fx+ hit (len tag)))
+             (rest (sub sexp v0 (len sexp)))
+             (rp (find-sub rest ")" 0 (len rest) 1)))
+        (if (fx<= rp 0) "" (trim-str (sub rest 0 rp)))))))
+
+;; Safe file read returning (cons t content) or (cons nil err).
+(def- safe-read ((path str)) -> (pair bool str) (!fs-ro !try)
+  (let ((r (xa-try (lambda () -> str (read-file path)))))
+    (if (eq (at r 0) 'ok) (cons t (at r 1)) (cons nil (cat "unreadable: " path)))))
+
+;; Compute SHA-256 over comma-separated relative file list: single file = direct file SHA-256;
+;; multiple files = sha256(file1_content || "\n" || file2_content ...).
+(def- hash-files-loop ((root str) (rels (list str)) (first bool) (sb !strbuf)) -> (pair bool str) (!fs-ro !try)
+  (if (null rels)
+    (cons t (sha256-hex (strbuf-to-str sb)))
+    (let* ((rel (trim-str (car rels)))
+           (rd (safe-read (cat root "/" rel))))
+      (if (not (car rd))
+        rd
+        (let* (((s1 !strbuf) (if first sb (strbuf-push-byte! sb 10)))
+               ((s2 !strbuf) (strbuf-push-str! s1 (cdr rd))))
+          (hash-files-loop root (cdr rels) nil s2))))))
+
+(def- compute-source-sha256 ((root str) (rel-spec str)) -> (pair bool str) (!fs-ro !try)
+  (let ((parts (split-byte rel-spec 44)))
+    (cond
+      ((null parts) (cons nil "empty source_files"))
+      ((null (cdr parts))
+       (let ((rd (safe-read (cat root "/" (trim-str (car parts))))))
+         (if (car rd) (cons t (sha256-hex (cdr rd))) rd)))
+      (t (hash-files-loop root parts t (strbuf-new 4096))))))
+
+;; Unpack packed semver into #(maj min pat).
+(def- unpack-maj ((p i64)) -> i64 (fx/ p 100000000))
+(def- unpack-min ((p i64)) -> i64 (fx/ (fx- p (fx* (unpack-maj p) 100000000)) 10000))
+(def- unpack-pat ((p i64)) -> i64
+  (let* ((maj (unpack-maj p))
+         (rem (fx- p (fx* maj 100000000)))
+         (minv (fx/ rem 10000)))
+    (fx- rem (fx* minv 10000))))
+
+;; Verify one lockfile row (19 tab-separated columns). Returns 0 on PASS, 1 on BLOCK.
+(def- verify-lock-row ((root str) (sim-pkg str) (cols (list str))) -> i64 (!io !fs-ro !try)
+  (if (fx< (len cols) 19)
+    (progn (print (cat "[BLOCK] malformed lock row (expected 19 columns, got " (str (len cols)) ")")) 1)
+    (let* ((folder (trim-str (nth 0 cols)))
+           (src-sha-lock (trim-str (nth 2 cols)))
+           (pin-spec (trim-str (nth 3 cols)))
+           (prev-ver (trim-str (nth 4 cols)))
+           (curr-ver (trim-str (nth 5 cols)))
+           (prev-src-sha (trim-str (nth 6 cols)))
+           (man-sha-lock (trim-str (nth 7 cols)))
+           (ns-op (parse-i64 (nth 8 cols)))
+           (max-ns (parse-i64 (nth 9 cols)))
+           (sc-bps (parse-i64 (nth 10 cols)))
+           (max-sc (parse-i64 (nth 11 cols)))
+           (rss-kib (parse-i64 (nth 12 cols)))
+           (max-rss (parse-i64 (nth 13 cols)))
+           (gc64k (parse-i64 (nth 14 cols)))
+           (pit-bps (parse-i64 (nth 15 cols)))
+           (unv (parse-i64 (nth 16 cols)))
+           (caps-none (parse-i64 (nth 17 cols)))
+           (src-files (trim-str (nth 18 cols)))
+           (man-rd (safe-read (cat root "/" folder "/alien.sexp")))
+           (src-rd (compute-source-sha256 root src-files)))
+      (cond
+        ((not (car man-rd))
+         (progn (print (cat "[BLOCK] " folder ": " (cdr man-rd))) 1))
+        ((not (car src-rd))
+         (progn (print (cat "[BLOCK] " folder ": " (cdr src-rd))) 1))
+        (t
+         (let* ((man-txt (cdr man-rd))
+                (live-man-sha (sha256-hex man-txt))
+                (live-ver (extract-manifest-version man-txt))
+                (live-pkg (extract-manifest-name man-txt))
+                (live-src-sha (if (equal folder sim-pkg)
+                                "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+                                (cdr src-rd)))
+                (p-prev (lv/lv-parse-semver-packed prev-ver))
+                (p-curr (lv/lv-parse-semver-packed curr-ver))
+                (p-live (lv/lv-parse-semver-packed live-ver))
+                (pin (lv/lv-parse-pin-spec pin-spec))
+                ;; Gate A: prev_ver -> live_ver vs prev_src_sha
+                (drift-prev (if (or (fx< p-prev 0) (fx< p-live 0))
+                              (lv/LV-BLOCK-VERSION-REGRESSION)
+                              (lv/lv-check-semver-drift
+                                (unpack-maj p-prev) (unpack-min p-prev) (unpack-pat p-prev)
+                                (unpack-maj p-live) (unpack-min p-live) (unpack-pat p-live)
+                                (not (equal live-src-sha prev-src-sha)))))
+                ;; Gate B: curr_ver (pinned) -> live_ver vs pinned src_sha_lock
+                (drift-lock (if (or (fx< p-curr 0) (fx< p-live 0))
+                              (lv/LV-BLOCK-VERSION-REGRESSION)
+                              (lv/lv-check-semver-drift
+                                (unpack-maj p-curr) (unpack-min p-curr) (unpack-pat p-curr)
+                                (unpack-maj p-live) (unpack-min p-live) (unpack-pat p-live)
+                                (not (equal live-src-sha src-sha-lock)))))
+                (sample (lv/make-VitalsSample ns-op sc-bps rss-kib gc64k pit-bps unv caps-none))
+                (budget (lv/make-VitalsBudget max-ns max-sc max-rss))
+                (grade (lv/lv-evaluate-vitals sample budget)))
+           (cond
+             ((not (lv/lv-drift-ok? drift-prev))
+              (progn
+                (print (cat "[BLOCK] " folder ": " (lv/lv-drift-verdict-name drift-prev)
+                            " (prev=" prev-ver " live=" live-ver ")"))
+                1))
+             ((not (lv/lv-drift-ok? drift-lock))
+              (progn
+                (print (cat "[BLOCK] " folder ": " (lv/lv-drift-verdict-name drift-lock)
+                            " (pinned=" curr-ver " live=" live-ver ")"))
+                1))
+             ((not (equal live-man-sha man-sha-lock))
+              (progn (print (cat "[BLOCK] " folder ": manifest_sha256 mismatch vs alien.sexp")) 1))
+             ((not (and (lv/PinSpec-valid pin)
+                        (equal (lv/PinSpec-name pin) live-pkg)
+                        (equal (lv/PinSpec-sha256 pin) live-src-sha)
+                        (fx= (lv/PinSpec-major pin) (unpack-maj p-live))
+                        (fx= (lv/PinSpec-minor pin) (unpack-min p-live))
+                        (fx= (lv/PinSpec-patch pin) (unpack-pat p-live))))
+              (progn (print (cat "[BLOCK] " folder ": invalid or mismatched pin_spec " pin-spec)) 1))
+             ((fx= grade (lv/LV-GRADE-BLOCK))
+              (progn (print (cat "[BLOCK] " folder ": failed Vitals SLA hard gate")) 1))
+             (t
+              (progn
+                (print (cat "[PASS] " folder " (" live-ver ", " (lv/lv-drift-verdict-name drift-prev)
+                            ", grade=" (lv/lv-grade-name grade)
+                            ", pit=" (str pit-bps) "bps, pin=" pin-spec ")"))
+                0)))))))))
+
+(def- verify-lines ((root str) (sim-pkg str) (lines (list str)) (cnt i64) (fails i64)) -> (pair i64 i64) (!io !fs-ro !try)
+  (if (null lines)
+    (cons cnt fails)
+    (let ((ln (trim-str (car lines))))
+      (if (or (fx= (len ln) 0) (fx= (byte ln 0) 35))
+        (verify-lines root sim-pkg (cdr lines) cnt fails)
+        (let ((rc (verify-lock-row root sim-pkg (split-byte ln 9))))
+          (verify-lines root sim-pkg (cdr lines) (fx+ cnt 1) (fx+ fails rc)))))))
+
+;; ---- Self-Benchmark Mode (`--bench-self`) for `libvitals` ----
+
+(def- bench-kernel-loop ((i i64) (n i64) (acc i64) (spec str) (b lv/VitalsBudget)) -> i64
+  (if (fx>= i n)
+    acc
+    (let* ((d (lv/lv-check-semver-drift 0 1 0 0 1 1 t))
+           (p (lv/lv-parse-pin-spec spec))
+           (s (lv/make-VitalsSample 180 10100 1856 1 9500 0 1))
+           (g (lv/lv-evaluate-vitals s b))
+           (dl (lv/lv-eval-version-delta 200 180 2000 1856 9200 9500))
+           (v (fx+ d (fx+ g (fx+ (lv/PinSpec-patch p) (lv/DeltaAlert-pit-delta-bps dl))))))
+      (bench-kernel-loop (fx+ i 1) n (fx+ acc v) spec b))))
+
+(def- insert-sorted ((x i64) (xs (list i64))) -> (list i64)
+  (cond
+    ((null xs) (list x))
+    ((fx<= x (car xs)) (cons x xs))
+    (t (cons (car xs) (insert-sorted x (cdr xs))))))
+
+(def- sample-batches ((k i64) (iters i64) (batch i64) (spec str) (b lv/VitalsBudget) (acc (list i64))) -> (list i64) !io
+  (if (fx>= k iters)
+    acc
+    (let* ((t0 (sys-time-ns))
+           (_ (bench-kernel-loop 0 batch 0 spec b))
+           (dt-per-op (fx/ (fx- (sys-time-ns) t0) batch)))
+      (sample-batches (fx+ k 1) iters batch spec b (insert-sorted dt-per-op acc)))))
+
+(def- run-self-bench () -> i64 !io
+  (let* ((spec "alien-libvitals@0.1.0#sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+         (b (lv/make-VitalsBudget 1000 12000 16384))
+         (_w (bench-kernel-loop 0 2000 0 spec b))
+         (ts0 (sys-time-ns))
+         (_s (bench-kernel-loop 0 1000 0 spec b))
+         (ns-small (fx/ (fx- (sys-time-ns) ts0) 1000))
+         (tm0 (sys-time-ns))
+         (_m (bench-kernel-loop 0 10000 0 spec b))
+         (dt-med (fx- (sys-time-ns) tm0))
+         (ns-med (fx/ dt-med 10000))
+         (tl0 (sys-time-ns))
+         (_l (bench-kernel-loop 0 100000 0 spec b))
+         (dt-large (fx- (sys-time-ns) tl0))
+         (ns-large (fx/ dt-large 100000))
+         (ops-sec (if (fx> dt-large 0) (fx/ (fx* 100000 1000000000) dt-large) 0))
+         (scale-bps (if (fx> ns-med 0) (fx/ (fx* ns-large 10000) ns-med) 10000))
+         (samples (sample-batches 0 40 1000 spec b nil))
+         (p50 (nth 20 samples))
+         (p95 (nth 38 samples))
+         (p99 (nth 39 samples)))
+    (print (cat "{\"package\":\"libvitals\",\"ns_per_op\":" (str ns-large)
+                ",\"ops_per_sec\":" (str ops-sec)
+                ",\"p50_ns\":" (str p50)
+                ",\"p95_ns\":" (str p95)
+                ",\"p99_ns\":" (str p99)
+                ",\"ns_small_1k\":" (str ns-small)
+                ",\"ns_med_10k\":" (str ns-med)
+                ",\"ns_large_100k\":" (str ns-large)
+                ",\"scaling_ratio_bps\":" (str scale-bps) "}"))
+    0))
+
+;; ---- CLI Arg Parser ----
+
+(struct CliOpts (root str) (lock str) (sim str) (bench bool))
+
+(def- parse-args ((args (list str)) (o CliOpts)) -> CliOpts
+  (if (null args)
+    o
+    (let ((a (car args)))
+      (cond
+        ((equal a "--bench-self")
+         (parse-args (cdr args) (make-CliOpts (CliOpts-root o) (CliOpts-lock o) (CliOpts-sim o) t)))
+        ((and (equal a "--root") (not (null (cdr args))))
+         (parse-args (cddr args) (make-CliOpts (cadr args) (CliOpts-lock o) (CliOpts-sim o) (CliOpts-bench o))))
+        ((and (equal a "--lock") (not (null (cdr args))))
+         (parse-args (cddr args) (make-CliOpts (CliOpts-root o) (cadr args) (CliOpts-sim o) (CliOpts-bench o))))
+        ((and (equal a "--simulate-drift") (not (null (cdr args))))
+         (parse-args (cddr args) (make-CliOpts (CliOpts-root o) (CliOpts-lock o) (cadr args) (CliOpts-bench o))))
+        ((and (equal a "--gc-size") (not (null (cdr args))))
+         (parse-args (cddr args) o))
+        (t (parse-args (cdr args) o))))))
+
+(def xa-cli-main () -> i64 (!io !fs-ro !try)
+  (let* ((argv (sys-argv))
+         (args (if (null argv) nil (cdr argv)))
+         (opts (parse-args args (make-CliOpts "." "vitals/vitals_pin.lock" "" nil))))
+    (if (CliOpts-bench opts)
+      (run-self-bench)
+      (let* ((lock-path (CliOpts-lock opts))
+             (rd (safe-read lock-path)))
+        (if (not (car rd))
+          (progn (print (cat "[BLOCK] cannot read lockfile: " lock-path)) 1)
+          (let* ((res (verify-lines (CliOpts-root opts) (CliOpts-sim opts) (split-byte (cdr rd) 10) 0 0))
+                 (cnt (car res))
+                 (fails (cdr res)))
+            (cond
+              ((fx> fails 0)
+               (progn
+                 (print (cat "[FAIL] vitals-cli blocked: " (str fails) " of " (str cnt) " package(s) failed gate."))
+                 1))
+              ((fx< cnt 18)
+               (progn
+                 (print (cat "[FAIL] vitals-cli expected 18 pinned packages, got " (str cnt)))
+                 1))
+              (t
+               (progn
+                 (print (cat "[OK] All " (str cnt) "/18 packages passed Pure-Alien Vitals, SemVer Drift & SHA-256 Pinning Gate."))
+                 0)))))))))

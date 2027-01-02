@@ -37,6 +37,18 @@ function sha256File(path) {
   return createHash("sha256").update(readFileSync(path)).digest("hex");
 }
 
+function sha256SourceFiles(root, sourceFilesSpec, fallbackRel) {
+  const rels = String(sourceFilesSpec || fallbackRel)
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (rels.length === 1) {
+    return sha256File(join(root, rels[0]));
+  }
+  const combined = rels.map((r) => readFileSync(join(root, r), "utf8")).join("\n");
+  return createHash("sha256").update(Buffer.from(combined, "utf8")).digest("hex");
+}
+
 function discoverDiskPackages() {
   const dirs = readdirSync(REPO_ROOT, { withFileTypes: true })
     .filter((d) => d.isDirectory() && PKG_NAME_RE.test(d.name) && existsSync(join(REPO_ROOT, d.name, "alien.sexp")))
@@ -112,6 +124,15 @@ function main() {
     const liveSha = diskMap.get(p.folder);
     assert.equal(p.manifest_sha256, liveSha, `manifest_sha256 drift for ${p.folder}/alien.sexp`);
     assert.equal(p.caps, "none", `package ${p.folder} must declare caps=none`);
+    if (p.source_sha256 !== undefined) {
+      const liveSrcSha = sha256SourceFiles(REPO_ROOT, p.source_files, `${p.folder}/lib/${p.folder}.aln`);
+      assert.equal(p.source_sha256, liveSrcSha, `source_sha256 drift for ${p.folder}`);
+      assert.equal(
+        p.pin_spec,
+        `${p.name}@${p.version}#sha256:${liveSrcSha}`,
+        `pin_spec mismatch for ${p.folder}`,
+      );
+    }
   }
 
   const pitGated = reg.packages.filter((p) => p.pit_gated === true);

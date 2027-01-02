@@ -184,6 +184,11 @@
     "gc64k_limit_mb": 6,
     "max_median_ms": 250
   },
+  "verification-dx/gpucheck": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
   "verification-dx/libvitals": {
     "limit_mb": 6,
     "gc64k_limit_mb": 6,

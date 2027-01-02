@@ -1,0 +1,70 @@
+;;; lib/gpucheck.aln -- Checks a kernel's numbers against reference answers, on repeatable inputs.
+;;; Zero-import pure-Alien leaf (--caps none --strict-types).
+
+(module gpucheck
+  (export Err err-norm err-peak err-each err-of err-within? err-show peak-of noise noise-f32 noise-f32s)
+
+  ;; norm: relative L2 error. peak: largest error over largest answer. each: worst single-element relative error.
+  (struct Err (norm f64) (peak f64) (each f64))
+
+  (def- mag ((x f64)) -> f64 (if (f64< x 0.0) (f64- 0.0 x) x))
+  (def- fmax ((a f64) (b f64)) -> f64 (if (f64> b a) b a))
+  ;; Relative when the reference is not zero, absolute when it is.
+  (def- rel ((d f64) (r f64)) -> f64 (if (f64> r 0.0) (f64/ d r) d))
+
+  (def- bad () -> Err (make-err 1e30 1e30 1e30))
+
+  (def- walk ((x f32-vec) (y f32-vec) (i i64) (n i64) (d2 f64) (r2 f64) (dm f64) (rm f64) (em f64)) -> Err
+    (if (fx>= i n)
+      (make-err (rel (f64sqrt d2) (f64sqrt r2)) (rel dm rm) em)
+      (let* ((r (f32-vec-ref y i)) (d (mag (f64- (f32-vec-ref x i) r))) (ar (mag r)))
+        (if (f64< d 1e30)
+          (walk x y (fx+ i 1) n (f64+ d2 (f64* d d)) (f64+ r2 (f64* r r)) (fmax dm d) (fmax rm ar) (fmax em (rel d ar)))
+          (bad)))))
+
+  ;; Error of x against the reference y. 1e30 when both are empty, the lengths differ, or any element is NaN or
+  ;; infinite, so none of these can pass.
+  (def err-of ((x f32-vec) (y f32-vec)) -> Err
+    (if (and (fx> (f32-vec-len y) 0) (fx= (f32-vec-len x) (f32-vec-len y))) (walk x y 0 (f32-vec-len y) 0.0 0.0 0.0 0.0 0.0) (bad)))
+
+  ;; The gate: norm and peak error below tol. Single elements near zero are reported, not judged.
+  (def err-within? ((e Err) (tol f64)) -> bool (and (f64< (err-peak e) 1e30) (f64< (err-norm e) tol) (f64< (err-peak e) tol)))
+
+  (def err-show ((e Err)) -> str
+    (cat (f64->str (err-norm e)) " " (f64->str (err-peak e)) " " (f64->str (err-each e))))
+
+  ;; 0 when a and b are the same number, both NaN or the same infinity; otherwise the distance. 1e30 when
+  ;; only one of them is NaN or infinite.
+  (def- gap ((a f64) (b f64)) -> f64
+    (cond
+      ((f64= a b) 0.0)
+      ((and (not (f64= a a)) (not (f64= b b))) 0.0)
+      (t (let ((d (mag (f64- a b)))) (if (f64< d 1e30) d 1e30)))))
+
+  (def- peak-loop ((xs (list f64)) (ys (list f64)) (dm f64) (rm f64)) -> f64
+    (cond
+      ((and (null xs) (null ys)) (if (f64< dm 1e30) (rel dm rm) dm))
+      ((or (null xs) (null ys)) 1e30)
+      (t (let ((r (mag (car ys))))
+           (peak-loop (cdr xs) (cdr ys) (fmax dm (gap (car xs) (car ys))) (if (f64< r 1e30) (fmax rm r) rm))))))
+
+  ;; Largest error over largest finite reference, for lists that may hold NaN and infinity. 1e30 when both are empty or the
+  ;; lengths differ.
+  (def peak-of ((xs (list f64)) (ys (list f64))) -> f64 (if (null ys) 1e30 (peak-loop xs ys 0.0 0.0)))
+
+  ;; 32-bit noise for position i. The multiplier 73244475 is that of a well-known public integer hash. Factors stay small enough for 61-bit integers.
+  (def noise ((i i64) (seed i64)) -> i64
+    (let* ((x0 (fxand (fx+ (fx* i 40503509) (fx* seed 7368787)) 4294967295))
+           (x1 (fxand (fx* (fxxor x0 (fxshr x0 15)) 73244475) 4294967295))
+           (x2 (fxand (fx* (fxxor x1 (fxshr x1 13)) 73244475) 4294967295)))
+      (fxxor x2 (fxshr x2 16))))
+
+  ;; In [-1, 1), and exact in f32.
+  (def noise-f32 ((i i64) (seed i64)) -> f64
+    (f64- (f64/ (f64 (fxand (noise i seed) 1048575)) 524288.0) 1.0))
+
+  (def- fill ((i i64) (n i64) (seed i64) (out !f32-vec)) -> f32-vec
+    (if (fx>= i n) out (fill (fx+ i 1) n seed (f32-vec-set out i (noise-f32 i seed)))))
+
+  ;; n numbers from noise-f32; n is at least 0.
+  (def noise-f32s ((n i64) (seed i64)) -> f32-vec (fill 0 n seed (f32-vec-make n 0.0))))

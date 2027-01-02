@@ -96,6 +96,7 @@
       "packages": [
         "depgraph",
         "edge_kernels_abi",
+        "gpucheck",
         "libvitals",
         "perfguard",
         "pitcore",
@@ -430,6 +431,33 @@
         "a-star",
         "game-ai",
         "planning"
+      ]
+    },
+    {
+      "folder": "gpucheck",
+      "path": "verification-dx/gpucheck",
+      "package": "alien-gpucheck",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "verification-dx",
+      "status": "active",
+      "role": "Error measures and repeatable f32 test inputs for checking GPU kernels against reference answers",
+      "leaves_count": 1,
+      "zero_import_leaves_count": 1,
+      "zero_import_leaves": [
+        "lib/gpucheck.aln"
+      ],
+      "dependencies": "zero-import",
+      "stdlib_imports": [],
+      "capabilities": [
+        "zero-import",
+        "caps-none"
+      ],
+      "maturity": "beta",
+      "secondary_tags": [
+        "gpu-testing",
+        "numerical-error",
+        "test-inputs"
       ]
     },
     {

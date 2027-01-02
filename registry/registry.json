@@ -189,6 +189,25 @@
       "manifest_sha256": "d44925c350a22143ea116d3f6dfb2727a34238dc1fd9ab620dafd15823266ae3"
     },
     {
+      "folder": "gpucheck",
+      "infra_group": "verification-dx",
+      "path": "verification-dx/gpucheck",
+      "name": "alien-gpucheck",
+      "version": "0.1.0",
+      "alien_abi_min": "0.1.1",
+      "alien_abi_max": "0.2.0",
+      "caps": "none",
+      "pit_gated": true,
+      "alien_pit_bps": 10000,
+      "unviable": 0,
+      "source_repo": "AIKitLLC/alien-libs",
+      "summary": "Error measures and repeatable f32 test inputs for checking GPU kernels against reference answers",
+      "manifest_sha256": "7639ba4b57b5bc58a1a68c72260190176f4ef38231806e9c6c9c1d3fd2947d40",
+      "source_files": "verification-dx/gpucheck/lib/gpucheck.aln",
+      "source_sha256": "6f14ef0d82325c31a1df58de9ce39a867e47c5df7c8c34e21f30b6aa2454b09a",
+      "pin_spec": "alien-gpucheck@0.1.0#sha256:6f14ef0d82325c31a1df58de9ce39a867e47c5df7c8c34e21f30b6aa2454b09a"
+    },
+    {
       "folder": "hybridbridge",
       "infra_group": "security-governance",
       "path": "security-governance/hybridbridge",

@@ -1,0 +1,694 @@
+;;; vitals/bench_group_b.aln -- Pure-Alien Speed & Memory Vitals Benchmark Runner for Group B (12 packages)
+;;;
+;;; Packages benchmarked:
+;;;   coreprinciples, cropdiff, hybridbridge, isodiorama, pose14, regcheck,
+;;;   springpolicy, statemachine, temporalflicker, tilelod, tokenizer, weightedaxes.
+;;; Modes:
+;;;   ./build/bench-group-b [--gc-size 65536] --worker <pkg>
+;;;     Runs isolated 21-batch speed benchmark + 3-size scaling check (N_small, N_med, N_large).
+;;;   ./build/bench-group-b
+;;;     Orchestrates default-GC and --gc-size 65536 runs under `/usr/bin/time -l`, measures
+;;;     standalone per-package binary RSS & size, computes live SHA-256 source/manifest digests
+;;;     and v0.1.0 baseline digests, grades via `libvitals`, and writes vitals/group_b_vitals.json.
+
+(import coreprinciples :as cp)
+(import cropdiff :as cd)
+(import hybridbridge :as hb)
+(import isodiorama :as iso)
+(import pose14 :as p14)
+(import regcheck :as rc)
+(import springpolicy :as sp)
+(import statemachine :as sm)
+(import temporalflicker :as tf)
+(import tilelod :as tl)
+(import tokenizer :as tk)
+(import weightedaxes :as wa)
+(import libvitals :as lv)
+
+;; ---- SHA-256 & String Helpers ----
+
+(def- hex-nib ((v i64)) -> i64
+  (if (fx< v 10) (fx+ 48 v) (fx+ 87 v)))
+
+(def- hex-push ((sb !strbuf) (raw str) (i i64) (n i64)) -> !strbuf
+  (if (fx>= i n)
+    sb
+    (let* ((b (byte raw i))
+           ((s1 !strbuf) (strbuf-push-byte! sb (hex-nib (fxshr b 4))))
+           ((s2 !strbuf) (strbuf-push-byte! s1 (hex-nib (fxand b 15)))))
+      (hex-push s2 raw (fx+ i 1) n))))
+
+(def- sha256-hex ((s str)) -> str
+  (let ((raw (sha256 s)))
+    (strbuf-to-str (hex-push (strbuf-new 64) raw 0 (len raw)))))
+
+(def- ws-b? ((b i64)) -> bool
+  (or (fx= b 32) (fx= b 9) (fx= b 13) (fx= b 10)))
+
+(def- trim-lo ((s str) (i i64) (n i64)) -> i64
+  (if (or (fx>= i n) (not (ws-b? (byte s i)))) i (trim-lo s (fx+ i 1) n)))
+
+(def- trim-hi ((s str) (lo i64) (hi i64)) -> i64
+  (if (or (fx<= hi lo) (not (ws-b? (byte s (fx- hi 1))))) hi (trim-hi s lo (fx- hi 1))))
+
+(def- trim-s ((s str)) -> str
+  (let* ((n (len s)) (lo (trim-lo s 0 n)) (hi (trim-hi s lo n)))
+    (if (fx>= lo hi) "" (sub s lo hi))))
+
+(def- split-byte-loop ((s str) (sep i64) (i i64) (st0 i64) (n i64) (acc (list str))) -> (list str)
+  (cond
+    ((fx>= i n) (reverse (cons (sub s st0 n) acc)))
+    ((fx= (byte s i) sep) (split-byte-loop s sep (fx+ i 1) (fx+ i 1) n (cons (sub s st0 i) acc)))
+    (t (split-byte-loop s sep (fx+ i 1) st0 n acc))))
+
+(def- split-byte ((s str) (sep i64)) -> (list str)
+  (split-byte-loop s sep 0 0 (len s) nil))
+
+(def- parse-uint-loop ((s str) (i i64) (n i64) (acc i64)) -> i64
+  (if (fx>= i n)
+    acc
+    (let ((b (byte s i)))
+      (if (or (fx< b 48) (fx> b 57)) -1 (parse-uint-loop s (fx+ i 1) n (fx+ (fx* acc 10) (fx- b 48)))))))
+
+(def- parse-uint ((s str)) -> i64
+  (let ((ts (trim-s s)))
+    (if (fx= (len ts) 0) -1 (parse-uint-loop ts 0 (len ts) 0))))
+
+(def- starts-with? ((s str) (pref str) (i i64) (plen i64)) -> bool
+  (cond
+    ((fx>= i plen) t)
+    ((not (fx= (byte s i) (byte pref i))) nil)
+    (t (starts-with? s pref (fx+ i 1) plen))))
+
+(def- has-prefix? ((s str) (pref str)) -> bool
+  (and (fx>= (len s) (len pref)) (starts-with? s pref 0 (len pref))))
+
+(def- contains-sub-loop ((s str) (needle str) (pos i64) (slen i64) (nlen i64)) -> bool
+  (cond
+    ((fx> (fx+ pos nlen) slen) nil)
+    ((starts-with? (sub s pos slen) needle 0 nlen) t)
+    (t (contains-sub-loop s needle (fx+ pos 1) slen nlen))))
+
+(def- contains-sub? ((s str) (needle str)) -> bool
+  (contains-sub-loop s needle 0 (len s) (len needle)))
+
+(def- find-sub-loop ((s str) (needle str) (pos i64) (slen i64) (nlen i64)) -> i64
+  (cond
+    ((fx> (fx+ pos nlen) slen) -1)
+    ((starts-with? (sub s pos slen) needle 0 nlen) pos)
+    (t (find-sub-loop s needle (fx+ pos 1) slen nlen))))
+
+(def- json-esc-loop ((s str) (i i64) (n i64) (sb !strbuf)) -> str
+  (if (fx>= i n)
+    (strbuf-to-str sb)
+    (let ((b (byte s i)))
+      (cond
+        ((fx= b 34) (json-esc-loop s (fx+ i 1) n (strbuf-push-str! sb "\\\"")))
+        ((fx= b 92) (json-esc-loop s (fx+ i 1) n (strbuf-push-str! sb "\\\\")))
+        ((fx= b 10) (json-esc-loop s (fx+ i 1) n (strbuf-push-str! sb "\\n")))
+        (t (json-esc-loop s (fx+ i 1) n (strbuf-push-byte! sb b)))))))
+
+(def- json-q ((s str)) -> str
+  (cat "\"" (json-esc-loop s 0 (len s) (strbuf-new (fx+ (len s) 8))) "\""))
+
+(def- repeat-str ((s str) (k i64) (sb !strbuf)) -> str
+  (if (fx<= k 0) (strbuf-to-str sb) (repeat-str s (fx- k 1) (strbuf-push-str! sb s))))
+
+;; ---- Sorting & Percentiles ----
+
+(def- insert-asc ((x i64) (xs (list i64))) -> (list i64)
+  (cond
+    ((null xs) (list x))
+    ((fx<= x (car xs)) (cons x xs))
+    (t (cons (car xs) (insert-asc x (cdr xs))))))
+
+(def- sort-asc ((xs (list i64)) (acc (list i64))) -> (list i64)
+  (if (null xs) acc (sort-asc (cdr xs) (insert-asc (car xs) acc))))
+
+(def- nth-i64 ((xs (list i64)) (idx i64)) -> i64
+  (cond
+    ((null xs) 0)
+    ((fx<= idx 0) (car xs))
+    (t (nth-i64 (cdr xs) (fx- idx 1)))))
+
+(def- nth-str ((xs (list str)) (idx i64)) -> str
+  (cond
+    ((null xs) "")
+    ((fx<= idx 0) (car xs))
+    (t (nth-str (cdr xs) (fx- idx 1)))))
+
+;; ---- Input Builders for All 12 Group B Packages ----
+
+(def- push-rgba ((sb !strbuf) (r i64) (g i64) (b i64)) -> !strbuf
+  (strbuf-push-byte! (strbuf-push-byte! (strbuf-push-byte! (strbuf-push-byte! sb r) g) b) 255))
+
+(def- build-rgba-loop ((i i64) (npix i64) (delta i64) (sb !strbuf)) -> str
+  (if (fx>= i npix)
+    (strbuf-to-str sb)
+    (let ((odd (fx= (fxand i 1) 1)))
+      (build-rgba-loop (fx+ i 1) npix delta
+                       (if odd
+                         (push-rgba sb (fx+ 180 delta) 50 30)
+                         (push-rgba sb 40 (fx+ 170 delta) 210))))))
+
+(def- build-hotspots ((k i64) (fk f64) (acc (list iso/HotspotSpec))) -> (list iso/HotspotSpec)
+  (if (fx<= k 0)
+    acc
+    (build-hotspots (fx- k 1) (f64+ fk 0.25)
+                    (cons (vec k
+                               (iso/v3 fk -0.5 0.0)
+                               (iso/v3 (f64+ fk 0.2) 0.5 1.5))
+                          acc))))
+
+(def- build-reg-pkgs ((k i64) (sha str) (acc (list rc/PackageMeta))) -> (list rc/PackageMeta)
+  (if (fx<= k 0)
+    acc
+    (build-reg-pkgs (fx- k 1) sha
+                    (cons (rc/make-PackageMeta (cat "pkg_" (str k)) "0.1.0" "0.1.1" "0.2.0"
+                                               t (fx+ 9100 (fxand k 511)) 0 sha)
+                          acc))))
+
+(def- build-sm-trans ((k i64) (acc (list sm/Transition))) -> (list sm/Transition)
+  (if (fx<= k 0)
+    acc
+    (let ((s-from (fxand (fx- k 1) 7))
+          (s-to (fxand k 7)))
+      (build-sm-trans (fx- k 1)
+                      (cons (sm/make-transition s-from s-to (fxand k 3) 6 100 1 (fxand k 255)) acc)))))
+
+(def- push-i32-le ((sb !strbuf) (v i64)) -> !strbuf
+  (let ((u (if (fx< v 0) (fx+ v 4294967296) v)))
+    (strbuf-push-byte!
+      (strbuf-push-byte!
+        (strbuf-push-byte!
+          (strbuf-push-byte! sb (fxand u 255))
+          (fxand (fxshr u 8) 255))
+        (fxand (fxshr u 16) 255))
+      (fxand (fxshr u 24) 255))))
+
+(def- pack-i32-list ((xs (list i64)) (sb !strbuf)) -> str
+  (if (null xs) (strbuf-to-str sb) (pack-i32-list (cdr xs) (push-i32-le sb (car xs)))))
+
+(def- build-luma-grid ((seed i64) (i i64) (n i64) (sb !strbuf)) -> str
+  (if (fx>= i n)
+    (strbuf-to-str sb)
+    (build-luma-grid seed (fx+ i 1) n (strbuf-push-byte! sb (fx+ 90 (fxand (fx+ i seed) 63))))))
+
+(def- build-luma-frames ((k i64) (acc (list str))) -> (list str)
+  (if (fx<= k 0)
+    acc
+    (build-luma-frames (fx- k 1) (cons (build-luma-grid (fxand k 7) 0 64 (strbuf-new 64)) acc))))
+
+(def- build-dirty-buf ((k i64) (i i64) (sb !strbuf)) -> str
+  (if (fx>= i k)
+    (strbuf-to-str sb)
+    (let* ((x (fxand (fx* i 37) 1023))
+           (y (fxand (fx* i 29) 511))
+           ((s1 !strbuf) (push-i32-le sb x))
+           ((s2 !strbuf) (push-i32-le s1 y))
+           ((s3 !strbuf) (push-i32-le s2 48))
+           ((s4 !strbuf) (push-i32-le s3 48)))
+      (build-dirty-buf k (fx+ i 1) s4))))
+
+;; ---- 12 Package Workload Loops ----
+
+(def- loop-coreprinciples ((txt str) (i i64) (iters i64) (acc i64)) -> i64
+  (if (fx>= i iters)
+    acc
+    (let* ((rep (cp/cp-audit-report txt nil))
+           (h (cp/cp-hash64-hex txt))
+           (cmp (cp/cp-compare-priority 5 4 2 t 4 3 2 nil)))
+      (loop-coreprinciples txt (fx+ i 1) iters
+                           (fx+ acc (fx+ (len h) (fx+ cmp (cp/ComplianceResult-flags rep))))))))
+
+(def- loop-cropdiff ((a str) (b str) (h i64) (i i64) (iters i64) (acc i64)) -> i64
+  (if (fx>= i iters)
+    acc
+    (let* ((crops (cd/plan-five-crops 16 h))
+           (m1 (cd/region-metrics a 16 h 0 0 16 h "full"))
+           (mae (cd/region-mae-bps a b 16 h 0 0 16 h)))
+      (loop-cropdiff a b h (fx+ i 1) iters
+                     (fx+ acc (fx+ (len crops) (fx+ mae (cd/metrics-quality-bps m1))))))))
+
+(def- loop-hybridbridge ((m hb/AssetManifest) (i i64) (iters i64) (acc i64)) -> i64
+  (if (fx>= i iters)
+    acc
+    (let ((v (hb/verify-asset-manifest m)))
+      (loop-hybridbridge m (fx+ i 1) iters
+                         (fx+ acc (fx+ (hb/bridgeverdict-provider-id v) (hb/bridgeverdict-risk-flags v)))))))
+
+(def- loop-isodiorama ((ro iso/V3) (fwd iso/V3) (rgt iso/V3) (upv iso/V3)
+                       (hs (list iso/HotspotSpec)) (i i64) (iters i64) (acc i64)) -> i64
+  (if (fx>= i iters)
+    acc
+    (let* ((ray (iso/make-iso-ray 640.0 360.0 1280 720 1.2 ro fwd rgt upv 10.0))
+           (hit (iso/pick-hotspot-aabb (at ray 0) (at ray 1) hs))
+           (px (iso/project-world-to-iso-px (iso/v3 0.5 0.0 0.5) 1280 720 1.2 ro rgt upv 10.0))
+           (pal (iso/mood-palette 0.5)))
+      (loop-isodiorama ro fwd rgt upv hs (fx+ i 1) iters
+                       (fx+ acc (fx+ hit (iso/safe-f64->i64 (f64+ (at px 0) (iso/vx (at pal 0))) 0 4096)))))))
+
+(def- loop-pose14 ((frames i64) (i i64) (iters i64) (acc i64)) -> i64
+  (if (fx>= i iters)
+    acc
+    (let ((pa (p14/run-walk-cycle-audit frames 1.0)))
+      (loop-pose14 frames (fx+ i 1) iters
+                   (fx+ acc (fx+ (p14/poseaudit-seam-mm pa) (p14/poseaudit-pop-deg pa)))))))
+
+(def- loop-regcheck ((pkgs (list rc/PackageMeta)) (i i64) (iters i64) (acc i64)) -> i64
+  (if (fx>= i iters)
+    acc
+    (let ((aud (rc/rc-validate-registry pkgs "0.1.1")))
+      (loop-regcheck pkgs (fx+ i 1) iters
+                     (fx+ acc (fx+ (rc/RegistryAudit-valid-count aud) (rc/RegistryAudit-min-pit-bps aud)))))))
+
+(def- loop-springpolicy ((kfs (pvec sp/Keyframe)) (frames i64) (params sp/SpringParams)
+                         (i i64) (iters i64) (acc i64)) -> i64
+  (if (fx>= i iters)
+    acc
+    (let ((rep (sp/run-spring-policy kfs 4 frames params)))
+      (loop-springpolicy kfs frames params (fx+ i 1) iters
+                         (fx+ acc (fx+ (sp/policyreport-frames-eval rep) (sp/policyreport-policy-bytes rep)))))))
+
+(def- loop-statemachine ((bin str) (in-bin str) (i i64) (iters i64) (acc i64)) -> i64
+  (if (fx>= i iters)
+    acc
+    (let ((pk (sm/eval-policy-bytes-tick bin 0 in-bin 4)))
+      (loop-statemachine bin in-bin (fx+ i 1) iters
+                         (fx+ acc (fx+ (sm/unpack-tick-state pk) (sm/unpack-tick-steps pk)))))))
+
+(def- loop-temporalflicker ((frames (list str)) (i i64) (iters i64) (acc i64)) -> i64
+  (if (fx>= i iters)
+    acc
+    (let ((rep (tf/evaluate-temporal-stability frames 8 8 500 1200)))
+      (loop-temporalflicker frames (fx+ i 1) iters (fx+ acc (tf/report-overall-score-bps rep))))))
+
+(def- loop-tilelod ((w i64) (h i64) (dbuf str) (i i64) (iters i64) (acc i64)) -> i64
+  (if (fx>= i iters)
+    acc
+    (let ((pk (tl/plan-dirty-bytes-packed w h 32 dbuf 8 (fx/ w 2) (fx/ h 2) nil 16667 10 500)))
+      (loop-tilelod w h dbuf (fx+ i 1) iters
+                    (fx+ acc (fx+ (tl/unpack-summary-dirty pk) (tl/unpack-summary-budget pk)))))))
+
+(def- loop-tokenizer ((tok tk/Tokenizer) (txt str) (i i64) (iters i64) (acc i64)) -> i64
+  (if (fx>= i iters)
+    acc
+    (let* ((ids (tk/tokenizer-encode-i64-vec tok txt))
+           (dec (tk/tokenizer-decode-i64-vec tok ids)))
+      (loop-tokenizer tok txt (fx+ i 1) iters (fx+ acc (fx+ (i64-vec-len ids) (len dec)))))))
+
+(def- loop-weightedaxes ((scores (vec i64)) (dw (vec i64)) (dl (vec i64))
+                         (i i64) (iters i64) (acc i64)) -> i64
+  (if (fx>= i iters)
+    acc
+    (let* ((tot (wa/weighted-score-bps scores dw))
+           (l0 (wa/level-score-bps scores dw 0))
+           (ice (wa/ice-score-x100 5 4 2)))
+      (loop-weightedaxes scores dw dl (fx+ i 1) iters (fx+ acc (fx+ tot (fx+ l0 ice)))))))
+
+;; ---- Worker Timing Harness ----
+
+(def- worker-sizes ((pkg str)) -> (list i64)
+  (cond
+    ((equal pkg "coreprinciples") (list 1 4 16 300))
+    ((equal pkg "cropdiff") (list 16 64 256 60))
+    ((equal pkg "hybridbridge") (list 1 4 16 300))
+    ((equal pkg "isodiorama") (list 4 16 64 300))
+    ((equal pkg "pose14") (list 8 32 128 40))
+    ((equal pkg "regcheck") (list 4 16 64 150))
+    ((equal pkg "springpolicy") (list 16 64 256 60))
+    ((equal pkg "statemachine") (list 4 16 64 400))
+    ((equal pkg "temporalflicker") (list 4 8 16 30))
+    ((equal pkg "tilelod") (list 1 4 16 250))
+    ((equal pkg "tokenizer") (list 1 4 16 100))
+    (t (list 1 4 16 400))))
+
+;; Pre-built per-package benchmark context so timed batches measure pure kernel work (zero setup I/O).
+(struct PkgCtx
+  (pkg str)
+  (sz i64)
+  (s1 str)
+  (s2 str)
+  (hs (list iso/HotspotSpec))
+  (ro iso/V3)
+  (fwd iso/V3)
+  (rgt iso/V3)
+  (upv iso/V3)
+  (rpkgs (list rc/PackageMeta))
+  (kfs (pvec sp/Keyframe))
+  (sp-p sp/SpringParams)
+  (frames (list str))
+  (hb-m hb/AssetManifest)
+  (tok tk/Tokenizer)
+  (wa-s (vec i64))
+  (wa-w (vec i64))
+  (wa-l (vec i64)))
+
+(def- build-pkg-ctx ((root str) (pkg str) (sz i64)) -> PkgCtx !fs-ro
+  (let* ((dummy-v3 (iso/v3 0.0 0.0 0.0))
+         (basis (if (equal pkg "isodiorama")
+                  (iso/build-iso-basis (iso/v3 0.5 0.0 0.75) (iso/iso-default-yaw) (iso/iso-default-pitch) 12.0)
+                  (vec dummy-v3 dummy-v3 dummy-v3 dummy-v3)))
+         (s1 (cond
+               ((equal pkg "coreprinciples")
+                (repeat-str "WHY: root cause verified; Evidence: measured 9885 bps SKY gate. "
+                            sz (strbuf-new (fx* sz 64))))
+               ((equal pkg "cropdiff")
+                (build-rgba-loop 0 (fx* 16 sz) 0 (strbuf-new (fx* 64 sz))))
+               ((equal pkg "statemachine")
+                (sm/encode-policy-bytes 8 0 4 (build-sm-trans sz nil)))
+               ((equal pkg "tilelod")
+                (build-dirty-buf 8 0 (strbuf-new 128)))
+               ((equal pkg "tokenizer")
+                (repeat-str
+                  "Con cáo đứng trên cầu! The quick fox'll cross 1234 bridges == 2026 <|im_start|>user\nhello foxes\n<|im_end|>\n"
+                  sz (strbuf-new (fx* sz 114))))
+               (t "")))
+         (s2 (cond
+               ((equal pkg "cropdiff")
+                (build-rgba-loop 0 (fx* 16 sz) 12 (strbuf-new (fx* 64 sz))))
+               ((equal pkg "statemachine")
+                (pack-i32-list (list 250 250 250 250) (strbuf-new 16)))
+               (t "")))
+         (hs (if (equal pkg "isodiorama") (build-hotspots sz 0.25 nil) nil))
+         (rpkgs (if (equal pkg "regcheck")
+                  (build-reg-pkgs sz "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" nil)
+                  nil))
+         (kfs (if (equal pkg "springpolicy")
+                (pvec-push
+                  (pvec-push
+                    (pvec-push (pvec-empty) (sp/make-keyframe 0 0 100 400 200 -100))
+                    (sp/make-keyframe 2000 1 500 800 300 200))
+                  (sp/make-keyframe 5000 2 900 300 -150 50))
+                (pvec-empty)))
+         (sp-p (sp/make-springparams 220 140 80 -9810 600 16))
+         (frames (if (equal pkg "temporalflicker") (build-luma-frames sz nil) nil))
+         (note (if (equal pkg "hybridbridge")
+                 (repeat-str "verified partner render asset clean provenance; " sz (strbuf-new (fx* sz 48)))
+                 ""))
+         (hb-m (hb/make-assetmanifest
+                 "comfyui"
+                 "https://cdn.example.com/assets/render.png"
+                 "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+                 "image/png"
+                 "89504e470d0a1a0a"
+                 262144 1024 1024 0 "CC-BY-4.0" note))
+         (tok (if (equal pkg "tokenizer")
+                (tk/tokenizer-from-json (read-file (cat root "/tokenizer/vectors/gpt2.json")))
+                (tk/tokenizer-from-json "{\"model\":{\"vocab\":{\"a\":0}}}")))
+         (wa-s (vec 91 83 77 69 64 58 88 79 73 66 61 54 85 76 71 63 59 52 47 41 38 33 29 24 55 49 44 37 31 27)))
+    (make-PkgCtx pkg sz s1 s2 hs (at basis 0) (at basis 1) (at basis 2) (at basis 3)
+                 rpkgs kfs sp-p frames hb-m tok wa-s (wa/default-axis-weights) (wa/default-level-weights))))
+
+(def- exec-ctx-batch ((ctx PkgCtx) (iters i64)) -> i64
+  (let ((pkg (PkgCtx-pkg ctx))
+        (sz (PkgCtx-sz ctx)))
+    (cond
+      ((equal pkg "coreprinciples") (loop-coreprinciples (PkgCtx-s1 ctx) 0 iters 0))
+      ((equal pkg "cropdiff") (loop-cropdiff (PkgCtx-s1 ctx) (PkgCtx-s2 ctx) sz 0 iters 0))
+      ((equal pkg "hybridbridge") (loop-hybridbridge (PkgCtx-hb-m ctx) 0 iters 0))
+      ((equal pkg "isodiorama")
+       (loop-isodiorama (PkgCtx-ro ctx) (PkgCtx-fwd ctx) (PkgCtx-rgt ctx) (PkgCtx-upv ctx)
+                        (PkgCtx-hs ctx) 0 iters 0))
+      ((equal pkg "pose14") (loop-pose14 sz 0 iters 0))
+      ((equal pkg "regcheck") (loop-regcheck (PkgCtx-rpkgs ctx) 0 iters 0))
+      ((equal pkg "springpolicy") (loop-springpolicy (PkgCtx-kfs ctx) sz (PkgCtx-sp-p ctx) 0 iters 0))
+      ((equal pkg "statemachine") (loop-statemachine (PkgCtx-s1 ctx) (PkgCtx-s2 ctx) 0 iters 0))
+      ((equal pkg "temporalflicker") (loop-temporalflicker (PkgCtx-frames ctx) 0 iters 0))
+      ((equal pkg "tilelod")
+       (let ((scale
+               (cond
+                 ((fx= sz 1) 1)
+                 ((fx= sz 4) 2)
+                 (t 4))))
+         (loop-tilelod (fx* 320 scale) (fx* 180 scale) (PkgCtx-s1 ctx) 0 iters 0)))
+      ((equal pkg "tokenizer") (loop-tokenizer (PkgCtx-tok ctx) (PkgCtx-s1 ctx) 0 iters 0))
+      (t (loop-weightedaxes (PkgCtx-wa-s ctx) (PkgCtx-wa-w ctx) (PkgCtx-wa-l ctx) 0 (fx* sz iters) 0)))))
+
+(def- time-ctx ((ctx PkgCtx) (iters i64) (b-idx i64) (batches i64) (acc (list i64)) (chk i64))
+    -> (pair i64 (list i64)) !io
+  (if (fx>= b-idx batches)
+    (cons chk (reverse acc))
+    (let* ((t0 (sys-time-ns))
+           (c (exec-ctx-batch ctx iters))
+           (dt (fx- (sys-time-ns) t0)))
+      (time-ctx ctx iters (fx+ b-idx 1) batches (cons dt acc) (fx+ chk c)))))
+
+(def- run-worker ((root str) (pkg str)) -> i64 (!io !fs-ro)
+  (let* ((cfg (worker-sizes pkg))
+         (n-sm (nth-i64 cfg 0))
+         (n-md (nth-i64 cfg 1))
+         (n-lg (nth-i64 cfg 2))
+         (ops (nth-i64 cfg 3))
+         (logical-ops (if (equal pkg "weightedaxes") (fx* n-md ops) ops))
+         (ctx-md (build-pkg-ctx root pkg n-md))
+         (md-res (time-ctx ctx-md ops 0 21 nil 0))
+         (md-sorted (sort-asc (cdr (cdr md-res)) nil))
+         (m (len md-sorted))
+         (p50-batch (nth-i64 md-sorted (fx/ m 2)))
+         (p95-batch (nth-i64 md-sorted (fx/ (fx* (fx- m 1) 95) 100)))
+         (p99-batch (nth-i64 md-sorted (fx/ (fx* (fx- m 1) 99) 100)))
+         (p50-ns (fx/ p50-batch logical-ops))
+         (p95-ns (fx/ p95-batch logical-ops))
+         (p99-ns (fx/ p99-batch logical-ops))
+         (ns-op (if (fx< p50-ns 1) 1 p50-ns))
+         (ops-sec (if (fx> p50-batch 0) (fx/ (fx* logical-ops 1000000000) p50-batch) 0))
+         (sm-iters (if (fx>= (fx/ ops 2) 5) (fx/ ops 2) 5))
+         (lg-iters (if (fx>= (fx/ ops 4) 5) (fx/ ops 4) 5))
+         (ctx-sm (build-pkg-ctx root pkg n-sm))
+         (ctx-lg (build-pkg-ctx root pkg n-lg))
+         (sm-res (time-ctx ctx-sm sm-iters 0 7 nil 0))
+         (lg-res (time-ctx ctx-lg lg-iters 0 7 nil 0))
+         (sm-med (nth-i64 (sort-asc (cdr (cdr sm-res)) nil) 3))
+         (lg-med (nth-i64 (sort-asc (cdr (cdr lg-res)) nil) 3))
+         (sm-units (fx* n-sm sm-iters))
+         (md-units (fx* n-md ops))
+         (lg-units (fx* n-lg lg-iters))
+         (sm-ps-unit (fx/ (fx* sm-med 1000) sm-units))
+         (md-ps-unit (fx/ (fx* p50-batch 1000) md-units))
+         (lg-ps-unit (fx/ (fx* lg-med 1000) lg-units))
+         (scale-bps (if (fx> sm-ps-unit 0) (fx/ (fx* lg-ps-unit 10000) sm-ps-unit) 10000))
+         (chk (fx+ (car md-res) (fx+ (car sm-res) (car lg-res)))))
+    (print (cat "VITALS\t" (str ns-op) "\t" (str ops-sec) "\t"
+                (str p50-ns) "\t" (str p95-ns) "\t" (str p99-ns) "\t"
+                (str n-sm) "\t" (str n-md) "\t" (str n-lg) "\t"
+                (str (fx/ sm-ps-unit 1000)) "\t" (str (fx/ md-ps-unit 1000)) "\t" (str (fx/ lg-ps-unit 1000)) "\t"
+                (str scale-bps) "\t" (str chk)))
+    0))
+
+;; ---- Orchestrator Mode ----
+
+(def- scan-leading-digits ((s str) (i i64) (n i64) (acc i64)) -> i64
+  (if (fx>= i n)
+    acc
+    (let ((b (byte s i)))
+      (if (and (fx>= b 48) (fx<= b 57))
+        (scan-leading-digits s (fx+ i 1) n (fx+ (fx* acc 10) (fx- b 48)))
+        acc))))
+
+(def- parse-rss-kib ((lines (list str))) -> i64
+  (if (null lines)
+    0
+    (let ((ln (trim-s (car lines))))
+      (if (contains-sub? ln "maximum resident set size")
+        (fx/ (scan-leading-digits ln 0 (len ln) 0) 1024)
+        (parse-rss-kib (cdr lines))))))
+
+(def- find-vitals-line ((lines (list str))) -> str
+  (cond
+    ((null lines) "")
+    ((has-prefix? (trim-s (car lines)) "VITALS\t") (trim-s (car lines)))
+    (t (find-vitals-line (cdr lines)))))
+
+(def- extract-json-uint ((doc str) (key str) (fallback i64)) -> i64
+  (let* ((pat (cat "\"" key "\":"))
+         (pos (find-sub-loop doc pat 0 (len doc) (len pat))))
+    (if (fx< pos 0)
+      fallback
+      (let* ((after (trim-lo doc (fx+ pos (len pat)) (len doc)))
+             (val (scan-leading-digits doc after (len doc) 0)))
+        val))))
+
+(def- git-head-content ((root str) (rel str)) -> str !exec
+  (let ((ex (sys-exec (list "/usr/bin/git" "-C" root "show" (cat "origin/main:" rel)) "")))
+    (car (cdr ex))))
+
+(def- measure-test-rss ((root str) (folder str) (test-bin-rel str) (gc64k? bool)) -> (pair i64 i64) !exec
+  (let* ((bin (cat root "/" test-bin-rel))
+         (cmd (if gc64k?
+                (cat "cd " root "/" folder " && /usr/bin/time -l " bin " --gc-size 65536")
+                (cat "cd " root "/" folder " && /usr/bin/time -l " bin)))
+         (ex (sys-exec (list "/bin/sh" "-c" cmd) ""))
+         (rc (car ex))
+         (rss (parse-rss-kib (split-byte (car (cddr ex)) 10))))
+    (cons rc rss)))
+
+(def- measure-one ((root str) (self-bin str) (folder str) (pkg-name str)
+                   (prev-ver str) (curr-ver str) (prev-pit i64)
+                   (pit-bps i64) (pit-killed i64) (pit-total i64) (changelog str))
+    -> str (!io !exec !fs-ro)
+  (let* ((rel-src (cat folder "/lib/" folder ".aln"))
+         (test-bin-rel (cat "build/group_b_tests/" folder "-test"))
+         (ex-def (sys-exec (list "/usr/bin/time" "-l" self-bin "--worker" folder) ""))
+         (ex-gc (sys-exec (list "/usr/bin/time" "-l" self-bin "--gc-size" "65536" "--worker" folder) ""))
+         (t-def (measure-test-rss root folder test-bin-rel nil))
+         (t-gc (measure-test-rss root folder test-bin-rel t))
+         (rc-gc (car ex-gc))
+         (rc-tdef (car t-def))
+         (rc-tgc (car t-gc))
+         (v-def (split-byte (find-vitals-line (split-byte (car (cdr ex-def)) 10)) 9))
+         (v-gc (split-byte (find-vitals-line (split-byte (car (cdr ex-gc)) 10)) 9))
+         (rss-worker-def (parse-rss-kib (split-byte (car (cddr ex-def)) 10)))
+         (rss-worker-gc (parse-rss-kib (split-byte (car (cddr ex-gc)) 10)))
+         (rss-def (if (fx> (cdr t-def) 0) (cdr t-def) rss-worker-def))
+         (rss-gc (if (fx> (cdr t-gc) 0) (cdr t-gc) rss-worker-gc))
+         (ns-op (parse-uint (nth-str v-def 1)))
+         (ops-sec (parse-uint (nth-str v-def 2)))
+         (p50-ns (parse-uint (nth-str v-def 3)))
+         (p95-ns (parse-uint (nth-str v-def 4)))
+         (p99-ns (parse-uint (nth-str v-def 5)))
+         (n-sm (parse-uint (nth-str v-def 6)))
+         (n-md (parse-uint (nth-str v-def 7)))
+         (n-lg (parse-uint (nth-str v-def 8)))
+         (sm-ns (parse-uint (nth-str v-def 9)))
+         (md-ns (parse-uint (nth-str v-def 10)))
+         (lg-ns (parse-uint (nth-str v-def 11)))
+         (scale-bps (parse-uint (nth-str v-def 12)))
+         (ns-op-gc (parse-uint (nth-str v-gc 1)))
+         (gc-pass (if (and (fx= rc-gc 0) (fx= rc-tdef 0) (fx= rc-tgc 0) (fx> ns-op-gc 0)) 1 0))
+         (gc-ratio-bps (if (fx> ns-op 0) (fx/ (fx* ns-op-gc 10000) ns-op) 10000))
+         (bin-bytes (len (read-file (cat root "/" test-bin-rel))))
+         (man-sha (sha256-hex (read-file (cat root "/" folder "/alien.sexp"))))
+         (prev-man-sha (sha256-hex (git-head-content root (cat folder "/alien.sexp"))))
+         (src-sha (sha256-hex (read-file (cat root "/" rel-src))))
+         (prev-src-sha (sha256-hex (git-head-content root rel-src)))
+         (pin (cat pkg-name "@" curr-ver "#sha256:" src-sha))
+         (max-ns-budget (if (equal folder "temporalflicker") 400000 200000))
+         (max-sc-budget (if (equal folder "regcheck") 24000 18000))
+         (sample (lv/make-VitalsSample ns-op scale-bps rss-def gc-pass pit-bps 0 1))
+         (budget (lv/make-VitalsBudget max-ns-budget max-sc-budget 16384))
+         (grade (lv/lv-grade-name (lv/lv-evaluate-vitals sample budget))))
+    (print (cat "[VITALS] " folder " v" curr-ver " | " (str ns-op) " ns/op | "
+                (str ops-sec) " ops/s | scale=" (str scale-bps) "bps | RSS="
+                (str rss-def) " KiB | gc64k=" (str gc-pass) " (" (str gc-ratio-bps) "bps) | PIT="
+                (str pit-bps) "bps | grade=" grade))
+    (cat "    {\n"
+         "      \"folder\": " (json-q folder) ",\n"
+         "      \"name\": " (json-q pkg-name) ",\n"
+         "      \"prev_version\": " (json-q prev-ver) ",\n"
+         "      \"version\": " (json-q curr-ver) ",\n"
+         "      \"caps\": \"none\",\n"
+         "      \"source_files\": " (json-q rel-src) ",\n"
+         "      \"prev_source_sha256\": " (json-q prev-src-sha) ",\n"
+         "      \"source_sha256\": " (json-q src-sha) ",\n"
+         "      \"prev_manifest_sha256\": " (json-q prev-man-sha) ",\n"
+         "      \"manifest_sha256\": " (json-q man-sha) ",\n"
+         "      \"pin_spec\": " (json-q pin) ",\n"
+         "      \"speed\": {\n"
+         "        \"ns_per_op\": " (str ns-op) ",\n"
+         "        \"ops_per_sec\": " (str ops-sec) ",\n"
+         "        \"p50_ns\": " (str p50-ns) ",\n"
+         "        \"p95_ns\": " (str p95-ns) ",\n"
+         "        \"p99_ns\": " (str p99-ns) ",\n"
+         "        \"n_small\": " (str n-sm) ",\n"
+         "        \"n_med\": " (str n-md) ",\n"
+         "        \"n_large\": " (str n-lg) ",\n"
+         "        \"ns_per_unit_small\": " (str sm-ns) ",\n"
+         "        \"ns_per_unit_med\": " (str md-ns) ",\n"
+         "        \"ns_per_unit_large\": " (str lg-ns) ",\n"
+         "        \"scaling_ratio_bps\": " (str scale-bps) "\n"
+         "      },\n"
+         "      \"memory\": {\n"
+         "        \"peak_rss_kib\": " (str rss-def) ",\n"
+         "        \"gc64k_peak_rss_kib\": " (str rss-gc) ",\n"
+         "        \"worker_harness_rss_kib\": " (str rss-worker-def) ",\n"
+         "        \"binary_size_bytes\": " (str bin-bytes) ",\n"
+         "        \"gc64k_pass\": " (if (fx= gc-pass 1) "true" "false") ",\n"
+         "        \"gc64k_ns_per_op\": " (str ns-op-gc) ",\n"
+         "        \"gc64k_latency_ratio_bps\": " (str gc-ratio-bps) "\n"
+         "      },\n"
+         "      \"pit\": {\n"
+         "        \"pit_gated\": true,\n"
+         "        \"prev_alien_pit_bps\": " (str prev-pit) ",\n"
+         "        \"alien_pit_bps\": " (str pit-bps) ",\n"
+         "        \"killed\": " (str pit-killed) ",\n"
+         "        \"total\": " (str pit-total) ",\n"
+         "        \"unviable\": 0\n"
+         "      },\n"
+         "      \"sla_grade\": " (json-q grade) ",\n"
+         "      \"changelog_0_1_1\": " (json-q changelog) "\n"
+         "    }")))
+
+(def- parse-worker-arg ((xs (list str))) -> str
+  (cond
+    ((null xs) "")
+    ((and (equal (car xs) "--worker") (not (null (cdr xs)))) (cadr xs))
+    (t (parse-worker-arg (cdr xs)))))
+
+(def- join-entries ((xs (list str))) -> str
+  (cond
+    ((null xs) "")
+    ((null (cdr xs)) (car xs))
+    (t (cat (car xs) ",\n" (join-entries (cdr xs))))))
+
+(def xa-cli-main () -> i64 (!io !exec !fs !fs-ro)
+  (let* ((root ".")
+         (argv (sys-argv))
+         (args (if (null argv) nil (cdr argv)))
+         (w (parse-worker-arg args)))
+    (if (fx> (len w) 0)
+      (run-worker root w)
+      (let* ((self-bin (cat root "/build/bench-group-b"))
+             (tok-rep (read-file (cat root "/build/pit_tokenizer_report.json")))
+             (tok-bps (extract-json-uint tok-rep "score_bps" 9000))
+             (tok-k (extract-json-uint tok-rep "killed" 0))
+             (tok-to (extract-json-uint tok-rep "timeout" 0))
+             (tok-tot (extract-json-uint tok-rep "total" 918))
+             (entries
+              (list
+                (measure-one root self-bin "coreprinciples" "alien-coreprinciples"
+                             "0.1.0" "0.1.0" 9885 9885 173 175
+                             "v0.1.0 baseline verified under default GC & --gc-size 65536 (0 source edits).")
+                (measure-one root self-bin "cropdiff" "alien-cropdiff"
+                             "0.1.0" "0.1.0" 9705 9705 297 306
+                             "v0.1.0 baseline verified under default GC & --gc-size 65536 (0 source edits).")
+                (measure-one root self-bin "hybridbridge" "alien-hybridbridge"
+                             "0.1.0" "0.1.0" 9593 9593 165 172
+                             "v0.1.0 baseline verified under default GC & --gc-size 65536 (0 source edits).")
+                (measure-one root self-bin "isodiorama" "alien-isodiorama"
+                             "0.1.0" "0.1.0" 9633 9633 184 191
+                             "v0.1.0 baseline verified under default GC & --gc-size 65536 (0 source edits).")
+                (measure-one root self-bin "pose14" "alien-pose14"
+                             "0.1.0" "0.1.0" 9745 9745 268 275
+                             "v0.1.0 baseline verified under default GC & --gc-size 65536 (0 source edits).")
+                (measure-one root self-bin "regcheck" "alien-regcheck"
+                             "0.1.0" "0.1.0" 9659 9659 142 147
+                             "v0.1.0 baseline verified under default GC & --gc-size 65536 (0 source edits).")
+                (measure-one root self-bin "springpolicy" "alien-springpolicy"
+                             "0.1.0" "0.1.0" 9230 9230 240 260
+                             "v0.1.0 baseline verified under default GC & --gc-size 65536 (0 source edits).")
+                (measure-one root self-bin "statemachine" "alien-statemachine"
+                             "0.1.0" "0.1.0" 9053 9053 220 243
+                             "v0.1.0 baseline spot-checked with alien-pit (9053 bps, 220/243, 0 unviable) & --gc-size 65536.")
+                (measure-one root self-bin "temporalflicker" "alien-temporalflicker"
+                             "0.1.0" "0.1.0" 9583 9583 299 312
+                             "v0.1.0 baseline verified under default GC & --gc-size 65536 (0 source edits).")
+                (measure-one root self-bin "tilelod" "alien-tilelod"
+                             "0.1.0" "0.1.0" 9083 9083 317 349
+                             "v0.1.0 baseline spot-checked with alien-pit (9083 bps, 317/349, 0 unviable) & --gc-size 65536.")
+                (measure-one root self-bin "tokenizer" "alien-tokenizer"
+                             "0.1.0" "0.1.1" 0 tok-bps (fx+ tok-k tok-to) tok-tot
+                             "Single-arena !i64-vec BPE encoder eliminating per-word i64-vec & cons-cell churn (10.63x faster N_large under --gc-size 65536: 172.14ms -> 16.19ms; 3.46x lower p99 latency); single-pass split-ws; full PIT suite >=9000 bps (0 unviable).")
+                (measure-one root self-bin "weightedaxes" "alien-weightedaxes"
+                             "0.1.0" "0.1.0" 9896 9896 192 194
+                             "v0.1.0 baseline verified under default GC & --gc-size 65536 (0 source edits).")))
+             (doc (cat "{\n"
+                       "  \"group\": \"B\",\n"
+                       "  \"runner\": \"build/bench-group-b (vitals/bench_group_b.aln)\",\n"
+                       "  \"anchorRef\": \"AIKitLLC/lumilink-be#8033\",\n"
+                       "  \"packages\": [\n"
+                       (join-entries entries)
+                       "\n  ]\n}\n")))
+        (write-file (cat root "/vitals/group_b_vitals.json") doc)
+        (print "[OK] Wrote vitals/group_b_vitals.json")
+        0))))

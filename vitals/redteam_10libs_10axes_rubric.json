@@ -1,0 +1,293 @@
+{
+  "schema_version": "1.0.0",
+  "rubric_id": "alien-libs-10x10-redteam-v1",
+  "title": "10-Competitor-Lib-Suite x 10-Multi-Level-Weighted-Axes Brutal Red-Team Rubric (100 pts/axis)",
+  "reference_principles": {
+    "issue_url": "https://github.com/AIKitLLC/lumilink-be/issues/8033",
+    "issue_ref": "AIKitLLC/lumilink-be#8033",
+    "version": "Core Principles v1.0",
+    "mandate": "Root WHY First, SKY (Song that - Khong to mau - Yen tam khi su that len tieng), 2-Tier Reflective Symbiosis, 3-Layer Security, Agentic DX First"
+  },
+  "scoring_engine": {
+    "source": "vitals/redteam_10axis_cli.aln",
+    "binary": "build/redteam-10axis-cli",
+    "imports": "weightedaxes (weighted-score-bps, sort-indices-desc, rank-of-index)",
+    "total_weight_bps": 10000,
+    "axes_count": 10,
+    "sub_criteria_per_axis": 3,
+    "total_sub_criteria": 30,
+    "sky_inflated_100_ban": "All sub-criteria must be integers in [0, 99]; 100 is rejected fail-closed."
+  },
+  "axes": [
+    {
+      "id": "A01",
+      "name": "Raw Execution Speed & Vectorized Throughput",
+      "weight_pct": 15,
+      "weight_bps": 1500,
+      "description": "SIMD/vector intrinsics (NEON/AVX2/AVX-512), hardware FP16/BF16 acceleration, scalar codegen, and multi-core throughput.",
+      "sub_criteria": [
+        {
+          "id": "A01_S1",
+          "name": "SIMD / vector intrinsics (NEON/AVX-512) & hardware FP16/BF16",
+          "weight": 40,
+          "global_weight_bps": 600
+        },
+        {
+          "id": "A01_S2",
+          "name": "Scalar hot-loop codegen, inlining & branchless cache locality",
+          "weight": 35,
+          "global_weight_bps": 525
+        },
+        {
+          "id": "A01_S3",
+          "name": "Zero-cost abstractions & multi-core parallelism primitives",
+          "weight": 25,
+          "global_weight_bps": 375
+        }
+      ]
+    },
+    {
+      "id": "A02",
+      "name": "Memory Footprint, Peak RSS & Constrained-Heap Survival",
+      "weight_pct": 15,
+      "weight_bps": 1500,
+      "description": "Static zero-GC baseline RSS (<200 KiB no_std vs runtime floor), explicit allocator/arena control, and constrained-heap survival (--gc-size 65536 / OOM gates).",
+      "sub_criteria": [
+        {
+          "id": "A02_S1",
+          "name": "Minimal static binary & idle baseline RSS (no_std <200 KiB vs GC runtime)",
+          "weight": 40,
+          "global_weight_bps": 600
+        },
+        {
+          "id": "A02_S2",
+          "name": "Explicit allocator/arena injection & zero-allocation hot paths",
+          "weight": 35,
+          "global_weight_bps": 525
+        },
+        {
+          "id": "A02_S3",
+          "name": "Verified constrained-heap survival (--gc-size 65536 / fallible OOM tests)",
+          "weight": 25,
+          "global_weight_bps": 375
+        }
+      ]
+    },
+    {
+      "id": "A03",
+      "name": "Algorithmic Scaling, Bounded Fuel & Worst-Case Guarantees",
+      "weight_pct": 10,
+      "weight_bps": 1000,
+      "description": "Worst-case linear/O(1) time complexity (no catastrophic backtracking), empirical multi-size scaling gates, and explicit fuel/byte-budget ceilings.",
+      "sub_criteria": [
+        {
+          "id": "A03_S1",
+          "name": "Guaranteed worst-case complexity (O(1)/O(N) vs quadratic cliffs)",
+          "weight": 40,
+          "global_weight_bps": 400
+        },
+        {
+          "id": "A03_S2",
+          "name": "Empirical multi-size scaling verification (N_small / N_med / N_large)",
+          "weight": 35,
+          "global_weight_bps": 350
+        },
+        {
+          "id": "A03_S3",
+          "name": "Explicit bounded-fuel / byte-budget ceilings & integer overflow guards",
+          "weight": 25,
+          "global_weight_bps": 250
+        }
+      ]
+    },
+    {
+      "id": "A04",
+      "name": "Compile-Time Effect Purity & Capability Isolation (--caps none)",
+      "weight_pct": 10,
+      "weight_bps": 1000,
+      "description": "Compiler-enforced zero-capability purity (no ambient I/O, FS, net, clock, RNG), ownership/uniqueness safety without ambient unsafe, and cross-run determinism.",
+      "sub_criteria": [
+        {
+          "id": "A04_S1",
+          "name": "Compiler-enforced effect/capability isolation (--caps none)",
+          "weight": 40,
+          "global_weight_bps": 400
+        },
+        {
+          "id": "A04_S2",
+          "name": "Ownership / uniqueness memory safety without ambient unsafe",
+          "weight": 35,
+          "global_weight_bps": 350
+        },
+        {
+          "id": "A04_S3",
+          "name": "Bit-for-bit cross-run determinism & zero hidden global mutable state",
+          "weight": 25,
+          "global_weight_bps": 250
+        }
+      ]
+    },
+    {
+      "id": "A05",
+      "name": "Deterministic Mutation Testing (alien-pit) & Formal/Fuzz Rigor",
+      "weight_pct": 12,
+      "weight_bps": 1200,
+      "description": "Repo-wide enforced >=9000 bps mutation kill-rate ratchets, zero-LLM-judge adversarial unit suites, and million-corpus fuzzing/Miri/Kani formal proofs.",
+      "sub_criteria": [
+        {
+          "id": "A05_S1",
+          "name": "100%-package enforced mutation-testing ratchet (>=9000 bps, 0 unviable)",
+          "weight": 40,
+          "global_weight_bps": 480
+        },
+        {
+          "id": "A05_S2",
+          "name": "Zero-LLM-judge deterministic boundary, NaN/Inf & malformed-input suites",
+          "weight": 35,
+          "global_weight_bps": 420
+        },
+        {
+          "id": "A05_S3",
+          "name": "Continuous fuzzing (libFuzzer/OSS-Fuzz), sanitizers (Miri/ASan) & formal proofs (Kani/Lean)",
+          "weight": 25,
+          "global_weight_bps": 300
+        }
+      ]
+    },
+    {
+      "id": "A06",
+      "name": "SemVer Governance, Content-Hash Pinning & ABI Stability",
+      "weight_pct": 10,
+      "weight_bps": 1000,
+      "description": "Fail-closed source-hash drift gates requiring SemVer bumps on code edits, cryptographic content-hash lockfiles, and multi-year ABI/API stability.",
+      "sub_criteria": [
+        {
+          "id": "A06_S1",
+          "name": "Fail-closed source-hash drift gate (blocks code edit without SemVer bump)",
+          "weight": 40,
+          "global_weight_bps": 400
+        },
+        {
+          "id": "A06_S2",
+          "name": "Immutable cryptographic content-hash pinning (pkg@ver#sha256:...)",
+          "weight": 35,
+          "global_weight_bps": 350
+        },
+        {
+          "id": "A06_S3",
+          "name": "Multi-year compiler ABI / API compatibility & production upgrade track record",
+          "weight": 25,
+          "global_weight_bps": 250
+        }
+      ]
+    },
+    {
+      "id": "A07",
+      "name": "Per-Version Vitals Telemetry & Regression Hard-Gates",
+      "weight_pct": 8,
+      "weight_bps": 800,
+      "description": "Machine-readable per-version speed + RSS + GC + mutation vitals ledgers, automated >10% regression build blockers, and per-library tracking issues.",
+      "sub_criteria": [
+        {
+          "id": "A07_S1",
+          "name": "Unified machine-readable per-version speed + RSS + GC + PIT vitals ledger",
+          "weight": 40,
+          "global_weight_bps": 320
+        },
+        {
+          "id": "A07_S2",
+          "name": "Automated version-over-version delta regression hard-gate (>10% blocks)",
+          "weight": 35,
+          "global_weight_bps": 280
+        },
+        {
+          "id": "A07_S3",
+          "name": "100%-coverage per-library public benchmark & vitals tracking issues",
+          "weight": 25,
+          "global_weight_bps": 200
+        }
+      ]
+    },
+    {
+      "id": "A08",
+      "name": "Leaf Granularity, Zero-Bloat Packaging & Build Speed",
+      "weight_pct": 7,
+      "weight_bps": 700,
+      "description": "Zero-sibling-import standalone leaf isolation, sub-second incremental compile speed, and breadth of foundational systems/AI primitives.",
+      "sub_criteria": [
+        {
+          "id": "A08_S1",
+          "name": "Zero-internal-coupling leaf isolation (compiles standalone in mktemp -d)",
+          "weight": 40,
+          "global_weight_bps": 280
+        },
+        {
+          "id": "A08_S2",
+          "name": "Fast incremental typecheck & native build turnaround",
+          "weight": 35,
+          "global_weight_bps": 245
+        },
+        {
+          "id": "A08_S3",
+          "name": "Breadth of foundational standard primitives (collections, crypto, Unicode, math, I/O)",
+          "weight": 25,
+          "global_weight_bps": 175
+        }
+      ]
+    },
+    {
+      "id": "A09",
+      "name": "Agentic DX, MCP Registry & Multi-ADE Discoverability",
+      "weight_pct": 7,
+      "weight_bps": 700,
+      "description": "First-party MCP server & vitals/pin tools for coding agents, multi-ADE configs/SKILL.md, and mainstream LSP/package-manager/LLM corpus familiarity.",
+      "sub_criteria": [
+        {
+          "id": "A09_S1",
+          "name": "First-party MCP server exposing package registry, vitals & pin specs",
+          "weight": 40,
+          "global_weight_bps": 280
+        },
+        {
+          "id": "A09_S2",
+          "name": "Turnkey multi-ADE configs & progressive-disclosure SKILL.md",
+          "weight": 35,
+          "global_weight_bps": 245
+        },
+        {
+          "id": "A09_S3",
+          "name": "Mainstream LSP, released package manager & frontier-LLM syntax familiarity",
+          "weight": 25,
+          "global_weight_bps": 175
+        }
+      ]
+    },
+    {
+      "id": "A10",
+      "name": "Core Principles Alignment (AIKitLLC/lumilink-be#8033)",
+      "weight_pct": 6,
+      "weight_bps": 600,
+      "description": "Native enforcement of AIKitLLC/lumilink-be#8033 Core Principles v1.0: Root WHY First & ICE scoring, SKY brutal honesty, and fail-closed untrusted-data security.",
+      "sub_criteria": [
+        {
+          "id": "A10_S1",
+          "name": "Root WHY First & ICE (Impact x Confidence / Effort) doctrine in code/issues",
+          "weight": 40,
+          "global_weight_bps": 240
+        },
+        {
+          "id": "A10_S2",
+          "name": "SKY brutal honesty (verified vitals only, zero inflated claims, candid gaps)",
+          "weight": 35,
+          "global_weight_bps": 210
+        },
+        {
+          "id": "A10_S3",
+          "name": "Fail-closed untrusted-data security primitives (redaction, SSRF/MIME/SHA-256)",
+          "weight": 25,
+          "global_weight_bps": 150
+        }
+      ]
+    }
+  ]
+}

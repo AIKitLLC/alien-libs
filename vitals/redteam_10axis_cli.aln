@@ -1,0 +1,237 @@
+;;; vitals/redteam_10axis_cli.aln -- Pure-Alien Deterministic 10-Lib x 10-Axis Red-Team Scorer
+;;;
+;;; Imports weightedaxes (weighted-score-bps, sort-indices-desc, rank-of-index) to score
+;;; 11 library suites (AIKitLLC/alien-libs + 10 real competitor suites) across 10 multi-level
+;;; weighted axes (10 axes x 3 sub-criteria = 30 sub-criteria, 10,000 bps total).
+;;; Enforces AIKitLLC/lumilink-be#8033 SKY rules (rejects inflated 100/100 scores) and
+;;; cross-checks 30-sub-criteria weightedaxes math against 10-axis Level-1 rollup (0 bps drift).
+
+(import weightedaxes :as wa)
+
+(struct EntryRow
+  (name str)
+  (total-bps i64)
+  (axis-bps (vec i64)))
+
+;; True iff byte b is ASCII whitespace (space, tab, CR, LF).
+(def- ws-byte? ((b i64)) -> bool
+  (or (fx= b 32) (fx= b 9) (fx= b 13) (fx= b 10)))
+
+(def- trim-lo ((s str) (i i64) (n i64)) -> i64
+  (if (or (fx>= i n) (not (ws-byte? (byte s i))))
+    i
+    (trim-lo s (fx+ i 1) n)))
+
+(def- trim-hi ((s str) (lo i64) (hi i64)) -> i64
+  (if (or (fx<= hi lo) (not (ws-byte? (byte s (fx- hi 1)))))
+    hi
+    (trim-hi s lo (fx- hi 1))))
+
+(def- trim-str ((s str)) -> str
+  (let* ((n (len s))
+         (lo (trim-lo s 0 n))
+         (hi (trim-hi s lo n)))
+    (if (fx>= lo hi) "" (sub s lo hi))))
+
+(def- split-byte-loop ((s str) (sep i64) (i i64) (start i64) (n i64) (acc (list str))) -> (list str)
+  (cond
+    ((fx>= i n) (reverse (cons (sub s start n) acc)))
+    ((fx= (byte s i) sep)
+     (split-byte-loop s sep (fx+ i 1) (fx+ i 1) n (cons (sub s start i) acc)))
+    (t (split-byte-loop s sep (fx+ i 1) start n acc))))
+
+(def- split-byte ((s str) (sep i64)) -> (list str)
+  (split-byte-loop s sep 0 0 (len s) nil))
+
+(def- parse-uint-loop ((s str) (i i64) (n i64) (acc i64)) -> i64
+  (if (fx>= i n)
+    acc
+    (let ((b (byte s i)))
+      (if (or (fx< b 48) (fx> b 57))
+        -1
+        (parse-uint-loop s (fx+ i 1) n (fx+ (fx* acc 10) (fx- b 48)))))))
+
+(def- parse-i64-nonneg ((raw str)) -> i64
+  (let ((tstr (trim-str raw)))
+    (if (fx= (len tstr) 0)
+      -1
+      (parse-uint-loop tstr 0 (len tstr) 0))))
+
+(def- parse-n-vec-loop ((cols (list str)) (idx i64) (n i64) (dst (!vec i64))) -> (vec i64)
+  (if (or (fx>= idx n) (null cols))
+    (let ((done dst)) done)
+    (let ((v (parse-i64-nonneg (car cols))))
+      (parse-n-vec-loop (cdr cols) (fx+ idx 1) n (put dst idx v)))))
+
+(def- parse-n-vec ((cols (list str)) (n i64)) -> (vec i64)
+  (parse-n-vec-loop cols 0 n (vec-make n -1)))
+
+;; Validate n positive integer weights summing strictly to target-sum.
+(def- valid-pos-sum? ((v (vec i64)) (i i64) (n i64) (acc i64) (target i64)) -> bool
+  (if (fx>= i n)
+    (fx= acc target)
+    (let ((w (vec-ref v i)))
+      (if (fx<= w 0)
+        nil
+        (valid-pos-sum? v (fx+ i 1) n (fx+ acc w) target)))))
+
+;; Validate each triple of sub-weights sums to axis-w[i] and divides cleanly into integer %-of-axis.
+(def- sub-triples-match? ((axis-w (vec i64)) (sub-w (vec i64)) (i i64)) -> bool
+  (if (fx>= i 10)
+    t
+    (let* ((aw (vec-ref axis-w i))
+           (base (fx* i 3))
+           (w0 (vec-ref sub-w base))
+           (w1 (vec-ref sub-w (fx+ base 1)))
+           (w2 (vec-ref sub-w (fx+ base 2))))
+      (if (or (fx<= aw 0)
+              (not (fx= (fx+ (fx+ w0 w1) w2) aw))
+              (not (fx= (fx* (fx/ (fx* w0 100) aw) aw) (fx* w0 100)))
+              (not (fx= (fx* (fx/ (fx* w1 100) aw) aw) (fx* w1 100)))
+              (not (fx= (fx* (fx/ (fx* w2 100) aw) aw) (fx* w2 100))))
+        nil
+        (sub-triples-match? axis-w sub-w (fx+ i 1))))))
+
+;; Enforce SKY honesty: all 30 sub-scores must be integers in [0, 99] (zero inflated 100s).
+(def- sky-scores-valid? ((scores (vec i64)) (i i64)) -> bool
+  (if (fx>= i 30)
+    t
+    (let ((s (vec-ref scores i)))
+      (if (or (fx< s 0) (fx>= s 100))
+        nil
+        (sky-scores-valid? scores (fx+ i 1))))))
+
+;; Compute 10 Level-1 axis bps scores (0..10000 bps each) from 30 Level-2 sub-scores.
+(def- compute-axis-bps-loop ((scores (vec i64)) (axis-w (vec i64)) (sub-w (vec i64)) (i i64) (dst (!vec i64))) -> (vec i64)
+  (if (fx>= i 10)
+    (let ((done dst)) done)
+    (let* ((aw (vec-ref axis-w i))
+           (base (fx* i 3))
+           (lw0 (fx/ (fx* (vec-ref sub-w base) 100) aw))
+           (lw1 (fx/ (fx* (vec-ref sub-w (fx+ base 1)) 100) aw))
+           (lw2 (fx/ (fx* (vec-ref sub-w (fx+ base 2)) 100) aw))
+           (abps (fx+ (fx+ (fx* (vec-ref scores base) lw0)
+                           (fx* (vec-ref scores (fx+ base 1)) lw1))
+                      (fx* (vec-ref scores (fx+ base 2)) lw2))))
+      (compute-axis-bps-loop scores axis-w sub-w (fx+ i 1) (put dst i abps)))))
+
+;; Roll up 10 Level-1 axis bps scores weighted by axis-w (10,000 bps total), half-up rounded.
+(def- rollup-10axis-loop ((axis-bps (vec i64)) (axis-w (vec i64)) (i i64) (acc i64)) -> i64
+  (if (fx>= i 10)
+    (fx/ (fx+ acc 5000) 10000)
+    (rollup-10axis-loop axis-bps axis-w (fx+ i 1)
+                        (fx+ acc (fx* (vec-ref axis-bps i) (vec-ref axis-w i))))))
+
+(def- parse-lines ((lines (list str)) (has-aw bool) (has-sw bool) (axis-w (vec i64)) (sub-w (vec i64)) (rows (list EntryRow))) -> (pair str (list EntryRow))
+  (if (null lines)
+    (cond
+      ((not has-aw) (cons "missing AXIS_WEIGHTS row" nil))
+      ((not has-sw) (cons "missing SUB_WEIGHTS row" nil))
+      ((null rows) (cons "no entry rows found" nil))
+      (t (cons "" (reverse rows))))
+    (let ((line (trim-str (car lines))))
+      (if (or (fx= (len line) 0) (fx= (byte line 0) 35))
+        (parse-lines (cdr lines) has-aw has-sw axis-w sub-w rows)
+        (let ((cols (split-byte line 9)))
+          (if (null cols)
+            (cons "malformed empty row" nil)
+            (let ((tag (trim-str (car cols)))
+                  (rest (cdr cols)))
+              (cond
+                ((equal tag "AXIS_WEIGHTS")
+                 (if (not (fx= (len rest) 10))
+                   (cons "AXIS_WEIGHTS requires 10 columns" nil)
+                   (let ((aw (parse-n-vec rest 10)))
+                     (if (not (valid-pos-sum? aw 0 10 0 10000))
+                       (cons "AXIS_WEIGHTS must be positive ints summing to 10000" nil)
+                       (parse-lines (cdr lines) t has-sw aw sub-w rows)))))
+                ((equal tag "SUB_WEIGHTS")
+                 (if (or (not has-aw) (not (fx= (len rest) 30)))
+                   (cons "SUB_WEIGHTS requires AXIS_WEIGHTS first and 30 columns" nil)
+                   (let ((sw (parse-n-vec rest 30)))
+                     (if (or (not (valid-pos-sum? sw 0 30 0 10000))
+                             (not (sub-triples-match? axis-w sw 0)))
+                       (cons "SUB_WEIGHTS must sum to 10000 and match AXIS_WEIGHTS triples" nil)
+                       (parse-lines (cdr lines) t t axis-w sw rows)))))
+                ((or (not has-aw) (not has-sw))
+                 (cons "entry row appeared before AXIS_WEIGHTS / SUB_WEIGHTS" nil))
+                ((not (fx= (len rest) 30))
+                 (cons (cat "entry requires 30 sub-scores: " tag) nil))
+                (t
+                 (let ((sv (parse-n-vec rest 30)))
+                   (if (not (sky-scores-valid? sv 0))
+                     (cons (cat "SKY violation or out-of-range score [0..99] in entry: " tag) nil)
+                     (let* ((wa-bps (wa/weighted-score-bps sv sub-w))
+                            (abps (compute-axis-bps-loop sv axis-w sub-w 0 (vec-make 10 0)))
+                            (roll-bps (rollup-10axis-loop abps axis-w 0 0)))
+                       (if (or (fx< wa-bps 0) (not (fx= wa-bps roll-bps)))
+                         (cons (cat "internal bps drift in entry: " tag) nil)
+                         (parse-lines (cdr lines) t t axis-w sub-w
+                                      (cons (make-EntryRow tag wa-bps abps) rows)))))))))))))))
+
+(def- rows-totals-loop ((rows (list EntryRow)) (i i64) (dst (!vec i64))) -> (vec i64)
+  (if (null rows)
+    (let ((done dst)) done)
+    (rows-totals-loop (cdr rows) (fx+ i 1) (put dst i (EntryRow-total-bps (car rows))))))
+
+(def- list-nth-row ((rows (list EntryRow)) (idx i64)) -> EntryRow
+  (if (fx<= idx 0)
+    (car rows)
+    (list-nth-row (cdr rows) (fx- idx 1))))
+
+(def- format-axes-tsv ((abps (vec i64)) (i i64) (acc str)) -> str
+  (if (fx>= i 10)
+    acc
+    (format-axes-tsv abps (fx+ i 1)
+                     (cat acc "\t" (number-to-string (vec-ref abps i))))))
+
+(def- print-ordered ((rows (list EntryRow)) (totals (vec i64)) (ord (vec i64)) (pos i64) (n i64) (top-bps i64)) -> i64 !io
+  (if (fx>= pos n)
+    0
+    (let* ((idx (vec-ref ord pos))
+           (row (list-nth-row rows idx))
+           (tb (EntryRow-total-bps row))
+           (rk (wa/rank-of-index totals idx))
+           (delta (fx- tb top-bps)))
+      (print (cat (number-to-string rk) "\t"
+                  (EntryRow-name row) "\t"
+                  (number-to-string tb) "\t"
+                  (number-to-string delta)
+                  (format-axes-tsv (EntryRow-axis-bps row) 0 "")))
+      (print-ordered rows totals ord (fx+ pos 1) n top-bps))))
+
+(def- parse-cli-path ((args (list str)) (path str)) -> str
+  (if (null args)
+    path
+    (let ((a (car args)))
+      (cond
+        ((equal a "--") (parse-cli-path (cdr args) path))
+        ((and (equal a "--gc-size") (not (null (cdr args))))
+         (parse-cli-path (cddr args) path))
+        ((and (equal a "--file") (not (null (cdr args))))
+         (parse-cli-path (cddr args) (cadr args)))
+        (t (parse-cli-path (cdr args) a))))))
+
+(def xa-cli-main () -> i64 (!io !fs-ro !try)
+  (let* ((argv (sys-argv))
+         (args (if (null argv) nil (cdr argv)))
+         (path (parse-cli-path args "vitals/redteam_10libs_10axes_input.tsv"))
+         (raw-res (xa-try (lambda () -> str (read-file path)))))
+    (if (not (eq (at raw-res 0) 'ok))
+      (progn
+        (print (cat "[ERROR] failed to read input TSV: " path))
+        1)
+      (let* ((res (parse-lines (split-byte (at raw-res 1) 10)
+                               nil nil (vec-make 10 0) (vec-make 30 0) nil))
+             (err (car res))
+             (rows (cdr res)))
+        (if (fx> (len err) 0)
+          (progn
+            (print (cat "[ERROR] " err))
+            1)
+          (let* ((n (len rows))
+                 (totals (rows-totals-loop rows 0 (vec-make n 0)))
+                 (ord (wa/sort-indices-desc totals))
+                 (top-bps (vec-ref totals (vec-ref ord 0))))
+            (print "rank\tid\ttotal_bps\tdelta_vs_top_bps\tA01_bps\tA02_bps\tA03_bps\tA04_bps\tA05_bps\tA06_bps\tA07_bps\tA08_bps\tA09_bps\tA10_bps")
+            (print-ordered rows totals ord 0 n top-bps)))))))

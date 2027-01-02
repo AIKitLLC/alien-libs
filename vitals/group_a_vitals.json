@@ -1,0 +1,232 @@
+{
+  "group": "A",
+  "runner": "build/bench-group-a (vitals/bench_group_a.aln)",
+  "anchorRef": "AIKitLLC/lumilink-be#8033",
+  "packages": [
+    {
+      "folder": "flowmatch",
+      "name": "alien-flowmatch",
+      "prev_version": "0.1.0",
+      "version": "0.1.1",
+      "caps": "none",
+      "source_files": "flowmatch/lib/flowmatch.aln",
+      "prev_source_sha256": "f6fb9dbde2de03e98a46ebc7641987aa8e54df18040d91eedb6060a9e7021f7d",
+      "source_sha256": "f3e6413df63e65a1624eaf20ca0f054db71d9f695721d40b5b3944f399901596",
+      "prev_manifest_sha256": "57f9642f73373015f5c86038b3c530584886c34463b577b23ee6622b57d6a7c2",
+      "manifest_sha256": "b1825120e667154e3bdbf401b7d825f812191fb0ce0da1f2161e09d780d55fd9",
+      "pin_spec": "alien-flowmatch@0.1.1#sha256:f3e6413df63e65a1624eaf20ca0f054db71d9f695721d40b5b3944f399901596",
+      "speed": {
+        "ns_per_op": 895,
+        "ops_per_sec": 1117318,
+        "p50_ns": 895,
+        "p95_ns": 1540,
+        "p99_ns": 1540,
+        "n_small": 16,
+        "n_med": 64,
+        "n_large": 256,
+        "ns_per_unit_small": 16,
+        "ns_per_unit_med": 13,
+        "ns_per_unit_large": 13,
+        "scaling_ratio_bps": 8076
+      },
+      "memory": {
+        "peak_rss_kib": 6144,
+        "gc64k_peak_rss_kib": 6144,
+        "binary_size_bytes": 134136,
+        "gc64k_pass": true,
+        "gc64k_ns_per_op": 840,
+        "gc64k_latency_ratio_bps": 9385
+      },
+      "pit": {
+        "pit_gated": true,
+        "prev_alien_pit_bps": 0,
+        "alien_pit_bps": 9843,
+        "killed": 63,
+        "total": 64,
+        "unviable": 0
+      },
+      "sla_grade": "A",
+      "changelog_0_1_1": "Hoisted exp(mu) out of shifted-sigmas loop; renamed parameter t->tm to eliminate unviable PIT mutants; fixed eq/2 shadowing in test suite; hardened PIT to 9843 bps."
+    },
+    {
+      "folder": "membudget",
+      "name": "alien-membudget",
+      "prev_version": "0.1.0",
+      "version": "0.1.1",
+      "caps": "none",
+      "source_files": "membudget/lib/membudget.aln",
+      "prev_source_sha256": "59a3740f15c95c349a0966d157a8e4b9b7bc7157844ca9bf138b6dc5670bd275",
+      "source_sha256": "f66c91c3a0fa37586653edd0f30822772c08a3ae169d66eff8d318b5d6f8b4ee",
+      "prev_manifest_sha256": "56de949bd2d515799ec8e7082fd8de3e9bd9f13744230a5841dc16d13393d9f0",
+      "manifest_sha256": "812527468dd75cbe6504028bd2cb9d6db2a520bf324679450e30b583d1769414",
+      "pin_spec": "alien-membudget@0.1.1#sha256:f66c91c3a0fa37586653edd0f30822772c08a3ae169d66eff8d318b5d6f8b4ee",
+      "speed": {
+        "ns_per_op": 101,
+        "ops_per_sec": 9852216,
+        "p50_ns": 101,
+        "p95_ns": 168,
+        "p99_ns": 168,
+        "n_small": 1,
+        "n_med": 4,
+        "n_large": 16,
+        "ns_per_unit_small": 92,
+        "ns_per_unit_med": 101,
+        "ns_per_unit_large": 95,
+        "scaling_ratio_bps": 10326
+      },
+      "memory": {
+        "peak_rss_kib": 6128,
+        "gc64k_peak_rss_kib": 6128,
+        "binary_size_bytes": 117448,
+        "gc64k_pass": true,
+        "gc64k_ns_per_op": 105,
+        "gc64k_latency_ratio_bps": 10396
+      },
+      "pit": {
+        "pit_gated": true,
+        "prev_alien_pit_bps": 0,
+        "alien_pit_bps": 9352,
+        "killed": 130,
+        "total": 139,
+        "unviable": 0
+      },
+      "sla_grade": "A",
+      "changelog_0_1_1": "Eliminated redundant budget pass in mb-max-batch-slots and duplicate negative guards; added 61-bit saturation slow-path & boundary PIT tests reaching 9352 bps."
+    },
+    {
+      "folder": "redact",
+      "name": "alien-redact",
+      "prev_version": "0.1.0",
+      "version": "0.1.1",
+      "caps": "none",
+      "source_files": "redact/lib/redact.aln,redact/lib/redact/ip_text.aln,redact/lib/redact/pan_luhn.aln,redact/lib/redact/pii_scan.aln,redact/lib/redact/secret_scan.aln",
+      "prev_source_sha256": "8d95c5d7edc0443d5fd9e87fca95f6e443d83c5ed3901a12ae215e302353f5f4",
+      "source_sha256": "b20303528e6568c5f099e9115d07327ca05975439ae89fab7abdfcf17c567625",
+      "prev_manifest_sha256": "08f26a9f3469e082d42132da46ddff6282da040c0d19dc186a3eeef666860059",
+      "manifest_sha256": "8cde15f241387cafc8dccd63dbc9bf74eca554ceb0d55c7292a8674b2b60cdbc",
+      "pin_spec": "alien-redact@0.1.1#sha256:b20303528e6568c5f099e9115d07327ca05975439ae89fab7abdfcf17c567625",
+      "speed": {
+        "ns_per_op": 2800,
+        "ops_per_sec": 357142,
+        "p50_ns": 2800,
+        "p95_ns": 3625,
+        "p99_ns": 3625,
+        "n_small": 1,
+        "n_med": 4,
+        "n_large": 16,
+        "ns_per_unit_small": 700,
+        "ns_per_unit_med": 700,
+        "ns_per_unit_large": 843,
+        "scaling_ratio_bps": 12053
+      },
+      "memory": {
+        "peak_rss_kib": 3776,
+        "gc64k_peak_rss_kib": 3776,
+        "binary_size_bytes": 167192,
+        "gc64k_pass": true,
+        "gc64k_ns_per_op": 3625,
+        "gc64k_latency_ratio_bps": 12946
+      },
+      "pit": {
+        "pit_gated": true,
+        "prev_alien_pit_bps": 0,
+        "alien_pit_bps": 9333,
+        "killed": 672,
+        "total": 720,
+        "unviable": 0
+      },
+      "sla_grade": "A",
+      "changelog_0_1_1": "Eliminated redundant duplicate word-boundary check in redact.aln and formatted ip_text.aln; all 5 modules pass alien-pit >=9000 bps (redact=9230, pan_luhn=10000, ip_text=9183, pii_scan=9259, secret_scan=9291; aggregate 672/720 = 9333 bps, 0 unviable)."
+    },
+    {
+      "folder": "rope",
+      "name": "alien-rope",
+      "prev_version": "0.1.0",
+      "version": "0.1.1",
+      "caps": "none",
+      "source_files": "rope/lib/rope.aln",
+      "prev_source_sha256": "f39c35396995dcb54f2a0f6b60f7b9a6632228d856b67b94f3d7a9390d505dae",
+      "source_sha256": "85b5491a08e8c925c6d50071ae80badef572ea388882c575bae3388d0c087e1f",
+      "prev_manifest_sha256": "04cb11dfb099215897310487a9465afa6d5e5bcf6ab3b8bf97720f30938d26f9",
+      "manifest_sha256": "b6e184ac0d01262f5b1439fc5d01675c5e5ccc2599a20e01c70eb0456d364931",
+      "pin_spec": "alien-rope@0.1.1#sha256:85b5491a08e8c925c6d50071ae80badef572ea388882c575bae3388d0c087e1f",
+      "speed": {
+        "ns_per_op": 10100,
+        "ops_per_sec": 99009,
+        "p50_ns": 10100,
+        "p95_ns": 10716,
+        "p99_ns": 10716,
+        "n_small": 8,
+        "n_med": 32,
+        "n_large": 128,
+        "ns_per_unit_small": 333,
+        "ns_per_unit_med": 315,
+        "ns_per_unit_large": 307,
+        "scaling_ratio_bps": 9234
+      },
+      "memory": {
+        "peak_rss_kib": 6384,
+        "gc64k_peak_rss_kib": 6368,
+        "binary_size_bytes": 150728,
+        "gc64k_pass": true,
+        "gc64k_ns_per_op": 10316,
+        "gc64k_latency_ratio_bps": 10213
+      },
+      "pit": {
+        "pit_gated": true,
+        "prev_alien_pit_bps": 0,
+        "alien_pit_bps": 9733,
+        "killed": 73,
+        "total": 75,
+        "unviable": 0
+      },
+      "sla_grade": "A",
+      "changelog_0_1_1": "Fused cos/sin RoPE table generation with division-free row/col stepping and division-free 2D grid-ids; added input dimension guards; fixed eq/2 shadowing; reached 9733 bps."
+    },
+    {
+      "folder": "safetensors",
+      "name": "alien-safetensors",
+      "prev_version": "0.1.0",
+      "version": "0.1.1",
+      "caps": "none",
+      "source_files": "safetensors/lib/safetensors.aln",
+      "prev_source_sha256": "eb3fa87d28fb12c6944d791002e5035d7fbcc41190b4b21f99645a6c8896b371",
+      "source_sha256": "694409484bee7fd3661401adca422e38a6add5732da314b6679240d0b31c7c39",
+      "prev_manifest_sha256": "3a504a56945a6127b6e445da6793ab46db7a347abaacf727396ab8f513b17eb0",
+      "manifest_sha256": "af4574329ee30169f495904b777f492e5eeacd41b9b8fbbc7f298539b01fc190",
+      "pin_spec": "alien-safetensors@0.1.1#sha256:694409484bee7fd3661401adca422e38a6add5732da314b6679240d0b31c7c39",
+      "speed": {
+        "ns_per_op": 520,
+        "ops_per_sec": 1923076,
+        "p50_ns": 520,
+        "p95_ns": 715,
+        "p99_ns": 715,
+        "n_small": 16,
+        "n_med": 64,
+        "n_large": 256,
+        "ns_per_unit_small": 26,
+        "ns_per_unit_med": 8,
+        "ns_per_unit_large": 2,
+        "scaling_ratio_bps": 1100
+      },
+      "memory": {
+        "peak_rss_kib": 6144,
+        "gc64k_peak_rss_kib": 6160,
+        "binary_size_bytes": 217144,
+        "gc64k_pass": true,
+        "gc64k_ns_per_op": 530,
+        "gc64k_latency_ratio_bps": 10192
+      },
+      "pit": {
+        "pit_gated": true,
+        "prev_alien_pit_bps": 0,
+        "alien_pit_bps": 9166,
+        "killed": 187,
+        "total": 204,
+        "unviable": 0
+      },
+      "sla_grade": "B",
+      "changelog_0_1_1": "Eliminated recursive cat string allocations in encode-f32 8-byte header padding via direct strbuf push and removed duplicate header-size guard; expanded dtype/escape/offset PIT suite to 9166 bps (187/204, 0 unviable)."
+    }
+  ]
+}

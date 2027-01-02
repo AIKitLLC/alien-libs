@@ -1,0 +1,435 @@
+;;; vitals/bench_group_a.aln -- Pure-Alien Speed & Memory Vitals Benchmark Runner for Group A (5 packages)
+;;;
+;;; Packages benchmarked: flowmatch, membudget, redact, rope, safetensors.
+;;; Modes:
+;;;   ./build/bench-group-a [--gc-size 65536] --worker <flowmatch|membudget|redact|rope|safetensors>
+;;;     Runs isolated 21-batch speed benchmark + 3-size scaling check (N_small, N_med, N_large).
+;;;   ./build/bench-group-a
+;;;     Orchestrates default-GC and --gc-size 65536 runs under `/usr/bin/time -l`, computes live
+;;;     SHA-256 source/manifest hashes & v0.1.0 baseline hashes, grades via `libvitals`, and writes
+;;;     vitals/group_a_vitals.json.
+
+(import flowmatch :as fm)
+(import membudget :as mb)
+(import redact :as rd)
+(import rope :as rp)
+(import safetensors :as st)
+(import libvitals :as lv)
+
+;; ---- SHA-256 & String Helpers ----
+
+(def- hex-nib ((v i64)) -> i64
+  (if (fx< v 10) (fx+ 48 v) (fx+ 87 v)))
+
+(def- hex-push ((sb !strbuf) (raw str) (i i64) (n i64)) -> !strbuf
+  (if (fx>= i n)
+    sb
+    (let* ((b (byte raw i))
+           ((s1 !strbuf) (strbuf-push-byte! sb (hex-nib (fxshr b 4))))
+           ((s2 !strbuf) (strbuf-push-byte! s1 (hex-nib (fxand b 15)))))
+      (hex-push s2 raw (fx+ i 1) n))))
+
+(def- sha256-hex ((s str)) -> str
+  (let ((raw (sha256 s)))
+    (strbuf-to-str (hex-push (strbuf-new 64) raw 0 (len raw)))))
+
+(def- ws-b? ((b i64)) -> bool
+  (or (fx= b 32) (fx= b 9) (fx= b 13) (fx= b 10)))
+
+(def- trim-lo ((s str) (i i64) (n i64)) -> i64
+  (if (or (fx>= i n) (not (ws-b? (byte s i)))) i (trim-lo s (fx+ i 1) n)))
+
+(def- trim-hi ((s str) (lo i64) (hi i64)) -> i64
+  (if (or (fx<= hi lo) (not (ws-b? (byte s (fx- hi 1))))) hi (trim-hi s lo (fx- hi 1))))
+
+(def- trim-s ((s str)) -> str
+  (let* ((n (len s)) (lo (trim-lo s 0 n)) (hi (trim-hi s lo n)))
+    (if (fx>= lo hi) "" (sub s lo hi))))
+
+(def- split-byte-loop ((s str) (sep i64) (i i64) (st0 i64) (n i64) (acc (list str))) -> (list str)
+  (cond
+    ((fx>= i n) (reverse (cons (sub s st0 n) acc)))
+    ((fx= (byte s i) sep) (split-byte-loop s sep (fx+ i 1) (fx+ i 1) n (cons (sub s st0 i) acc)))
+    (t (split-byte-loop s sep (fx+ i 1) st0 n acc))))
+
+(def- split-byte ((s str) (sep i64)) -> (list str)
+  (split-byte-loop s sep 0 0 (len s) nil))
+
+(def- parse-uint-loop ((s str) (i i64) (n i64) (acc i64)) -> i64
+  (if (fx>= i n)
+    acc
+    (let ((b (byte s i)))
+      (if (or (fx< b 48) (fx> b 57)) -1 (parse-uint-loop s (fx+ i 1) n (fx+ (fx* acc 10) (fx- b 48)))))))
+
+(def- parse-uint ((s str)) -> i64
+  (let ((ts (trim-s s)))
+    (if (fx= (len ts) 0) -1 (parse-uint-loop ts 0 (len ts) 0))))
+
+(def- starts-with? ((s str) (pref str) (i i64) (plen i64)) -> bool
+  (cond
+    ((fx>= i plen) t)
+    ((not (fx= (byte s i) (byte pref i))) nil)
+    (t (starts-with? s pref (fx+ i 1) plen))))
+
+(def- has-prefix? ((s str) (pref str)) -> bool
+  (and (fx>= (len s) (len pref)) (starts-with? s pref 0 (len pref))))
+
+(def- contains-sub-loop ((s str) (needle str) (pos i64) (slen i64) (nlen i64)) -> bool
+  (cond
+    ((fx> (fx+ pos nlen) slen) nil)
+    ((starts-with? (sub s pos slen) needle 0 nlen) t)
+    (t (contains-sub-loop s needle (fx+ pos 1) slen nlen))))
+
+(def- contains-sub? ((s str) (needle str)) -> bool
+  (contains-sub-loop s needle 0 (len s) (len needle)))
+
+(def- json-esc-loop ((s str) (i i64) (n i64) (sb !strbuf)) -> str
+  (if (fx>= i n)
+    (strbuf-to-str sb)
+    (let ((b (byte s i)))
+      (cond
+        ((fx= b 34) (json-esc-loop s (fx+ i 1) n (strbuf-push-str! sb "\\\"")))
+        ((fx= b 92) (json-esc-loop s (fx+ i 1) n (strbuf-push-str! sb "\\\\")))
+        ((fx= b 10) (json-esc-loop s (fx+ i 1) n (strbuf-push-str! sb "\\n")))
+        (t (json-esc-loop s (fx+ i 1) n (strbuf-push-byte! sb b)))))))
+
+(def- json-q ((s str)) -> str
+  (cat "\"" (json-esc-loop s 0 (len s) (strbuf-new (fx+ (len s) 8))) "\""))
+
+;; ---- Sorting & Percentiles ----
+
+(def- insert-asc ((x i64) (xs (list i64))) -> (list i64)
+  (cond
+    ((null xs) (list x))
+    ((fx<= x (car xs)) (cons x xs))
+    (t (cons (car xs) (insert-asc x (cdr xs))))))
+
+(def- sort-asc ((xs (list i64)) (acc (list i64))) -> (list i64)
+  (if (null xs) acc (sort-asc (cdr xs) (insert-asc (car xs) acc))))
+
+(def- nth-i64 ((xs (list i64)) (idx i64)) -> i64
+  (cond
+    ((null xs) 0)
+    ((fx<= idx 0) (car xs))
+    (t (nth-i64 (cdr xs) (fx- idx 1)))))
+
+(def- nth-str ((xs (list str)) (idx i64)) -> str
+  (cond
+    ((null xs) "")
+    ((fx<= idx 0) (car xs))
+    (t (nth-str (cdr xs) (fx- idx 1)))))
+
+;; ---- Package Workload Loops (parameterized by input size `sz` and iteration count `iters`) ----
+
+(def- run-flowmatch ((sz i64) (i i64) (iters i64) (x f32-vec) (v f32-vec) (acc i64)) -> i64
+  (if (fx>= i iters)
+    acc
+    (let* ((mu (fm/empirical-mu 1024 sz))
+           (sigs (fm/shifted-sigmas mu sz))
+           (st1 (fm/euler-step x v 1.0 0.75))
+           (emb (fm/time-embedding 500.0 sz))
+           (c (if (f64> (f64+ (f64-vec-ref sigs 0) (f64+ (f32-vec-ref st1 0) (f32-vec-ref emb 0))) -99.0) 1 0)))
+      (run-flowmatch sz (fx+ i 1) iters x v (fx+ acc c)))))
+
+(def- run-membudget ((sz i64) (i i64) (iters i64) (spec mb/ModelSpec) (acc i64)) -> i64
+  (if (fx>= i iters)
+    acc
+    (let* ((bd (mb/mb-account-budget spec (fx+ 512 (fxand i 255)) 2 1048576))
+           (rk (mb/mb-swap-risk-level (mb/MemBreakdown-total-bytes bd) (mb/MB-M1MAX-32G-WS)))
+           (sl (mb/mb-max-batch-slots spec 1024 (mb/MB-M1MAX-32G-WS) 1048576 32))
+           (rf (mb/mb-roofline-toks-x100 400 4000000000 150994944 2 350)))
+      (run-membudget sz (fx+ i 1) iters spec (fx+ acc (fx+ rk (fx+ sl (fxand rf 15))))))))
+
+(def- build-redact-input ((chunks i64) (i i64) (sb !strbuf)) -> str
+  (if (fx>= i chunks)
+    (strbuf-to-str sb)
+    (build-redact-input chunks (fx+ i 1)
+      (strbuf-push-str! sb "user=alice@example.com ip=203.0.113.42 key=sk-ant-api03-abcdefgh1234567890ijklmnop "))))
+
+(def- run-redact ((txt str) (i i64) (iters i64) (acc i64)) -> i64
+  (if (fx>= i iters)
+    acc
+    (let ((o1 (rd/redact-telemetry txt)))
+      (run-redact txt (fx+ i 1) iters (fx+ acc (len o1))))))
+
+(def- run-rope ((sz i64) (i i64) (iters i64) (axes (list i64)) (acc i64)) -> i64
+  (if (fx>= i iters)
+    acc
+    (let* ((ids (rp/text-ids sz 4))
+           (tb (rp/tables ids axes 2000.0)))
+      (run-rope sz (fx+ i 1) iters axes (fx+ acc (rp/Rope-rows tb))))))
+
+(def- run-safetensors ((sz i64) (i i64) (iters i64) (v f32-vec) (dims (list i64)) (acc i64)) -> i64
+  (if (fx>= i iters)
+    acc
+    (let* ((blob (st/encode-f32 "weight" dims v))
+           (hlen (st/header-size blob (len blob)))
+           (ix (st/parse-index (sub blob 8 (fx+ 8 hlen)) (len blob)))
+           (dec (st/decode-f32 blob "F32" (st/Entry-begin (at ix 0)) sz)))
+      (run-safetensors sz (fx+ i 1) iters v dims (fx+ acc (len dec))))))
+
+(def- exec-pkg-workload ((pkg str) (sz i64) (iters i64)) -> i64
+  (cond
+    ((equal pkg "flowmatch")
+     (run-flowmatch sz 0 iters (f32-vec-make sz 0.5) (f32-vec-make sz -0.25) 0))
+    ((equal pkg "membudget")
+     (let ((sp (mb/make-ModelSpec 4000000000 450 24 12 8 128 256 106 65536 100000000 400 4096)))
+       (run-membudget sz 0 (fx* sz iters) sp 0)))
+    ((equal pkg "redact")
+     (run-redact (build-redact-input sz 0 (strbuf-new (fx* sz 84))) 0 iters 0))
+    ((equal pkg "rope")
+     (run-rope sz 0 iters (list 16 16 16 16) 0))
+    (t
+     (run-safetensors sz 0 iters (f32-vec-make sz 1.25) (list sz) 0))))
+
+(def- time-batches ((pkg str) (sz i64) (ops-per-batch i64) (b-idx i64) (batches i64) (acc (list i64)) (chk i64))
+    -> (pair i64 (list i64)) !io
+  (if (fx>= b-idx batches)
+    (cons chk (reverse acc))
+    (let* ((t0 (sys-time-ns))
+           (c (exec-pkg-workload pkg sz ops-per-batch))
+           (dt (fx- (sys-time-ns) t0)))
+      (time-batches pkg sz ops-per-batch (fx+ b-idx 1) batches (cons dt acc) (fx+ chk c)))))
+
+(def- worker-sizes ((pkg str)) -> (list i64)
+  (cond
+    ((equal pkg "flowmatch") (list 16 64 256 200))
+    ((equal pkg "membudget") (list 1 4 16 500))
+    ((equal pkg "redact") (list 1 4 16 80))
+    ((equal pkg "rope") (list 8 32 128 60))
+    (t (list 16 64 256 200))))
+
+(def- run-worker ((pkg str)) -> i64 !io
+  (let* ((cfg (worker-sizes pkg))
+         (n-sm (nth-i64 cfg 0))
+         (n-md (nth-i64 cfg 1))
+         (n-lg (nth-i64 cfg 2))
+         (ops (nth-i64 cfg 3))
+         (logical-ops (if (equal pkg "membudget") (fx* n-md ops) ops))
+         (md-res (time-batches pkg n-md ops 0 21 nil 0))
+         (md-sorted (sort-asc (cdr (cdr md-res)) nil))
+         (m (len md-sorted))
+         (p50-batch (nth-i64 md-sorted (fx/ m 2)))
+         (p95-batch (nth-i64 md-sorted (fx/ (fx* (fx- m 1) 95) 100)))
+         (p99-batch (nth-i64 md-sorted (fx/ (fx* (fx- m 1) 99) 100)))
+         (p50-ns (fx/ p50-batch logical-ops))
+         (p95-ns (fx/ p95-batch logical-ops))
+         (p99-ns (fx/ p99-batch logical-ops))
+         (ns-op (if (fx< p50-ns 1) 1 p50-ns))
+         (ops-sec (if (fx> p50-batch 0) (fx/ (fx* logical-ops 1000000000) p50-batch) 0))
+         ;; 3-size scaling check (7 batches each, discard warmup 0, take median)
+         (sm-iters (fx/ ops 2))
+         (lg-iters (if (fx>= (fx/ ops 4) 10) (fx/ ops 4) 10))
+         (sm-res (time-batches pkg n-sm sm-iters 0 7 nil 0))
+         (lg-res (time-batches pkg n-lg lg-iters 0 7 nil 0))
+         (sm-med (nth-i64 (sort-asc (cdr (cdr sm-res)) nil) 3))
+         (lg-med (nth-i64 (sort-asc (cdr (cdr lg-res)) nil) 3))
+         ;; Total work units processed in one batch = size * batch_iters
+         (sm-units (fx* n-sm sm-iters))
+         (md-units (fx* n-md ops))
+         (lg-units (fx* n-lg lg-iters))
+         ;; Per-unit picoseconds to avoid integer truncation on fast kernels
+         (sm-ps-unit (fx/ (fx* sm-med 1000) sm-units))
+         (md-ps-unit (fx/ (fx* p50-batch 1000) md-units))
+         (lg-ps-unit (fx/ (fx* lg-med 1000) lg-units))
+         (scale-bps (if (fx> sm-ps-unit 0) (fx/ (fx* lg-ps-unit 10000) sm-ps-unit) 10000))
+         (chk (fx+ (car md-res) (fx+ (car sm-res) (car lg-res)))))
+    (print (cat "VITALS\t" (str ns-op) "\t" (str ops-sec) "\t"
+                (str p50-ns) "\t" (str p95-ns) "\t" (str p99-ns) "\t"
+                (str n-sm) "\t" (str n-md) "\t" (str n-lg) "\t"
+                (str (fx/ sm-ps-unit 1000)) "\t" (str (fx/ md-ps-unit 1000)) "\t" (str (fx/ lg-ps-unit 1000)) "\t"
+                (str scale-bps) "\t" (str chk)))
+    0))
+
+;; ---- Orchestrator Mode ----
+
+(def- scan-leading-digits ((s str) (i i64) (n i64) (acc i64)) -> i64
+  (if (fx>= i n)
+    acc
+    (let ((b (byte s i)))
+      (if (and (fx>= b 48) (fx<= b 57))
+        (scan-leading-digits s (fx+ i 1) n (fx+ (fx* acc 10) (fx- b 48)))
+        acc))))
+
+(def- parse-rss-kib ((lines (list str))) -> i64
+  (if (null lines)
+    0
+    (let ((ln (trim-s (car lines))))
+      (if (contains-sub? ln "maximum resident set size")
+        (fx/ (scan-leading-digits ln 0 (len ln) 0) 1024)
+        (parse-rss-kib (cdr lines))))))
+
+(def- find-vitals-line ((lines (list str))) -> str
+  (cond
+    ((null lines) "")
+    ((has-prefix? (trim-s (car lines)) "VITALS\t") (trim-s (car lines)))
+    (t (find-vitals-line (cdr lines)))))
+
+(def- hash-rel-files ((root str) (rels (list str)) (first? bool) (sb !strbuf)) -> str !fs-ro
+  (if (null rels)
+    (sha256-hex (strbuf-to-str sb))
+    (let* ((content (read-file (cat root "/" (car rels))))
+           ((s1 !strbuf) (if first? sb (strbuf-push-byte! sb 10)))
+           ((s2 !strbuf) (strbuf-push-str! s1 content)))
+      (hash-rel-files root (cdr rels) nil s2))))
+
+(def- compute-src-sha ((root str) (rels (list str))) -> str !fs-ro
+  (if (null (cdr rels))
+    (sha256-hex (read-file (cat root "/" (car rels))))
+    (hash-rel-files root rels t (strbuf-new 8192))))
+
+(def- git-head-content ((root str) (rel str)) -> str !exec
+  (let ((ex (sys-exec (list "/usr/bin/git" "-C" root "show" (cat "origin/main:" rel)) "")))
+    (car (cdr ex))))
+
+(def- hash-git-files ((root str) (rels (list str)) (first? bool) (sb !strbuf)) -> str !exec
+  (if (null rels)
+    (sha256-hex (strbuf-to-str sb))
+    (let* ((content (git-head-content root (car rels)))
+           ((s1 !strbuf) (if first? sb (strbuf-push-byte! sb 10)))
+           ((s2 !strbuf) (strbuf-push-str! s1 content)))
+      (hash-git-files root (cdr rels) nil s2))))
+
+(def- compute-prev-src-sha ((root str) (rels (list str))) -> str !exec
+  (if (null (cdr rels))
+    (sha256-hex (git-head-content root (car rels)))
+    (hash-git-files root rels t (strbuf-new 8192))))
+
+(def- join-comma ((xs (list str))) -> str
+  (cond
+    ((null xs) "")
+    ((null (cdr xs)) (car xs))
+    (t (cat (car xs) "," (join-comma (cdr xs))))))
+
+(def- measure-one ((root str) (self-bin str) (folder str) (pkg-name str) (rels (list str))
+                   (test-bin-rel str) (pit-bps i64) (pit-killed i64) (pit-total i64) (changelog str))
+    -> str (!io !exec !fs-ro)
+  (let* ((ex-def (sys-exec (list "/usr/bin/time" "-l" self-bin "--worker" folder) ""))
+         (ex-gc (sys-exec (list "/usr/bin/time" "-l" self-bin "--gc-size" "65536" "--worker" folder) ""))
+         (rc-gc (car ex-gc))
+         (v-def (split-byte (find-vitals-line (split-byte (car (cdr ex-def)) 10)) 9))
+         (v-gc (split-byte (find-vitals-line (split-byte (car (cdr ex-gc)) 10)) 9))
+         (rss-def (parse-rss-kib (split-byte (car (cddr ex-def)) 10)))
+         (rss-gc (parse-rss-kib (split-byte (car (cddr ex-gc)) 10)))
+         (ns-op (parse-uint (nth-str v-def 1)))
+         (ops-sec (parse-uint (nth-str v-def 2)))
+         (p50-ns (parse-uint (nth-str v-def 3)))
+         (p95-ns (parse-uint (nth-str v-def 4)))
+         (p99-ns (parse-uint (nth-str v-def 5)))
+         (n-sm (parse-uint (nth-str v-def 6)))
+         (n-md (parse-uint (nth-str v-def 7)))
+         (n-lg (parse-uint (nth-str v-def 8)))
+         (sm-ns (parse-uint (nth-str v-def 9)))
+         (md-ns (parse-uint (nth-str v-def 10)))
+         (lg-ns (parse-uint (nth-str v-def 11)))
+         (scale-bps (parse-uint (nth-str v-def 12)))
+         (ns-op-gc (parse-uint (nth-str v-gc 1)))
+         (gc-pass (if (and (fx= rc-gc 0) (fx> ns-op-gc 0)) 1 0))
+         (gc-ratio-bps (if (fx> ns-op 0) (fx/ (fx* ns-op-gc 10000) ns-op) 10000))
+         (bin-bytes (len (read-file (cat root "/" test-bin-rel))))
+         (man-sha (sha256-hex (read-file (cat root "/" folder "/alien.sexp"))))
+         (prev-man-sha (sha256-hex (git-head-content root (cat folder "/alien.sexp"))))
+         (src-sha (compute-src-sha root rels))
+         (prev-src-sha (compute-prev-src-sha root rels))
+         (pin (cat pkg-name "@0.1.1#sha256:" src-sha))
+         (sample (lv/make-VitalsSample ns-op scale-bps rss-def gc-pass pit-bps 0 1))
+         (budget (lv/make-VitalsBudget 200000 18000 16384))
+         (grade (lv/lv-grade-name (lv/lv-evaluate-vitals sample budget))))
+    (print (cat "[VITALS] " folder " v0.1.1 | " (str ns-op) " ns/op | "
+                (str ops-sec) " ops/s | scale=" (str scale-bps) "bps | RSS="
+                (str rss-def) " KiB | gc64k=" (str gc-pass) " (" (str gc-ratio-bps) "bps) | PIT="
+                (str pit-bps) "bps | grade=" grade))
+    (cat "    {\n"
+         "      \"folder\": " (json-q folder) ",\n"
+         "      \"name\": " (json-q pkg-name) ",\n"
+         "      \"prev_version\": \"0.1.0\",\n"
+         "      \"version\": \"0.1.1\",\n"
+         "      \"caps\": \"none\",\n"
+         "      \"source_files\": " (json-q (join-comma rels)) ",\n"
+         "      \"prev_source_sha256\": " (json-q prev-src-sha) ",\n"
+         "      \"source_sha256\": " (json-q src-sha) ",\n"
+         "      \"prev_manifest_sha256\": " (json-q prev-man-sha) ",\n"
+         "      \"manifest_sha256\": " (json-q man-sha) ",\n"
+         "      \"pin_spec\": " (json-q pin) ",\n"
+         "      \"speed\": {\n"
+         "        \"ns_per_op\": " (str ns-op) ",\n"
+         "        \"ops_per_sec\": " (str ops-sec) ",\n"
+         "        \"p50_ns\": " (str p50-ns) ",\n"
+         "        \"p95_ns\": " (str p95-ns) ",\n"
+         "        \"p99_ns\": " (str p99-ns) ",\n"
+         "        \"n_small\": " (str n-sm) ",\n"
+         "        \"n_med\": " (str n-md) ",\n"
+         "        \"n_large\": " (str n-lg) ",\n"
+         "        \"ns_per_unit_small\": " (str sm-ns) ",\n"
+         "        \"ns_per_unit_med\": " (str md-ns) ",\n"
+         "        \"ns_per_unit_large\": " (str lg-ns) ",\n"
+         "        \"scaling_ratio_bps\": " (str scale-bps) "\n"
+         "      },\n"
+         "      \"memory\": {\n"
+         "        \"peak_rss_kib\": " (str rss-def) ",\n"
+         "        \"gc64k_peak_rss_kib\": " (str rss-gc) ",\n"
+         "        \"binary_size_bytes\": " (str bin-bytes) ",\n"
+         "        \"gc64k_pass\": " (if (fx= gc-pass 1) "true" "false") ",\n"
+         "        \"gc64k_ns_per_op\": " (str ns-op-gc) ",\n"
+         "        \"gc64k_latency_ratio_bps\": " (str gc-ratio-bps) "\n"
+         "      },\n"
+         "      \"pit\": {\n"
+         "        \"pit_gated\": true,\n"
+         "        \"prev_alien_pit_bps\": 0,\n"
+         "        \"alien_pit_bps\": " (str pit-bps) ",\n"
+         "        \"killed\": " (str pit-killed) ",\n"
+         "        \"total\": " (str pit-total) ",\n"
+         "        \"unviable\": 0\n"
+         "      },\n"
+         "      \"sla_grade\": " (json-q grade) ",\n"
+         "      \"changelog_0_1_1\": " (json-q changelog) "\n"
+         "    }")))
+
+(def- parse-worker-arg ((xs (list str))) -> str
+  (cond
+    ((null xs) "")
+    ((and (equal (car xs) "--worker") (not (null (cdr xs)))) (cadr xs))
+    (t (parse-worker-arg (cdr xs)))))
+
+(def xa-cli-main () -> i64 (!io !exec !fs !fs-ro)
+  (let* ((argv (sys-argv))
+         (args (if (null argv) nil (cdr argv)))
+         (w (parse-worker-arg args)))
+    (if (fx> (len w) 0)
+      (run-worker w)
+      (let* ((root ".")
+             (self-bin (cat root "/build/bench-group-a"))
+             (j1 (measure-one root self-bin "flowmatch" "alien-flowmatch"
+                              (list "flowmatch/lib/flowmatch.aln")
+                              "build/test-flowmatch" 9843 63 64
+                              "Hoisted exp(mu) out of shifted-sigmas loop; renamed parameter t->tm to eliminate unviable PIT mutants; fixed eq/2 shadowing in test suite; hardened PIT to 9843 bps."))
+             (j2 (measure-one root self-bin "membudget" "alien-membudget"
+                              (list "membudget/lib/membudget.aln")
+                              "build/test-membudget" 9352 130 139
+                              "Eliminated redundant budget pass in mb-max-batch-slots and duplicate negative guards; added 61-bit saturation slow-path & boundary PIT tests reaching 9352 bps."))
+             (j3 (measure-one root self-bin "redact" "alien-redact"
+                              (list "redact/lib/redact.aln"
+                                    "redact/lib/redact/ip_text.aln"
+                                    "redact/lib/redact/pan_luhn.aln"
+                                    "redact/lib/redact/pii_scan.aln"
+                                    "redact/lib/redact/secret_scan.aln")
+                              "build/test-redact" 9333 672 720
+                              "Eliminated redundant duplicate word-boundary check in redact.aln and formatted ip_text.aln; all 5 modules pass alien-pit >=9000 bps (redact=9230, pan_luhn=10000, ip_text=9183, pii_scan=9259, secret_scan=9291; aggregate 672/720 = 9333 bps, 0 unviable)."))
+             (j4 (measure-one root self-bin "rope" "alien-rope"
+                              (list "rope/lib/rope.aln")
+                              "build/test-rope" 9733 73 75
+                              "Fused cos/sin RoPE table generation with division-free row/col stepping and division-free 2D grid-ids; added input dimension guards; fixed eq/2 shadowing; reached 9733 bps."))
+             (j5 (measure-one root self-bin "safetensors" "alien-safetensors"
+                              (list "safetensors/lib/safetensors.aln")
+                              "build/test-safetensors" 9166 187 204
+                              "Eliminated recursive cat string allocations in encode-f32 8-byte header padding via direct strbuf push and removed duplicate header-size guard; expanded dtype/escape/offset PIT suite to 9166 bps (187/204, 0 unviable)."))
+             (doc (cat "{\n"
+                       "  \"group\": \"A\",\n"
+                       "  \"runner\": \"build/bench-group-a (vitals/bench_group_a.aln)\",\n"
+                       "  \"anchorRef\": \"AIKitLLC/lumilink-be#8033\",\n"
+                       "  \"packages\": [\n"
+                       j1 ",\n" j2 ",\n" j3 ",\n" j4 ",\n" j5 "\n"
+                       "  ]\n}\n")))
+        (write-file (cat root "/vitals/group_a_vitals.json") doc)
+        (print "[OK] Wrote vitals/group_a_vitals.json")
+        0))))

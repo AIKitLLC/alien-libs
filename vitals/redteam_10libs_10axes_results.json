@@ -1,0 +1,3194 @@
+{
+  "schema_version": "1.0.0",
+  "rubric_id": "alien-libs-10x10-redteam-v1",
+  "reference_principles": {
+    "issue_url": "https://github.com/AIKitLLC/lumilink-be/issues/8033",
+    "issue_ref": "AIKitLLC/lumilink-be#8033",
+    "version": "Core Principles v1.0",
+    "mandate": "Root WHY First, SKY (Song that - Khong to mau - Yen tam khi su that len tieng), 2-Tier Reflective Symbiosis, 3-Layer Security, Agentic DX First"
+  },
+  "scoring_verification": {
+    "pure_alien_cli_source": "vitals/redteam_10axis_cli.aln",
+    "pure_alien_cli_binary": "build/redteam-10axis-cli",
+    "imported_leaf": "weightedaxes (weightedaxes/lib/weightedaxes.aln)",
+    "default_gc_pass": true,
+    "gc_65536_pass": true,
+    "default_vs_gc64k_identical": true,
+    "cli_peak_rss_bytes": 1916928,
+    "cli_peak_rss_kib": 1872,
+    "entries_count": 11,
+    "axes_count": 10,
+    "sub_criteria_count": 30,
+    "total_weight_bps": 10000,
+    "inflated_100_count": 0,
+    "max_drift_bps": 0,
+    "sky_compliant": true
+  },
+  "overall_rankings": [
+    {
+      "rank": 1,
+      "id": "rust-core-nursery",
+      "name": "Rust core / Rust Nursery (memchr, hashbrown, regex-automata, half)",
+      "ecosystem": "Rust (#![no_std] Core & Nursery Crates)",
+      "is_subject": false,
+      "total_score_bps": 7733,
+      "total_score": 77.33,
+      "delta_vs_top_bps": 0,
+      "axis_scores": {
+        "A01": 94.65,
+        "A02": 92.05,
+        "A03": 87.3,
+        "A04": 76.3,
+        "A05": 68.4,
+        "A06": 79.3,
+        "A07": 45.1,
+        "A08": 79.6,
+        "A09": 47.05,
+        "A10": 72.5
+      }
+    },
+    {
+      "rank": 2,
+      "id": "aikit-alien-libs",
+      "name": "AIKitLLC/alien-libs (18 Pure-Alien Leaf Packages)",
+      "ecosystem": "Pure Alien (--strict-types --caps none)",
+      "is_subject": true,
+      "total_score_bps": 7473,
+      "total_score": 74.73,
+      "delta_vs_top_bps": -260,
+      "axis_scores": {
+        "A01": 48.3,
+        "A02": 65.2,
+        "A03": 85.1,
+        "A04": 90.0,
+        "A05": 75.6,
+        "A06": 77.8,
+        "A07": 91.3,
+        "A08": 75.9,
+        "A09": 74.9,
+        "A10": 91.4
+      }
+    },
+    {
+      "rank": 3,
+      "id": "huggingface-rust-core",
+      "name": "HuggingFace Rust Core Crates (tokenizers, safetensors, candle-kernels)",
+      "ecosystem": "Rust + CUDA/Metal/SIMD AI Primitives",
+      "is_subject": false,
+      "total_score_bps": 7206,
+      "total_score": 72.06,
+      "delta_vs_top_bps": -527,
+      "axis_scores": {
+        "A01": 93.3,
+        "A02": 80.9,
+        "A03": 79.4,
+        "A04": 63.1,
+        "A05": 58.2,
+        "A06": 71.5,
+        "A07": 50.7,
+        "A08": 69.8,
+        "A09": 58.4,
+        "A10": 75.2
+      }
+    },
+    {
+      "rank": 4,
+      "id": "abseil-cpp",
+      "name": "Abseil C++ (absl)",
+      "ecosystem": "C++17 / C++20 (Google Foundational Libraries)",
+      "is_subject": false,
+      "total_score_bps": 6958,
+      "total_score": 69.58,
+      "delta_vs_top_bps": -775,
+      "axis_scores": {
+        "A01": 92.25,
+        "A02": 82.3,
+        "A03": 81.4,
+        "A04": 41.0,
+        "A05": 62.2,
+        "A06": 72.4,
+        "A07": 58.1,
+        "A08": 67.5,
+        "A09": 41.8,
+        "A10": 69.3
+      }
+    },
+    {
+      "rank": 5,
+      "id": "go-std-x",
+      "name": "Go Standard Library + golang.org/x",
+      "ecosystem": "Go (std + x/crypto, x/text, x/sync)",
+      "is_subject": false,
+      "total_score_bps": 6930,
+      "total_score": 69.3,
+      "delta_vs_top_bps": -803,
+      "axis_scores": {
+        "A01": 79.2,
+        "A02": 61.9,
+        "A03": 80.5,
+        "A04": 54.9,
+        "A05": 59.2,
+        "A06": 83.05,
+        "A07": 62.6,
+        "A08": 85.8,
+        "A09": 54.65,
+        "A10": 72.4
+      }
+    },
+    {
+      "rank": 6,
+      "id": "zig-std",
+      "name": "Zig Standard Library (std)",
+      "ecosystem": "Zig (0.14.x Systems Standard Library)",
+      "is_subject": false,
+      "total_score_bps": 6849,
+      "total_score": 68.49,
+      "delta_vs_top_bps": -884,
+      "axis_scores": {
+        "A01": 89.05,
+        "A02": 94.2,
+        "A03": 78.0,
+        "A04": 60.2,
+        "A05": 55.2,
+        "A06": 57.6,
+        "A07": 36.1,
+        "A08": 76.7,
+        "A09": 36.0,
+        "A10": 67.1
+      }
+    },
+    {
+      "rank": 7,
+      "id": "ggml-llamacpp-core",
+      "name": "ggml / llama.cpp Core Tensor & Quant Primitives",
+      "ecosystem": "C11 / C++17 + ARM NEON / AMX / AVX-512 / Metal / CUDA",
+      "is_subject": false,
+      "total_score_bps": 6609,
+      "total_score": 66.09,
+      "delta_vs_top_bps": -1124,
+      "axis_scores": {
+        "A01": 95.15,
+        "A02": 88.2,
+        "A03": 79.2,
+        "A04": 34.6,
+        "A05": 46.4,
+        "A06": 48.4,
+        "A07": 58.6,
+        "A08": 76.0,
+        "A09": 43.9,
+        "A10": 61.9
+      }
+    },
+    {
+      "rank": 8,
+      "id": "janestreet-base-core",
+      "name": "Jane Street Base / Core (OCaml)",
+      "ecosystem": "OCaml / OxCaml Industrial Standard Library",
+      "is_subject": false,
+      "total_score_bps": 6532,
+      "total_score": 65.32,
+      "delta_vs_top_bps": -1201,
+      "axis_scores": {
+        "A01": 70.1,
+        "A02": 60.7,
+        "A03": 78.2,
+        "A04": 74.8,
+        "A05": 58.6,
+        "A06": 70.0,
+        "A07": 49.4,
+        "A08": 80.6,
+        "A09": 34.8,
+        "A10": 72.3
+      }
+    },
+    {
+      "rank": 9,
+      "id": "moonbit-core",
+      "name": "MoonBit moonbitlang/core",
+      "ecosystem": "MoonBit (AI-Native WASM / Native Functional-Systems Core)",
+      "is_subject": false,
+      "total_score_bps": 6262,
+      "total_score": 62.62,
+      "delta_vs_top_bps": -1471,
+      "axis_scores": {
+        "A01": 63.9,
+        "A02": 64.3,
+        "A03": 72.2,
+        "A04": 70.1,
+        "A05": 50.6,
+        "A06": 56.1,
+        "A07": 40.9,
+        "A08": 84.0,
+        "A09": 63.8,
+        "A10": 64.3
+      }
+    },
+    {
+      "rank": 10,
+      "id": "odin-core",
+      "name": "Odin core: Library Collection",
+      "ecosystem": "Odin (Data-Oriented Systems / Graphics / Game Core)",
+      "is_subject": false,
+      "total_score_bps": 6142,
+      "total_score": 61.42,
+      "delta_vs_top_bps": -1591,
+      "axis_scores": {
+        "A01": 85.0,
+        "A02": 85.7,
+        "A03": 72.7,
+        "A04": 49.5,
+        "A05": 43.6,
+        "A06": 46.0,
+        "A07": 30.1,
+        "A08": 81.9,
+        "A09": 28.3,
+        "A10": 60.6
+      }
+    },
+    {
+      "rank": 11,
+      "id": "hare-stdlib",
+      "name": "Hare Standard Library",
+      "ecosystem": "Hare (Minimalist Zero-GC Systems Language & Stdlib)",
+      "is_subject": false,
+      "total_score_bps": 6070,
+      "total_score": 60.7,
+      "delta_vs_top_bps": -1663,
+      "axis_scores": {
+        "A01": 61.3,
+        "A02": 89.3,
+        "A03": 74.3,
+        "A04": 56.7,
+        "A05": 43.3,
+        "A06": 58.0,
+        "A07": 28.1,
+        "A08": 84.8,
+        "A09": 24.5,
+        "A10": 68.6
+      }
+    }
+  ],
+  "axis_rankings": {
+    "A01": [
+      {
+        "rank": 1,
+        "id": "ggml-llamacpp-core",
+        "name": "ggml / llama.cpp Core Tensor & Quant Primitives",
+        "is_subject": false,
+        "axis_score_bps": 9515,
+        "axis_score": 95.15
+      },
+      {
+        "rank": 2,
+        "id": "rust-core-nursery",
+        "name": "Rust core / Rust Nursery (memchr, hashbrown, regex-automata, half)",
+        "is_subject": false,
+        "axis_score_bps": 9465,
+        "axis_score": 94.65
+      },
+      {
+        "rank": 3,
+        "id": "huggingface-rust-core",
+        "name": "HuggingFace Rust Core Crates (tokenizers, safetensors, candle-kernels)",
+        "is_subject": false,
+        "axis_score_bps": 9330,
+        "axis_score": 93.3
+      },
+      {
+        "rank": 4,
+        "id": "abseil-cpp",
+        "name": "Abseil C++ (absl)",
+        "is_subject": false,
+        "axis_score_bps": 9225,
+        "axis_score": 92.25
+      },
+      {
+        "rank": 5,
+        "id": "zig-std",
+        "name": "Zig Standard Library (std)",
+        "is_subject": false,
+        "axis_score_bps": 8905,
+        "axis_score": 89.05
+      },
+      {
+        "rank": 6,
+        "id": "odin-core",
+        "name": "Odin core: Library Collection",
+        "is_subject": false,
+        "axis_score_bps": 8500,
+        "axis_score": 85.0
+      },
+      {
+        "rank": 7,
+        "id": "go-std-x",
+        "name": "Go Standard Library + golang.org/x",
+        "is_subject": false,
+        "axis_score_bps": 7920,
+        "axis_score": 79.2
+      },
+      {
+        "rank": 8,
+        "id": "janestreet-base-core",
+        "name": "Jane Street Base / Core (OCaml)",
+        "is_subject": false,
+        "axis_score_bps": 7010,
+        "axis_score": 70.1
+      },
+      {
+        "rank": 9,
+        "id": "moonbit-core",
+        "name": "MoonBit moonbitlang/core",
+        "is_subject": false,
+        "axis_score_bps": 6390,
+        "axis_score": 63.9
+      },
+      {
+        "rank": 10,
+        "id": "hare-stdlib",
+        "name": "Hare Standard Library",
+        "is_subject": false,
+        "axis_score_bps": 6130,
+        "axis_score": 61.3
+      },
+      {
+        "rank": 11,
+        "id": "aikit-alien-libs",
+        "name": "AIKitLLC/alien-libs (18 Pure-Alien Leaf Packages)",
+        "is_subject": true,
+        "axis_score_bps": 4830,
+        "axis_score": 48.3
+      }
+    ],
+    "A02": [
+      {
+        "rank": 1,
+        "id": "zig-std",
+        "name": "Zig Standard Library (std)",
+        "is_subject": false,
+        "axis_score_bps": 9420,
+        "axis_score": 94.2
+      },
+      {
+        "rank": 2,
+        "id": "rust-core-nursery",
+        "name": "Rust core / Rust Nursery (memchr, hashbrown, regex-automata, half)",
+        "is_subject": false,
+        "axis_score_bps": 9205,
+        "axis_score": 92.05
+      },
+      {
+        "rank": 3,
+        "id": "hare-stdlib",
+        "name": "Hare Standard Library",
+        "is_subject": false,
+        "axis_score_bps": 8930,
+        "axis_score": 89.3
+      },
+      {
+        "rank": 4,
+        "id": "ggml-llamacpp-core",
+        "name": "ggml / llama.cpp Core Tensor & Quant Primitives",
+        "is_subject": false,
+        "axis_score_bps": 8820,
+        "axis_score": 88.2
+      },
+      {
+        "rank": 5,
+        "id": "odin-core",
+        "name": "Odin core: Library Collection",
+        "is_subject": false,
+        "axis_score_bps": 8570,
+        "axis_score": 85.7
+      },
+      {
+        "rank": 6,
+        "id": "abseil-cpp",
+        "name": "Abseil C++ (absl)",
+        "is_subject": false,
+        "axis_score_bps": 8230,
+        "axis_score": 82.3
+      },
+      {
+        "rank": 7,
+        "id": "huggingface-rust-core",
+        "name": "HuggingFace Rust Core Crates (tokenizers, safetensors, candle-kernels)",
+        "is_subject": false,
+        "axis_score_bps": 8090,
+        "axis_score": 80.9
+      },
+      {
+        "rank": 8,
+        "id": "aikit-alien-libs",
+        "name": "AIKitLLC/alien-libs (18 Pure-Alien Leaf Packages)",
+        "is_subject": true,
+        "axis_score_bps": 6520,
+        "axis_score": 65.2
+      },
+      {
+        "rank": 9,
+        "id": "moonbit-core",
+        "name": "MoonBit moonbitlang/core",
+        "is_subject": false,
+        "axis_score_bps": 6430,
+        "axis_score": 64.3
+      },
+      {
+        "rank": 10,
+        "id": "go-std-x",
+        "name": "Go Standard Library + golang.org/x",
+        "is_subject": false,
+        "axis_score_bps": 6190,
+        "axis_score": 61.9
+      },
+      {
+        "rank": 11,
+        "id": "janestreet-base-core",
+        "name": "Jane Street Base / Core (OCaml)",
+        "is_subject": false,
+        "axis_score_bps": 6070,
+        "axis_score": 60.7
+      }
+    ],
+    "A03": [
+      {
+        "rank": 1,
+        "id": "rust-core-nursery",
+        "name": "Rust core / Rust Nursery (memchr, hashbrown, regex-automata, half)",
+        "is_subject": false,
+        "axis_score_bps": 8730,
+        "axis_score": 87.3
+      },
+      {
+        "rank": 2,
+        "id": "aikit-alien-libs",
+        "name": "AIKitLLC/alien-libs (18 Pure-Alien Leaf Packages)",
+        "is_subject": true,
+        "axis_score_bps": 8510,
+        "axis_score": 85.1
+      },
+      {
+        "rank": 3,
+        "id": "abseil-cpp",
+        "name": "Abseil C++ (absl)",
+        "is_subject": false,
+        "axis_score_bps": 8140,
+        "axis_score": 81.4
+      },
+      {
+        "rank": 4,
+        "id": "go-std-x",
+        "name": "Go Standard Library + golang.org/x",
+        "is_subject": false,
+        "axis_score_bps": 8050,
+        "axis_score": 80.5
+      },
+      {
+        "rank": 5,
+        "id": "huggingface-rust-core",
+        "name": "HuggingFace Rust Core Crates (tokenizers, safetensors, candle-kernels)",
+        "is_subject": false,
+        "axis_score_bps": 7940,
+        "axis_score": 79.4
+      },
+      {
+        "rank": 6,
+        "id": "ggml-llamacpp-core",
+        "name": "ggml / llama.cpp Core Tensor & Quant Primitives",
+        "is_subject": false,
+        "axis_score_bps": 7920,
+        "axis_score": 79.2
+      },
+      {
+        "rank": 7,
+        "id": "janestreet-base-core",
+        "name": "Jane Street Base / Core (OCaml)",
+        "is_subject": false,
+        "axis_score_bps": 7820,
+        "axis_score": 78.2
+      },
+      {
+        "rank": 8,
+        "id": "zig-std",
+        "name": "Zig Standard Library (std)",
+        "is_subject": false,
+        "axis_score_bps": 7800,
+        "axis_score": 78.0
+      },
+      {
+        "rank": 9,
+        "id": "hare-stdlib",
+        "name": "Hare Standard Library",
+        "is_subject": false,
+        "axis_score_bps": 7430,
+        "axis_score": 74.3
+      },
+      {
+        "rank": 10,
+        "id": "odin-core",
+        "name": "Odin core: Library Collection",
+        "is_subject": false,
+        "axis_score_bps": 7270,
+        "axis_score": 72.7
+      },
+      {
+        "rank": 11,
+        "id": "moonbit-core",
+        "name": "MoonBit moonbitlang/core",
+        "is_subject": false,
+        "axis_score_bps": 7220,
+        "axis_score": 72.2
+      }
+    ],
+    "A04": [
+      {
+        "rank": 1,
+        "id": "aikit-alien-libs",
+        "name": "AIKitLLC/alien-libs (18 Pure-Alien Leaf Packages)",
+        "is_subject": true,
+        "axis_score_bps": 9000,
+        "axis_score": 90.0
+      },
+      {
+        "rank": 2,
+        "id": "rust-core-nursery",
+        "name": "Rust core / Rust Nursery (memchr, hashbrown, regex-automata, half)",
+        "is_subject": false,
+        "axis_score_bps": 7630,
+        "axis_score": 76.3
+      },
+      {
+        "rank": 3,
+        "id": "janestreet-base-core",
+        "name": "Jane Street Base / Core (OCaml)",
+        "is_subject": false,
+        "axis_score_bps": 7480,
+        "axis_score": 74.8
+      },
+      {
+        "rank": 4,
+        "id": "moonbit-core",
+        "name": "MoonBit moonbitlang/core",
+        "is_subject": false,
+        "axis_score_bps": 7010,
+        "axis_score": 70.1
+      },
+      {
+        "rank": 5,
+        "id": "huggingface-rust-core",
+        "name": "HuggingFace Rust Core Crates (tokenizers, safetensors, candle-kernels)",
+        "is_subject": false,
+        "axis_score_bps": 6310,
+        "axis_score": 63.1
+      },
+      {
+        "rank": 6,
+        "id": "zig-std",
+        "name": "Zig Standard Library (std)",
+        "is_subject": false,
+        "axis_score_bps": 6020,
+        "axis_score": 60.2
+      },
+      {
+        "rank": 7,
+        "id": "hare-stdlib",
+        "name": "Hare Standard Library",
+        "is_subject": false,
+        "axis_score_bps": 5670,
+        "axis_score": 56.7
+      },
+      {
+        "rank": 8,
+        "id": "go-std-x",
+        "name": "Go Standard Library + golang.org/x",
+        "is_subject": false,
+        "axis_score_bps": 5490,
+        "axis_score": 54.9
+      },
+      {
+        "rank": 9,
+        "id": "odin-core",
+        "name": "Odin core: Library Collection",
+        "is_subject": false,
+        "axis_score_bps": 4950,
+        "axis_score": 49.5
+      },
+      {
+        "rank": 10,
+        "id": "abseil-cpp",
+        "name": "Abseil C++ (absl)",
+        "is_subject": false,
+        "axis_score_bps": 4100,
+        "axis_score": 41.0
+      },
+      {
+        "rank": 11,
+        "id": "ggml-llamacpp-core",
+        "name": "ggml / llama.cpp Core Tensor & Quant Primitives",
+        "is_subject": false,
+        "axis_score_bps": 3460,
+        "axis_score": 34.6
+      }
+    ],
+    "A05": [
+      {
+        "rank": 1,
+        "id": "aikit-alien-libs",
+        "name": "AIKitLLC/alien-libs (18 Pure-Alien Leaf Packages)",
+        "is_subject": true,
+        "axis_score_bps": 7560,
+        "axis_score": 75.6
+      },
+      {
+        "rank": 2,
+        "id": "rust-core-nursery",
+        "name": "Rust core / Rust Nursery (memchr, hashbrown, regex-automata, half)",
+        "is_subject": false,
+        "axis_score_bps": 6840,
+        "axis_score": 68.4
+      },
+      {
+        "rank": 3,
+        "id": "abseil-cpp",
+        "name": "Abseil C++ (absl)",
+        "is_subject": false,
+        "axis_score_bps": 6220,
+        "axis_score": 62.2
+      },
+      {
+        "rank": 4,
+        "id": "go-std-x",
+        "name": "Go Standard Library + golang.org/x",
+        "is_subject": false,
+        "axis_score_bps": 5920,
+        "axis_score": 59.2
+      },
+      {
+        "rank": 5,
+        "id": "janestreet-base-core",
+        "name": "Jane Street Base / Core (OCaml)",
+        "is_subject": false,
+        "axis_score_bps": 5860,
+        "axis_score": 58.6
+      },
+      {
+        "rank": 6,
+        "id": "huggingface-rust-core",
+        "name": "HuggingFace Rust Core Crates (tokenizers, safetensors, candle-kernels)",
+        "is_subject": false,
+        "axis_score_bps": 5820,
+        "axis_score": 58.2
+      },
+      {
+        "rank": 7,
+        "id": "zig-std",
+        "name": "Zig Standard Library (std)",
+        "is_subject": false,
+        "axis_score_bps": 5520,
+        "axis_score": 55.2
+      },
+      {
+        "rank": 8,
+        "id": "moonbit-core",
+        "name": "MoonBit moonbitlang/core",
+        "is_subject": false,
+        "axis_score_bps": 5060,
+        "axis_score": 50.6
+      },
+      {
+        "rank": 9,
+        "id": "ggml-llamacpp-core",
+        "name": "ggml / llama.cpp Core Tensor & Quant Primitives",
+        "is_subject": false,
+        "axis_score_bps": 4640,
+        "axis_score": 46.4
+      },
+      {
+        "rank": 10,
+        "id": "odin-core",
+        "name": "Odin core: Library Collection",
+        "is_subject": false,
+        "axis_score_bps": 4360,
+        "axis_score": 43.6
+      },
+      {
+        "rank": 11,
+        "id": "hare-stdlib",
+        "name": "Hare Standard Library",
+        "is_subject": false,
+        "axis_score_bps": 4330,
+        "axis_score": 43.3
+      }
+    ],
+    "A06": [
+      {
+        "rank": 1,
+        "id": "go-std-x",
+        "name": "Go Standard Library + golang.org/x",
+        "is_subject": false,
+        "axis_score_bps": 8305,
+        "axis_score": 83.05
+      },
+      {
+        "rank": 2,
+        "id": "rust-core-nursery",
+        "name": "Rust core / Rust Nursery (memchr, hashbrown, regex-automata, half)",
+        "is_subject": false,
+        "axis_score_bps": 7930,
+        "axis_score": 79.3
+      },
+      {
+        "rank": 3,
+        "id": "aikit-alien-libs",
+        "name": "AIKitLLC/alien-libs (18 Pure-Alien Leaf Packages)",
+        "is_subject": true,
+        "axis_score_bps": 7780,
+        "axis_score": 77.8
+      },
+      {
+        "rank": 4,
+        "id": "abseil-cpp",
+        "name": "Abseil C++ (absl)",
+        "is_subject": false,
+        "axis_score_bps": 7240,
+        "axis_score": 72.4
+      },
+      {
+        "rank": 5,
+        "id": "huggingface-rust-core",
+        "name": "HuggingFace Rust Core Crates (tokenizers, safetensors, candle-kernels)",
+        "is_subject": false,
+        "axis_score_bps": 7150,
+        "axis_score": 71.5
+      },
+      {
+        "rank": 6,
+        "id": "janestreet-base-core",
+        "name": "Jane Street Base / Core (OCaml)",
+        "is_subject": false,
+        "axis_score_bps": 7000,
+        "axis_score": 70.0
+      },
+      {
+        "rank": 7,
+        "id": "hare-stdlib",
+        "name": "Hare Standard Library",
+        "is_subject": false,
+        "axis_score_bps": 5800,
+        "axis_score": 58.0
+      },
+      {
+        "rank": 8,
+        "id": "zig-std",
+        "name": "Zig Standard Library (std)",
+        "is_subject": false,
+        "axis_score_bps": 5760,
+        "axis_score": 57.6
+      },
+      {
+        "rank": 9,
+        "id": "moonbit-core",
+        "name": "MoonBit moonbitlang/core",
+        "is_subject": false,
+        "axis_score_bps": 5610,
+        "axis_score": 56.1
+      },
+      {
+        "rank": 10,
+        "id": "ggml-llamacpp-core",
+        "name": "ggml / llama.cpp Core Tensor & Quant Primitives",
+        "is_subject": false,
+        "axis_score_bps": 4840,
+        "axis_score": 48.4
+      },
+      {
+        "rank": 11,
+        "id": "odin-core",
+        "name": "Odin core: Library Collection",
+        "is_subject": false,
+        "axis_score_bps": 4600,
+        "axis_score": 46.0
+      }
+    ],
+    "A07": [
+      {
+        "rank": 1,
+        "id": "aikit-alien-libs",
+        "name": "AIKitLLC/alien-libs (18 Pure-Alien Leaf Packages)",
+        "is_subject": true,
+        "axis_score_bps": 9130,
+        "axis_score": 91.3
+      },
+      {
+        "rank": 2,
+        "id": "go-std-x",
+        "name": "Go Standard Library + golang.org/x",
+        "is_subject": false,
+        "axis_score_bps": 6260,
+        "axis_score": 62.6
+      },
+      {
+        "rank": 3,
+        "id": "ggml-llamacpp-core",
+        "name": "ggml / llama.cpp Core Tensor & Quant Primitives",
+        "is_subject": false,
+        "axis_score_bps": 5860,
+        "axis_score": 58.6
+      },
+      {
+        "rank": 4,
+        "id": "abseil-cpp",
+        "name": "Abseil C++ (absl)",
+        "is_subject": false,
+        "axis_score_bps": 5810,
+        "axis_score": 58.1
+      },
+      {
+        "rank": 5,
+        "id": "huggingface-rust-core",
+        "name": "HuggingFace Rust Core Crates (tokenizers, safetensors, candle-kernels)",
+        "is_subject": false,
+        "axis_score_bps": 5070,
+        "axis_score": 50.7
+      },
+      {
+        "rank": 6,
+        "id": "janestreet-base-core",
+        "name": "Jane Street Base / Core (OCaml)",
+        "is_subject": false,
+        "axis_score_bps": 4940,
+        "axis_score": 49.4
+      },
+      {
+        "rank": 7,
+        "id": "rust-core-nursery",
+        "name": "Rust core / Rust Nursery (memchr, hashbrown, regex-automata, half)",
+        "is_subject": false,
+        "axis_score_bps": 4510,
+        "axis_score": 45.1
+      },
+      {
+        "rank": 8,
+        "id": "moonbit-core",
+        "name": "MoonBit moonbitlang/core",
+        "is_subject": false,
+        "axis_score_bps": 4090,
+        "axis_score": 40.9
+      },
+      {
+        "rank": 9,
+        "id": "zig-std",
+        "name": "Zig Standard Library (std)",
+        "is_subject": false,
+        "axis_score_bps": 3610,
+        "axis_score": 36.1
+      },
+      {
+        "rank": 10,
+        "id": "odin-core",
+        "name": "Odin core: Library Collection",
+        "is_subject": false,
+        "axis_score_bps": 3010,
+        "axis_score": 30.1
+      },
+      {
+        "rank": 11,
+        "id": "hare-stdlib",
+        "name": "Hare Standard Library",
+        "is_subject": false,
+        "axis_score_bps": 2810,
+        "axis_score": 28.1
+      }
+    ],
+    "A08": [
+      {
+        "rank": 1,
+        "id": "go-std-x",
+        "name": "Go Standard Library + golang.org/x",
+        "is_subject": false,
+        "axis_score_bps": 8580,
+        "axis_score": 85.8
+      },
+      {
+        "rank": 2,
+        "id": "hare-stdlib",
+        "name": "Hare Standard Library",
+        "is_subject": false,
+        "axis_score_bps": 8480,
+        "axis_score": 84.8
+      },
+      {
+        "rank": 3,
+        "id": "moonbit-core",
+        "name": "MoonBit moonbitlang/core",
+        "is_subject": false,
+        "axis_score_bps": 8400,
+        "axis_score": 84.0
+      },
+      {
+        "rank": 4,
+        "id": "odin-core",
+        "name": "Odin core: Library Collection",
+        "is_subject": false,
+        "axis_score_bps": 8190,
+        "axis_score": 81.9
+      },
+      {
+        "rank": 5,
+        "id": "janestreet-base-core",
+        "name": "Jane Street Base / Core (OCaml)",
+        "is_subject": false,
+        "axis_score_bps": 8060,
+        "axis_score": 80.6
+      },
+      {
+        "rank": 6,
+        "id": "rust-core-nursery",
+        "name": "Rust core / Rust Nursery (memchr, hashbrown, regex-automata, half)",
+        "is_subject": false,
+        "axis_score_bps": 7960,
+        "axis_score": 79.6
+      },
+      {
+        "rank": 7,
+        "id": "zig-std",
+        "name": "Zig Standard Library (std)",
+        "is_subject": false,
+        "axis_score_bps": 7670,
+        "axis_score": 76.7
+      },
+      {
+        "rank": 8,
+        "id": "ggml-llamacpp-core",
+        "name": "ggml / llama.cpp Core Tensor & Quant Primitives",
+        "is_subject": false,
+        "axis_score_bps": 7600,
+        "axis_score": 76.0
+      },
+      {
+        "rank": 9,
+        "id": "aikit-alien-libs",
+        "name": "AIKitLLC/alien-libs (18 Pure-Alien Leaf Packages)",
+        "is_subject": true,
+        "axis_score_bps": 7590,
+        "axis_score": 75.9
+      },
+      {
+        "rank": 10,
+        "id": "huggingface-rust-core",
+        "name": "HuggingFace Rust Core Crates (tokenizers, safetensors, candle-kernels)",
+        "is_subject": false,
+        "axis_score_bps": 6980,
+        "axis_score": 69.8
+      },
+      {
+        "rank": 11,
+        "id": "abseil-cpp",
+        "name": "Abseil C++ (absl)",
+        "is_subject": false,
+        "axis_score_bps": 6750,
+        "axis_score": 67.5
+      }
+    ],
+    "A09": [
+      {
+        "rank": 1,
+        "id": "aikit-alien-libs",
+        "name": "AIKitLLC/alien-libs (18 Pure-Alien Leaf Packages)",
+        "is_subject": true,
+        "axis_score_bps": 7490,
+        "axis_score": 74.9
+      },
+      {
+        "rank": 2,
+        "id": "moonbit-core",
+        "name": "MoonBit moonbitlang/core",
+        "is_subject": false,
+        "axis_score_bps": 6380,
+        "axis_score": 63.8
+      },
+      {
+        "rank": 3,
+        "id": "huggingface-rust-core",
+        "name": "HuggingFace Rust Core Crates (tokenizers, safetensors, candle-kernels)",
+        "is_subject": false,
+        "axis_score_bps": 5840,
+        "axis_score": 58.4
+      },
+      {
+        "rank": 4,
+        "id": "go-std-x",
+        "name": "Go Standard Library + golang.org/x",
+        "is_subject": false,
+        "axis_score_bps": 5465,
+        "axis_score": 54.65
+      },
+      {
+        "rank": 5,
+        "id": "rust-core-nursery",
+        "name": "Rust core / Rust Nursery (memchr, hashbrown, regex-automata, half)",
+        "is_subject": false,
+        "axis_score_bps": 4705,
+        "axis_score": 47.05
+      },
+      {
+        "rank": 6,
+        "id": "ggml-llamacpp-core",
+        "name": "ggml / llama.cpp Core Tensor & Quant Primitives",
+        "is_subject": false,
+        "axis_score_bps": 4390,
+        "axis_score": 43.9
+      },
+      {
+        "rank": 7,
+        "id": "abseil-cpp",
+        "name": "Abseil C++ (absl)",
+        "is_subject": false,
+        "axis_score_bps": 4180,
+        "axis_score": 41.8
+      },
+      {
+        "rank": 8,
+        "id": "zig-std",
+        "name": "Zig Standard Library (std)",
+        "is_subject": false,
+        "axis_score_bps": 3600,
+        "axis_score": 36.0
+      },
+      {
+        "rank": 9,
+        "id": "janestreet-base-core",
+        "name": "Jane Street Base / Core (OCaml)",
+        "is_subject": false,
+        "axis_score_bps": 3480,
+        "axis_score": 34.8
+      },
+      {
+        "rank": 10,
+        "id": "odin-core",
+        "name": "Odin core: Library Collection",
+        "is_subject": false,
+        "axis_score_bps": 2830,
+        "axis_score": 28.3
+      },
+      {
+        "rank": 11,
+        "id": "hare-stdlib",
+        "name": "Hare Standard Library",
+        "is_subject": false,
+        "axis_score_bps": 2450,
+        "axis_score": 24.5
+      }
+    ],
+    "A10": [
+      {
+        "rank": 1,
+        "id": "aikit-alien-libs",
+        "name": "AIKitLLC/alien-libs (18 Pure-Alien Leaf Packages)",
+        "is_subject": true,
+        "axis_score_bps": 9140,
+        "axis_score": 91.4
+      },
+      {
+        "rank": 2,
+        "id": "huggingface-rust-core",
+        "name": "HuggingFace Rust Core Crates (tokenizers, safetensors, candle-kernels)",
+        "is_subject": false,
+        "axis_score_bps": 7520,
+        "axis_score": 75.2
+      },
+      {
+        "rank": 3,
+        "id": "rust-core-nursery",
+        "name": "Rust core / Rust Nursery (memchr, hashbrown, regex-automata, half)",
+        "is_subject": false,
+        "axis_score_bps": 7250,
+        "axis_score": 72.5
+      },
+      {
+        "rank": 4,
+        "id": "go-std-x",
+        "name": "Go Standard Library + golang.org/x",
+        "is_subject": false,
+        "axis_score_bps": 7240,
+        "axis_score": 72.4
+      },
+      {
+        "rank": 5,
+        "id": "janestreet-base-core",
+        "name": "Jane Street Base / Core (OCaml)",
+        "is_subject": false,
+        "axis_score_bps": 7230,
+        "axis_score": 72.3
+      },
+      {
+        "rank": 6,
+        "id": "abseil-cpp",
+        "name": "Abseil C++ (absl)",
+        "is_subject": false,
+        "axis_score_bps": 6930,
+        "axis_score": 69.3
+      },
+      {
+        "rank": 7,
+        "id": "hare-stdlib",
+        "name": "Hare Standard Library",
+        "is_subject": false,
+        "axis_score_bps": 6860,
+        "axis_score": 68.6
+      },
+      {
+        "rank": 8,
+        "id": "zig-std",
+        "name": "Zig Standard Library (std)",
+        "is_subject": false,
+        "axis_score_bps": 6710,
+        "axis_score": 67.1
+      },
+      {
+        "rank": 9,
+        "id": "moonbit-core",
+        "name": "MoonBit moonbitlang/core",
+        "is_subject": false,
+        "axis_score_bps": 6430,
+        "axis_score": 64.3
+      },
+      {
+        "rank": 10,
+        "id": "ggml-llamacpp-core",
+        "name": "ggml / llama.cpp Core Tensor & Quant Primitives",
+        "is_subject": false,
+        "axis_score_bps": 6190,
+        "axis_score": 61.9
+      },
+      {
+        "rank": 11,
+        "id": "odin-core",
+        "name": "Odin core: Library Collection",
+        "is_subject": false,
+        "axis_score_bps": 6060,
+        "axis_score": 60.6
+      }
+    ]
+  },
+  "gap_analysis": {
+    "subject_id": "aikit-alien-libs",
+    "subject_overall_rank": 2,
+    "subject_total_score": 74.73,
+    "subject_total_bps": 7473,
+    "leader_id": "rust-core-nursery",
+    "leader_name": "Rust core / Rust Nursery (memchr, hashbrown, regex-automata, half)",
+    "leader_total_score": 77.33,
+    "delta_vs_leader_bps": -260,
+    "axes_won_count": 5,
+    "axes_lost_count": 5,
+    "axis_gaps": [
+      {
+        "axis_id": "A01",
+        "axis_name": "Raw Execution Speed & Vectorized Throughput",
+        "weight_bps": 1500,
+        "subject_rank": 11,
+        "subject_score": 48.3,
+        "best_competitor_id": "ggml-llamacpp-core",
+        "best_competitor_name": "ggml / llama.cpp Core Tensor & Quant Primitives",
+        "best_competitor_score": 95.15,
+        "competitor_median": 87.03,
+        "delta_vs_best": -46.85,
+        "delta_vs_median": -38.73,
+        "status": "loss"
+      },
+      {
+        "axis_id": "A02",
+        "axis_name": "Memory Footprint, Peak RSS & Constrained-Heap Survival",
+        "weight_bps": 1500,
+        "subject_rank": 8,
+        "subject_score": 65.2,
+        "best_competitor_id": "zig-std",
+        "best_competitor_name": "Zig Standard Library (std)",
+        "best_competitor_score": 94.2,
+        "competitor_median": 84.0,
+        "delta_vs_best": -29.0,
+        "delta_vs_median": -18.8,
+        "status": "loss"
+      },
+      {
+        "axis_id": "A03",
+        "axis_name": "Algorithmic Scaling, Bounded Fuel & Worst-Case Guarantees",
+        "weight_bps": 1000,
+        "subject_rank": 2,
+        "subject_score": 85.1,
+        "best_competitor_id": "rust-core-nursery",
+        "best_competitor_name": "Rust core / Rust Nursery (memchr, hashbrown, regex-automata, half)",
+        "best_competitor_score": 87.3,
+        "competitor_median": 78.7,
+        "delta_vs_best": -2.2,
+        "delta_vs_median": 6.4,
+        "status": "loss"
+      },
+      {
+        "axis_id": "A04",
+        "axis_name": "Compile-Time Effect Purity & Capability Isolation (--caps none)",
+        "weight_bps": 1000,
+        "subject_rank": 1,
+        "subject_score": 90.0,
+        "best_competitor_id": "rust-core-nursery",
+        "best_competitor_name": "Rust core / Rust Nursery (memchr, hashbrown, regex-automata, half)",
+        "best_competitor_score": 76.3,
+        "competitor_median": 58.45,
+        "delta_vs_best": 13.7,
+        "delta_vs_median": 31.55,
+        "status": "win"
+      },
+      {
+        "axis_id": "A05",
+        "axis_name": "Deterministic Mutation Testing (alien-pit) & Formal/Fuzz Rigor",
+        "weight_bps": 1200,
+        "subject_rank": 1,
+        "subject_score": 75.6,
+        "best_competitor_id": "rust-core-nursery",
+        "best_competitor_name": "Rust core / Rust Nursery (memchr, hashbrown, regex-automata, half)",
+        "best_competitor_score": 68.4,
+        "competitor_median": 56.7,
+        "delta_vs_best": 7.2,
+        "delta_vs_median": 18.9,
+        "status": "win"
+      },
+      {
+        "axis_id": "A06",
+        "axis_name": "SemVer Governance, Content-Hash Pinning & ABI Stability",
+        "weight_bps": 1000,
+        "subject_rank": 3,
+        "subject_score": 77.8,
+        "best_competitor_id": "go-std-x",
+        "best_competitor_name": "Go Standard Library + golang.org/x",
+        "best_competitor_score": 83.05,
+        "competitor_median": 64.0,
+        "delta_vs_best": -5.25,
+        "delta_vs_median": 13.8,
+        "status": "loss"
+      },
+      {
+        "axis_id": "A07",
+        "axis_name": "Per-Version Vitals Telemetry & Regression Hard-Gates",
+        "weight_bps": 800,
+        "subject_rank": 1,
+        "subject_score": 91.3,
+        "best_competitor_id": "go-std-x",
+        "best_competitor_name": "Go Standard Library + golang.org/x",
+        "best_competitor_score": 62.6,
+        "competitor_median": 47.25,
+        "delta_vs_best": 28.7,
+        "delta_vs_median": 44.05,
+        "status": "win"
+      },
+      {
+        "axis_id": "A08",
+        "axis_name": "Leaf Granularity, Zero-Bloat Packaging & Build Speed",
+        "weight_bps": 700,
+        "subject_rank": 9,
+        "subject_score": 75.9,
+        "best_competitor_id": "go-std-x",
+        "best_competitor_name": "Go Standard Library + golang.org/x",
+        "best_competitor_score": 85.8,
+        "competitor_median": 80.1,
+        "delta_vs_best": -9.9,
+        "delta_vs_median": -4.2,
+        "status": "loss"
+      },
+      {
+        "axis_id": "A09",
+        "axis_name": "Agentic DX, MCP Registry & Multi-ADE Discoverability",
+        "weight_bps": 700,
+        "subject_rank": 1,
+        "subject_score": 74.9,
+        "best_competitor_id": "moonbit-core",
+        "best_competitor_name": "MoonBit moonbitlang/core",
+        "best_competitor_score": 63.8,
+        "competitor_median": 42.85,
+        "delta_vs_best": 11.1,
+        "delta_vs_median": 32.05,
+        "status": "win"
+      },
+      {
+        "axis_id": "A10",
+        "axis_name": "Core Principles Alignment (AIKitLLC/lumilink-be#8033)",
+        "weight_bps": 600,
+        "subject_rank": 1,
+        "subject_score": 91.4,
+        "best_competitor_id": "huggingface-rust-core",
+        "best_competitor_name": "HuggingFace Rust Core Crates (tokenizers, safetensors, candle-kernels)",
+        "best_competitor_score": 75.2,
+        "competitor_median": 68.95,
+        "delta_vs_best": 16.2,
+        "delta_vs_median": 22.45,
+        "status": "win"
+      }
+    ]
+  },
+  "per_library_redteam_targets": {
+    "coreprinciples": {
+      "closest_competitor_suite": "Jane Street Base / Core + Rust core",
+      "closest_competitor_lib": "Jane Street Base.Or_error / Cedar Policy Core",
+      "redteam_axes_lost": [
+        "A01 (no SIMD string scan)",
+        "A02 (1.8 MiB GC floor vs <150 KiB no_std)"
+      ],
+      "honest_gap": "Pure integer/string #8033 SKY/WHY/ICE gate is unique, but string envelope builders allocate transient strings vs zero-copy static slices in Rust/Zig.",
+      "next_version_target": "v0.1.1+: Zero-allocation static slice MCP envelope builder; keep alien-pit >= 9800 bps & peak RSS <= 2048 KiB."
+    },
+    "cropdiff": {
+      "closest_competitor_suite": "Odin core: + Rust Nursery",
+      "closest_competitor_lib": "Rust imageproc / SIMD pixel-diff & Odin core:image",
+      "redteam_axes_lost": [
+        "A01 (scalar pixel diff vs AVX2/NEON 32-byte SIMD SAD)"
+      ],
+      "honest_gap": "Scalar 5-crop region diff is deterministic (--caps none), but 8x-16x slower on 4K frame buffers than NEON/AVX2 SIMD sum-of-absolute-differences.",
+      "next_version_target": "v0.1.1+: Pack 4x RGBA8 pixels per 64-bit SWAR word to cut scalar loop ops 4x; maintain --gc-size 65536 & PIT >= 9700 bps."
+    },
+    "flowmatch": {
+      "closest_competitor_suite": "HuggingFace Rust Core + ggml / llama.cpp",
+      "closest_competitor_lib": "HuggingFace diffusers-rs / candle Euler & flow-matching schedulers",
+      "redteam_axes_lost": [
+        "A01 (scalar f64/Q16.16 schedule vs vectorized FP16/BF16 batch)",
+        "A05_S3 (no formal error-bound proof vs analytic ODE)"
+      ],
+      "honest_gap": "Clean zero-dep schedule math, but lacks batched SIMD timestep tensor fusion and hardware BF16 schedule tables used in candle/ggml.",
+      "next_version_target": "v0.1.2: Precomputed fixed-stride schedule table without per-step reallocation; sub-50ns/step p50 & PIT >= 9400 bps."
+    },
+    "hybridbridge": {
+      "closest_competitor_suite": "Go Standard Library + golang.org/x & Rust Nursery",
+      "closest_competitor_lib": "Go crypto/sha256 + net/http SSRF filter / Rust sha2",
+      "redteam_axes_lost": [
+        "A01 (scalar SHA-256 vs ARMv8 SHA2 hardware crypto instructions)",
+        "A05_S3 (no OSS-Fuzz million-URL corpus)"
+      ],
+      "honest_gap": "Fail-closed SHA-256 + MIME-magic + SSRF verifier is great for #8033 Layer-3 security, but scalar SHA-256 lacks ARMv8 crypto intrinsics (10x+ slower on multi-MB assets) and lacks OSS-Fuzz URL parser fuzzing.",
+      "next_version_target": "v0.1.1+: Unrolled 64-round `!vec` word schedule + adversarial IPv6-mapped-IPv4/octal SSRF fuzz corpus; PIT >= 9600 bps."
+    },
+    "isodiorama": {
+      "closest_competitor_suite": "Odin core: Library Collection",
+      "closest_competitor_lib": "Odin core:math/linalg (SIMD mat4/ray-AABB)",
+      "redteam_axes_lost": [
+        "A01 (scalar Q16.16/f64 ray-AABB vs 4-wide NEON/SSE slab test)"
+      ],
+      "honest_gap": "Deterministic 2-wall cutaway & ray-AABB picking (--caps none), but tests one AABB at a time instead of 4-wide SOA SIMD slab intersection.",
+      "next_version_target": "v0.1.1+: SOA flat vector AABB batch culler avoiding per-box struct allocation; <20 ns/box & PIT >= 9600 bps."
+    },
+    "libvitals": {
+      "closest_competitor_suite": "Rust Nursery + Go Standard Library",
+      "closest_competitor_lib": "cargo-semver-checks + Go sweet/benchstat",
+      "redteam_axes_lost": [
+        "A06_S3 (source-hash gate only; does not parse AST/ABI signatures yet)",
+        "A07 (single-arch baseline vs multi-OS CI matrix)"
+      ],
+      "honest_gap": "libvitals uniquely unifies source-hash SemVer drift blocking, sha256 pin validation, and speed/RSS/GC/PIT SLA grading in --caps none, but checks file SHA-256 rather than AST public-signature breaking changes like cargo-semver-checks.",
+      "next_version_target": "v0.2.0: Add exported-symbol signature hash check (distinguishing patch vs minor/major bump requirements) & multi-arch vitals baselines; PIT >= 9400 bps."
+    },
+    "membudget": {
+      "closest_competitor_suite": "ggml / llama.cpp + HuggingFace Rust Core",
+      "closest_competitor_lib": "llama.cpp ggml_backend_sched_reserve / HF accelerate memory estimator",
+      "redteam_axes_lost": [
+        "A08_S3 (models uniform KV/weights only vs MoE, GQA, paged KV-cache & FlashAttention scratch)"
+      ],
+      "honest_gap": "Overflow-safe integer roofline & unified-memory estimator (--caps none), but lacks MoE active-expert routing, GQA KV compression, and Metal/CUDA page-table fragmentation models.",
+      "next_version_target": "v0.1.2: Add GQA/MLA KV-cache & quantization block-overhead (Q4_K/Q8_0) estimators with strict i64 overflow guards; PIT >= 9500 bps."
+    },
+    "pose14": {
+      "closest_competitor_suite": "Odin core: + Abseil/C++ Game Math",
+      "closest_competitor_lib": "Odin core:math/linalg + ozz-animation SOA 2-bone IK",
+      "redteam_axes_lost": [
+        "A01 (scalar trig/sqrt vs NEON rsqrt & SOA dual-quaternion batching)"
+      ],
+      "honest_gap": "Clean physics-constrained 14-bone analytic 2-bone IK (--caps none), but scalar per-skeleton evaluation trails ozz-animation SIMD SOA batching for 1,000+ crowds.",
+      "next_version_target": "v0.1.1+: Flat `!vec` joint buffer reuse across frames (0 heap allocs/tick) & <200 ns/solve; PIT >= 9700 bps."
+    },
+    "redact": {
+      "closest_competitor_suite": "Rust core / Rust Nursery",
+      "closest_competitor_lib": "Rust regex-automata + aho-corasick (BurntSushi)",
+      "redteam_axes_lost": [
+        "A01 (scalar byte scanner vs Teddy SIMD multi-pattern prefilter in aho-corasick)",
+        "A05_S3 (no million-input fuzz corpus)"
+      ],
+      "honest_gap": "Zero-dependency credential/PII masker (--caps none), but scalar character scanning is ~5x-15x slower on multi-MB logs than BurntSushi's Teddy SIMD prefilter in aho-corasick.",
+      "next_version_target": "v0.1.2: 64-bit SWAR fast-skip word scan for '@', ':', and prefix bytes before token classification; <15 ns/byte & PIT >= 9300 bps."
+    },
+    "regcheck": {
+      "closest_competitor_suite": "Rust Nursery + Zig Standard Library",
+      "closest_competitor_lib": "Cargo manifest/lock validator + Zig build.zig.zon checker",
+      "redteam_axes_lost": [
+        "A06_S3 (flat 64-package cap & no transitive DAG resolution)"
+      ],
+      "honest_gap": "Deterministic fail-closed leaf registry & ABI half-open range validator (PIT >9500 bps), bounded to 64 flat leaves with no diamond/transitive dependency solver (intentional for pure leaves, limiting for larger apps).",
+      "next_version_target": "v0.1.1+: Support source_sha256 + pin_spec cross-validation up to 256 leaves in O(N log N) without O(N^2) duplicate scan; PIT >= 9600 bps."
+    },
+    "rope": {
+      "closest_competitor_suite": "ggml / llama.cpp + HuggingFace candle-kernels",
+      "closest_competitor_lib": "ggml_rope_ext (NEON/AVX-512/Metal fused RoPE) & candle rotary_emb",
+      "redteam_axes_lost": [
+        "A01 (precomputed scalar sin/cos tables vs fused SIMD/GPU rotary kernel & YaRN/NTK-by-parts FP16)"
+      ],
+      "honest_gap": "Clean deterministic 1D/2D RoPE table builder (--caps none), but lacks fused in-place SIMD query/key rotation and YaRN/LongRoPE scaling factors used in production LLM runtimes.",
+      "next_version_target": "v0.1.2: Add YaRN / NTK-aware frequency scaling + pre-sized `!vec` flat table generation with 0 intermediate list consing; PIT >= 9300 bps."
+    },
+    "safetensors": {
+      "closest_competitor_suite": "HuggingFace Rust Core Crates",
+      "closest_competitor_lib": "huggingface/safetensors (Rust reference crate)",
+      "redteam_axes_lost": [
+        "A01 & A02 (buffer copy/software float decode vs OS mmap zero-copy + hardware F16/BF16/F8)",
+        "A05_S3 (no OSS-Fuzz corpus)"
+      ],
+      "honest_gap": "Pure `--caps none` index reader & float decoder cannot `mmap` files directly (by purity design) and decodes FP16/BF16 in software, losing heavily on multi-GB throughput vs HuggingFace's Rust `mmap` + hardware float casts.",
+      "next_version_target": "v0.1.2: Zero-copy byte-offset span descriptors (so I/O caller can mmap while pure leaf validates header holes/overlaps in 1 pass) + adversarial header fuzz corpus; PIT >= 9300 bps."
+    },
+    "springpolicy": {
+      "closest_competitor_suite": "Odin core: + Jane Street Base",
+      "closest_competitor_lib": "Rive / Flutter physics spring simulation & Odin core:math",
+      "redteam_axes_lost": [
+        "A01 (fixed 16-keyframe Q16.16 budget vs vectorized multi-property curve solver)"
+      ],
+      "honest_gap": "Tiny byte-budget 16-keyframe damped spring compiler is ultra-predictable (--caps none), but fixed 16-keyframe cap and scalar evaluation limit complex multi-track UI timelines.",
+      "next_version_target": "v0.1.1+: Analytic closed-form critically/under-damped step with 0 heap allocations & <30 ns/eval; PIT >= 9600 bps."
+    },
+    "statemachine": {
+      "closest_competitor_suite": "Jane Street Base / Core + Rust Nursery",
+      "closest_competitor_lib": "Rive C++ StateMachinecore / Rust smlang compile-time FSM",
+      "redteam_axes_lost": [
+        "A01 (table scan transitions vs compile-time jump-table codegen in Rust macros)"
+      ],
+      "honest_gap": "Deterministic byte-budget reactive state machine with bounded transition fuel (--caps none), slightly slower than Rust proc-macro FSMs that compile transitions directly to CPU jump tables.",
+      "next_version_target": "v0.1.1+: O(1) flat state-offset transition index table; <25 ns/transition under --gc-size 65536 & PIT >= 9600 bps."
+    },
+    "temporalflicker": {
+      "closest_competitor_suite": "Abseil C++ / Video QA Kernels + Odin core:",
+      "closest_competitor_lib": "libvmaf / FFmpeg SIMD block-motion & temporal luma filter",
+      "redteam_axes_lost": [
+        "A01 (scalar block-motion SAD vs AVX2/NEON 16x16 macroblock SAD intrinsics)"
+      ],
+      "honest_gap": "Deterministic 16-frame luma flicker & block-motion stability gate (--caps none) with 0 external C deps, but 10x-20x slower on HD video frames than FFmpeg/libvmaf SIMD assembly.",
+      "next_version_target": "v0.1.1+: 8-pixel SWAR luma packing & sliding-window ring accumulator; keep peak RSS <= 2048 KiB & PIT >= 9600 bps."
+    },
+    "tilelod": {
+      "closest_competitor_suite": "Odin core: + Zig Standard Library",
+      "closest_competitor_lib": "Zig / Odin custom arena spatial quadtree & frame-budget tile scheduler",
+      "redteam_axes_lost": [
+        "A02 (GC runtime floor vs Zig FixedBufferAllocator zero-heap quadtree)"
+      ],
+      "honest_gap": "Deterministic 2-tier Draft/Final Tile-LOD frame scheduler (--caps none), carrying Alien's ~1.8 MiB runtime RSS floor vs <100 KiB in a Zig FixedBufferAllocator tile engine.",
+      "next_version_target": "v0.1.1+: Pre-allocated `!vec` priority bucket ring eliminating per-frame list sorting; <50 ns/tile & PIT >= 9600 bps."
+    },
+    "tokenizer": {
+      "closest_competitor_suite": "HuggingFace Rust Core Crates",
+      "closest_competitor_lib": "huggingface/tokenizers (Rust + Rayon + Aho-Corasick) & tiktoken",
+      "redteam_axes_lost": [
+        "A01 (scalar BPE merge/vocab lookup vs tiktoken/HF hash-indexed priority heap + Rayon SIMD)",
+        "A03 (quadratic worst-case on long unsplit segments without min-heap)"
+      ],
+      "honest_gap": "Biggest raw-throughput gap in alien-libs: pure `--caps none` `tokenizer.json` reader & BPE codec has zero C/Rust FFI bloat, but trails `tiktoken` and `huggingface/tokenizers` by >20x on MB/s throughput and lacks full Unicode NFKC/regex pre-tokenizers.",
+      "next_version_target": "v0.1.2: Open-addressed flat `!vec` pair-rank hash table + indexed doubly-linked merge buffer for O(N log N) BPE merges; >=3x speedup & PIT >= 9200 bps."
+    },
+    "weightedaxes": {
+      "closest_competitor_suite": "Jane Street Base / Core + MoonBit core",
+      "closest_competitor_lib": "Jane Street Base fixed-point/array math & Rust ndarray/nalgebra",
+      "redteam_axes_lost": [
+        "A03 (O(N^2) insertion sort & fixed 30-axis shape vs arbitrary-N O(N log N) SIMD dot-product)"
+      ],
+      "honest_gap": "Exact 10,000-bps fixed-point 30-axis + #8033 ICE scorer with NaN/Inf rejection (--caps none, PIT >9500 bps), constrained to fixed 5x6=30 vector shape and O(N^2) insertion sort for ranking.",
+      "next_version_target": "v0.1.1+: Generalize to arbitrary K-axis x M-subcriteria shapes with O(N log N) merge/heapsort while preserving exact 30-axis fast path; PIT >= 9600 bps."
+    }
+  },
+  "entries": [
+    {
+      "overall_rank": 1,
+      "id": "rust-core-nursery",
+      "name": "Rust core / Rust Nursery (memchr, hashbrown, regex-automata, half)",
+      "ecosystem": "Rust (#![no_std] Core & Nursery Crates)",
+      "license": "MIT / Apache-2.0",
+      "is_subject": false,
+      "url": "https://github.com/rust-lang/rust",
+      "total_score_bps": 7733,
+      "total_score": 77.33,
+      "delta_vs_top_bps": 0,
+      "axes": {
+        "A01": {
+          "axis_id": "A01",
+          "axis_name": "Raw Execution Speed & Vectorized Throughput",
+          "weight_bps": 1500,
+          "axis_score_bps": 9465,
+          "axis_score": 94.65,
+          "sub_scores": {
+            "A01_S1": 95,
+            "A01_S2": 94,
+            "A01_S3": 95
+          },
+          "evidence": "Hand-tuned AVX2/AVX-512/NEON SIMD in memchr & SwissTable hashbrown, hardware f16/bf16 in half, LLVM -O3 zero-cost generics.",
+          "rank": 2
+        },
+        "A02": {
+          "axis_id": "A02",
+          "axis_name": "Memory Footprint, Peak RSS & Constrained-Heap Survival",
+          "weight_bps": 1500,
+          "axis_score_bps": 9205,
+          "axis_score": 92.05,
+          "sub_scores": {
+            "A02_S1": 95,
+            "A02_S2": 93,
+            "A02_S3": 86
+          },
+          "evidence": "True #![no_std] zero-GC static binaries (<100 KiB RSS), custom Allocator trait support, and fallible try_reserve OOM APIs.",
+          "rank": 2
+        },
+        "A03": {
+          "axis_id": "A03",
+          "axis_name": "Algorithmic Scaling, Bounded Fuel & Worst-Case Guarantees",
+          "weight_bps": 1000,
+          "axis_score_bps": 8730,
+          "axis_score": 87.3,
+          "sub_scores": {
+            "A03_S1": 94,
+            "A03_S2": 82,
+            "A03_S3": 84
+          },
+          "evidence": "regex-automata guarantees worst-case O(m*n) linear time with explicit DFA byte budgets; memchr uses Two-Way linear string search.",
+          "rank": 1
+        },
+        "A04": {
+          "axis_id": "A04",
+          "axis_name": "Compile-Time Effect Purity & Capability Isolation (--caps none)",
+          "weight_bps": 1000,
+          "axis_score_bps": 7630,
+          "axis_score": 76.3,
+          "sub_scores": {
+            "A04_S1": 56,
+            "A04_S2": 94,
+            "A04_S3": 84
+          },
+          "evidence": "#1 ownership/borrow-checker safety and #![no_std] OS isolation, but lacks compiler-enforced --caps none blocking ambient unsafe/FFI in crates.",
+          "rank": 2
+        },
+        "A05": {
+          "axis_id": "A05",
+          "axis_name": "Deterministic Mutation Testing (alien-pit) & Formal/Fuzz Rigor",
+          "weight_bps": 1200,
+          "axis_score_bps": 6840,
+          "axis_score": 68.4,
+          "sub_scores": {
+            "A05_S1": 34,
+            "A05_S2": 88,
+            "A05_S3": 96
+          },
+          "evidence": "cargo-mutants is optional (not enforced >=9000 bps repo-wide), but Miri, Kani proofs, and OSS-Fuzz million-corpus fuzzing are gold-standard.",
+          "rank": 2
+        },
+        "A06": {
+          "axis_id": "A06",
+          "axis_name": "SemVer Governance, Content-Hash Pinning & ABI Stability",
+          "weight_bps": 1000,
+          "axis_score_bps": 7930,
+          "axis_score": 79.3,
+          "sub_scores": {
+            "A06_S1": 62,
+            "A06_S2": 90,
+            "A06_S3": 92
+          },
+          "evidence": "Cargo.lock SHA-256 checksums, cargo-semver-checks, and Rust 1.0+ decade stability; local edits don't fail-close without bump by default and repr(Rust) ABI is unstable.",
+          "rank": 2
+        },
+        "A07": {
+          "axis_id": "A07",
+          "axis_name": "Per-Version Vitals Telemetry & Regression Hard-Gates",
+          "weight_bps": 800,
+          "axis_score_bps": 4510,
+          "axis_score": 45.1,
+          "sub_scores": {
+            "A07_S1": 48,
+            "A07_S2": 44,
+            "A07_S3": 42
+          },
+          "evidence": "Criterion benchmarks per crate, but no unified repo-wide per-version RSS + GC + PIT vitals ledger or hard 10%-regression build blocker.",
+          "rank": 7
+        },
+        "A08": {
+          "axis_id": "A08",
+          "axis_name": "Leaf Granularity, Zero-Bloat Packaging & Build Speed",
+          "weight_bps": 700,
+          "axis_score_bps": 7960,
+          "axis_score": 79.6,
+          "sub_scores": {
+            "A08_S1": 86,
+            "A08_S2": 62,
+            "A08_S3": 94
+          },
+          "evidence": "Clean standalone #![no_std] micro-crates with massive primitive breadth; penalized for slower rustc/LLVM incremental compile times.",
+          "rank": 6
+        },
+        "A09": {
+          "axis_id": "A09",
+          "axis_name": "Agentic DX, MCP Registry & Multi-ADE Discoverability",
+          "weight_bps": 700,
+          "axis_score_bps": 4705,
+          "axis_score": 47.05,
+          "sub_scores": {
+            "A09_S1": 32,
+            "A09_S2": 30,
+            "A09_S3": 95
+          },
+          "evidence": "Top frontier-LLM syntax mastery, cargo, and rust-analyzer LSP (95), but ships zero first-party MCP server, multi-ADE configs, or SKILL.md.",
+          "rank": 5
+        },
+        "A10": {
+          "axis_id": "A10",
+          "axis_name": "Core Principles Alignment (AIKitLLC/lumilink-be#8033)",
+          "weight_bps": 600,
+          "axis_score_bps": 7250,
+          "axis_score": 72.5,
+          "sub_scores": {
+            "A10_S1": 54,
+            "A10_S2": 84,
+            "A10_S3": 86
+          },
+          "evidence": "Exemplary BurntSushi benchmark honesty and memory-safe untrusted-input handling, without native #8033 WHY/ICE/MCP governance.",
+          "rank": 3
+        }
+      }
+    },
+    {
+      "overall_rank": 2,
+      "id": "aikit-alien-libs",
+      "name": "AIKitLLC/alien-libs (18 Pure-Alien Leaf Packages)",
+      "ecosystem": "Pure Alien (--strict-types --caps none)",
+      "license": "MIT / Apache-2.0",
+      "is_subject": true,
+      "url": "https://github.com/AIKitLLC/alien-libs",
+      "total_score_bps": 7473,
+      "total_score": 74.73,
+      "delta_vs_top_bps": -260,
+      "axes": {
+        "A01": {
+          "axis_id": "A01",
+          "axis_name": "Raw Execution Speed & Vectorized Throughput",
+          "weight_bps": 1500,
+          "axis_score_bps": 4830,
+          "axis_score": 48.3,
+          "sub_scores": {
+            "A01_S1": 18,
+            "A01_S2": 76,
+            "A01_S3": 58
+          },
+          "evidence": "BRUTAL RED-TEAM (#11/11 DEAD LAST on A01): Zero SIMD/NEON/AVX-512 intrinsics anywhere in alien-libs; software Q16.16 fixed-point & software float decode vs hardware FP16/BF16; zero multi-core parallelism.",
+          "rank": 11
+        },
+        "A02": {
+          "axis_id": "A02",
+          "axis_name": "Memory Footprint, Peak RSS & Constrained-Heap Survival",
+          "weight_bps": 1500,
+          "axis_score_bps": 6520,
+          "axis_score": 65.2,
+          "sub_scores": {
+            "A02_S1": 46,
+            "A02_S2": 68,
+            "A02_S3": 92
+          },
+          "evidence": "BRUTAL RED-TEAM (#8/11 on A02): Mandatory Alien tracing-GC runtime imposes ~1.7-2.1 MiB baseline RSS (~15x heavier than Rust/Zig/Hare no_std <150 KiB); redeemed by !vec in-place uniqueness and 18/18 verified --gc-size 65536 survival.",
+          "rank": 8
+        },
+        "A03": {
+          "axis_id": "A03",
+          "axis_name": "Algorithmic Scaling, Bounded Fuel & Worst-Case Guarantees",
+          "weight_bps": 1000,
+          "axis_score_bps": 8510,
+          "axis_score": 85.1,
+          "sub_scores": {
+            "A03_S1": 82,
+            "A03_S2": 88,
+            "A03_S3": 86
+          },
+          "evidence": "Strong 3-size (N_small/N_med/N_large) empirical scaling gates in libvitals, byte-budget ceilings (springpolicy/statemachine/tilelod), and membudget overflow guards; deducted for O(N^2) insertion sort in weightedaxes and unindexed BPE merge scan in tokenizer.",
+          "rank": 2
+        },
+        "A04": {
+          "axis_id": "A04",
+          "axis_name": "Compile-Time Effect Purity & Capability Isolation (--caps none)",
+          "weight_bps": 1000,
+          "axis_score_bps": 9000,
+          "axis_score": 90.0,
+          "sub_scores": {
+            "A04_S1": 94,
+            "A04_S2": 84,
+            "A04_S3": 92
+          },
+          "evidence": "Crown jewel (#1/11): 18/18 packages compile standalone under compiler-enforced --caps none (zero ambient IO/FS/net/clock/RNG) with linear !vec uniqueness and bit-for-bit determinism; minor deduction for pre-1.0 compiler maturity.",
+          "rank": 1
+        },
+        "A05": {
+          "axis_id": "A05",
+          "axis_name": "Deterministic Mutation Testing (alien-pit) & Formal/Fuzz Rigor",
+          "weight_bps": 1200,
+          "axis_score_bps": 7560,
+          "axis_score": 75.6,
+          "sub_scores": {
+            "A05_S1": 94,
+            "A05_S2": 90,
+            "A05_S3": 26
+          },
+          "evidence": "18/18 (100%) packages enforced at alien-pit >= 9000 bps with 0 unviable mutants and zero-LLM-judge NaN/SSRF/header tests; BRUTALLY penalized (26/100 on S3) for zero libFuzzer/OSS-Fuzz million-corpus history and zero Miri/ASan/Kani CI.",
+          "rank": 1
+        },
+        "A06": {
+          "axis_id": "A06",
+          "axis_name": "SemVer Governance, Content-Hash Pinning & ABI Stability",
+          "weight_bps": 1000,
+          "axis_score_bps": 7780,
+          "axis_score": 77.8,
+          "sub_scores": {
+            "A06_S1": 92,
+            "A06_S2": 90,
+            "A06_S3": 38
+          },
+          "evidence": "libvitals fail-closed BLOCK_HASH_DRIFT_WITHOUT_BUMP fixes manifest-only hashing and pins pkg@ver#sha256:..., BRUTALLY penalized (38/100 on S3) for pre-1.0 Alien 0.1.x ABI window and unreleased alien-deps tool.",
+          "rank": 3
+        },
+        "A07": {
+          "axis_id": "A07",
+          "axis_name": "Per-Version Vitals Telemetry & Regression Hard-Gates",
+          "weight_bps": 800,
+          "axis_score_bps": 9130,
+          "axis_score": 91.3,
+          "sub_scores": {
+            "A07_S1": 92,
+            "A07_S2": 90,
+            "A07_S3": 92
+          },
+          "evidence": "#1/11: Unified vitals_ledger.json (speed + scaling + OS peak RSS + 64KiB GC + PIT bps), make check-vitals >1000 bps regression hard-gate, and 18/18 dedicated per-library GitHub Vitals Issues; minor deduction for single-arch macOS arm64 baseline.",
+          "rank": 1
+        },
+        "A08": {
+          "axis_id": "A08",
+          "axis_name": "Leaf Granularity, Zero-Bloat Packaging & Build Speed",
+          "weight_bps": 700,
+          "axis_score_bps": 7590,
+          "axis_score": 75.9,
+          "sub_scores": {
+            "A08_S1": 95,
+            "A08_S2": 84,
+            "A08_S3": 34
+          },
+          "evidence": "True zero-coupling leaves (every package copied to mktemp -d with ! grep '(import ' passes alone) and fast native builds; BRUTALLY penalized (34/100 on S3) for tiny 18-package scope missing hash maps, Unicode, crypto, HTTP, compression, and BLAS.",
+          "rank": 9
+        },
+        "A09": {
+          "axis_id": "A09",
+          "axis_name": "Agentic DX, MCP Registry & Multi-ADE Discoverability",
+          "weight_bps": 700,
+          "axis_score_bps": 7490,
+          "axis_score": 74.9,
+          "sub_scores": {
+            "A09_S1": 93,
+            "A09_S2": 92,
+            "A09_S3": 22
+          },
+          "evidence": "#1/11: Built-in MCP server (ade/mcp/), studio://principles/core, vitals/pin queries, 5+ ADE configs & SKILL.md; BRUTALLY penalized (22/100 on S3) for zero mainstream IDE LSP, unreleased alien-deps registry, and zero frontier-LLM pretraining corpus.",
+          "rank": 1
+        },
+        "A10": {
+          "axis_id": "A10",
+          "axis_name": "Core Principles Alignment (AIKitLLC/lumilink-be#8033)",
+          "weight_bps": 600,
+          "axis_score_bps": 9140,
+          "axis_score": 91.4,
+          "sub_scores": {
+            "A10_S1": 93,
+            "A10_S2": 92,
+            "A10_S3": 88
+          },
+          "evidence": "#1/11: Native coreprinciples (#8033 SKY/WHY + I*C/E math), hybridbridge (fail-closed SHA-256/MIME/SSRF), redact (secret/PII masking), libvitals drift gate, and ruthless SKY red-team self-scoring.",
+          "rank": 1
+        }
+      }
+    },
+    {
+      "overall_rank": 3,
+      "id": "huggingface-rust-core",
+      "name": "HuggingFace Rust Core Crates (tokenizers, safetensors, candle-kernels)",
+      "ecosystem": "Rust + CUDA/Metal/SIMD AI Primitives",
+      "license": "Apache-2.0",
+      "is_subject": false,
+      "url": "https://github.com/huggingface/safetensors",
+      "total_score_bps": 7206,
+      "total_score": 72.06,
+      "delta_vs_top_bps": -527,
+      "axes": {
+        "A01": {
+          "axis_id": "A01",
+          "axis_name": "Raw Execution Speed & Vectorized Throughput",
+          "weight_bps": 1500,
+          "axis_score_bps": 9330,
+          "axis_score": 93.3,
+          "sub_scores": {
+            "A01_S1": 94,
+            "A01_S2": 92,
+            "A01_S3": 94
+          },
+          "evidence": "Hardware FP16/BF16/F8, Accelerate/MKL/CUDA/Metal kernels, Rayon multi-core BPE tokenization, and SIMD tensor ops crush scalar Q16.16 fixed-point.",
+          "rank": 3
+        },
+        "A02": {
+          "axis_id": "A02",
+          "axis_name": "Memory Footprint, Peak RSS & Constrained-Heap Survival",
+          "weight_bps": 1500,
+          "axis_score_bps": 8090,
+          "axis_score": 80.9,
+          "sub_scores": {
+            "A02_S1": 82,
+            "A02_S2": 86,
+            "A02_S3": 72
+          },
+          "evidence": "safetensors zero-copy mmap loads multi-GB weights with near-zero extra RSS; full tokenizers crate pulls regex/aho-corasick/Rayon heap allocations.",
+          "rank": 7
+        },
+        "A03": {
+          "axis_id": "A03",
+          "axis_name": "Algorithmic Scaling, Bounded Fuel & Worst-Case Guarantees",
+          "weight_bps": 1000,
+          "axis_score_bps": 7940,
+          "axis_score": 79.4,
+          "sub_scores": {
+            "A03_S1": 82,
+            "A03_S2": 76,
+            "A03_S3": 80
+          },
+          "evidence": "safetensors enforces strict header byte caps (100 MB max) and offset-overlap validation; BPE/WordPiece scaling is battle-tested at billion-token scale.",
+          "rank": 5
+        },
+        "A04": {
+          "axis_id": "A04",
+          "axis_name": "Compile-Time Effect Purity & Capability Isolation (--caps none)",
+          "weight_bps": 1000,
+          "axis_score_bps": 6310,
+          "axis_score": 63.1,
+          "sub_scores": {
+            "A04_S1": 42,
+            "A04_S2": 78,
+            "A04_S3": 76
+          },
+          "evidence": "Safe Rust API surface for safetensors header validation, but relies on unsafe mmap/CUDA/FFI blocks and has no --caps none compiler effect isolation.",
+          "rank": 5
+        },
+        "A05": {
+          "axis_id": "A05",
+          "axis_name": "Deterministic Mutation Testing (alien-pit) & Formal/Fuzz Rigor",
+          "weight_bps": 1200,
+          "axis_score_bps": 5820,
+          "axis_score": 58.2,
+          "sub_scores": {
+            "A05_S1": 22,
+            "A05_S2": 84,
+            "A05_S3": 80
+          },
+          "evidence": "Strong safetensors security/fuzz tests against polyglot/overflow attacks and property tests; no >=9000 bps mutation-testing gate.",
+          "rank": 6
+        },
+        "A06": {
+          "axis_id": "A06",
+          "axis_name": "SemVer Governance, Content-Hash Pinning & ABI Stability",
+          "weight_bps": 1000,
+          "axis_score_bps": 7150,
+          "axis_score": 71.5,
+          "sub_scores": {
+            "A06_S1": 56,
+            "A06_S2": 86,
+            "A06_S3": 76
+          },
+          "evidence": "Cargo.lock SHA-256 pinning and stable safetensors wire format across Python/Rust/C++, though candle crates remain pre-1.0 (0.8.x) with API churn.",
+          "rank": 5
+        },
+        "A07": {
+          "axis_id": "A07",
+          "axis_name": "Per-Version Vitals Telemetry & Regression Hard-Gates",
+          "weight_bps": 800,
+          "axis_score_bps": 5070,
+          "axis_score": 50.7,
+          "sub_scores": {
+            "A07_S1": 54,
+            "A07_S2": 46,
+            "A07_S3": 52
+          },
+          "evidence": "Published speed/memory comparisons vs pickle/PyTorch, without a fail-closed per-version RSS + mutation vitals ledger.",
+          "rank": 5
+        },
+        "A08": {
+          "axis_id": "A08",
+          "axis_name": "Leaf Granularity, Zero-Bloat Packaging & Build Speed",
+          "weight_bps": 700,
+          "axis_score_bps": 6980,
+          "axis_score": 69.8,
+          "sub_scores": {
+            "A08_S1": 78,
+            "A08_S2": 56,
+            "A08_S3": 76
+          },
+          "evidence": "safetensors itself is lean and low-dependency, while tokenizers/candle pull large Rust dependency trees and slow cargo/CUDA builds.",
+          "rank": 10
+        },
+        "A09": {
+          "axis_id": "A09",
+          "axis_name": "Agentic DX, MCP Registry & Multi-ADE Discoverability",
+          "weight_bps": 700,
+          "axis_score_bps": 5840,
+          "axis_score": 58.4,
+          "sub_scores": {
+            "A09_S1": 52,
+            "A09_S2": 46,
+            "A09_S3": 86
+          },
+          "evidence": "Strong HuggingFace MCP integration and massive LLM familiarity with safetensors/tokenizers APIs; crates lack drop-in 6-ADE SKILL.md packs.",
+          "rank": 3
+        },
+        "A10": {
+          "axis_id": "A10",
+          "axis_name": "Core Principles Alignment (AIKitLLC/lumilink-be#8033)",
+          "weight_bps": 600,
+          "axis_score_bps": 7520,
+          "axis_score": 75.2,
+          "sub_scores": {
+            "A10_S1": 66,
+            "A10_S2": 78,
+            "A10_S3": 86
+          },
+          "evidence": "safetensors was created with a clear security-first WHY (eliminating arbitrary pickle code execution) and strict header bounds validation.",
+          "rank": 2
+        }
+      }
+    },
+    {
+      "overall_rank": 4,
+      "id": "abseil-cpp",
+      "name": "Abseil C++ (absl)",
+      "ecosystem": "C++17 / C++20 (Google Foundational Libraries)",
+      "license": "Apache-2.0",
+      "is_subject": false,
+      "url": "https://abseil.io",
+      "total_score_bps": 6958,
+      "total_score": 69.58,
+      "delta_vs_top_bps": -775,
+      "axes": {
+        "A01": {
+          "axis_id": "A01",
+          "axis_name": "Raw Execution Speed & Vectorized Throughput",
+          "weight_bps": 1500,
+          "axis_score_bps": 9225,
+          "axis_score": 92.25,
+          "sub_scores": {
+            "A01_S1": 93,
+            "A01_S2": 93,
+            "A01_S3": 90
+          },
+          "evidence": "Originator of SSE2/AVX2/NEON SwissTable (absl::flat_hash_map), Cord, and battle-hardened Google production C++ micro-optimizations.",
+          "rank": 4
+        },
+        "A02": {
+          "axis_id": "A02",
+          "axis_name": "Memory Footprint, Peak RSS & Constrained-Heap Survival",
+          "weight_bps": 1500,
+          "axis_score_bps": 8230,
+          "axis_score": 82.3,
+          "sub_scores": {
+            "A02_S1": 86,
+            "A02_S2": 84,
+            "A02_S3": 74
+          },
+          "evidence": "Zero-GC native C++ with absl::InlinedVector and custom STL allocators; C++ exceptions/allocators lack Zig-style exhaustive OOM checks.",
+          "rank": 6
+        },
+        "A03": {
+          "axis_id": "A03",
+          "axis_name": "Algorithmic Scaling, Bounded Fuel & Worst-Case Guarantees",
+          "weight_bps": 1000,
+          "axis_score_bps": 8140,
+          "axis_score": 81.4,
+          "sub_scores": {
+            "A03_S1": 84,
+            "A03_S2": 78,
+            "A03_S3": 82
+          },
+          "evidence": "SwissTable hardening, B-tree worst-case guarantees, and absl::int128/safe-math helpers prevent pathological cliffs at fleet scale.",
+          "rank": 3
+        },
+        "A04": {
+          "axis_id": "A04",
+          "axis_name": "Compile-Time Effect Purity & Capability Isolation (--caps none)",
+          "weight_bps": 1000,
+          "axis_score_bps": 4100,
+          "axis_score": 41.0,
+          "sub_scores": {
+            "A04_S1": 26,
+            "A04_S2": 36,
+            "A04_S3": 72
+          },
+          "evidence": "Unrestricted C++ pointers, UB hazards, ambient syscalls, and global static initializers; no compile-time effect or ownership safety.",
+          "rank": 10
+        },
+        "A05": {
+          "axis_id": "A05",
+          "axis_name": "Deterministic Mutation Testing (alien-pit) & Formal/Fuzz Rigor",
+          "weight_bps": 1200,
+          "axis_score_bps": 6220,
+          "axis_score": 62.2,
+          "sub_scores": {
+            "A05_S1": 24,
+            "A05_S2": 86,
+            "A05_S3": 90
+          },
+          "evidence": "Backed by Google ASan/MSan/TSan/UBSan and continuous OSS-Fuzz billions-of-executions corpora; no >=9000 bps mutation ratchet.",
+          "rank": 3
+        },
+        "A06": {
+          "axis_id": "A06",
+          "axis_name": "SemVer Governance, Content-Hash Pinning & ABI Stability",
+          "weight_bps": 1000,
+          "axis_score_bps": 7240,
+          "axis_score": 72.4,
+          "sub_scores": {
+            "A06_S1": 56,
+            "A06_S2": 80,
+            "A06_S3": 88
+          },
+          "evidence": "Live-at-Head philosophy + LTS releases, Bazel/CMake SHA-256 pinning, and strict Abseil Compatibility Guidelines (ABI intentionally source-level).",
+          "rank": 4
+        },
+        "A07": {
+          "axis_id": "A07",
+          "axis_name": "Per-Version Vitals Telemetry & Regression Hard-Gates",
+          "weight_bps": 800,
+          "axis_score_bps": 5810,
+          "axis_score": 58.1,
+          "sub_scores": {
+            "A07_S1": 62,
+            "A07_S2": 58,
+            "A07_S3": 52
+          },
+          "evidence": "Deep Google Benchmark integration and internal fleet profiling, though public repo lacks a unified per-version RSS + mutation JSON ledger.",
+          "rank": 4
+        },
+        "A08": {
+          "axis_id": "A08",
+          "axis_name": "Leaf Granularity, Zero-Bloat Packaging & Build Speed",
+          "weight_bps": 700,
+          "axis_score_bps": 6750,
+          "axis_score": 67.5,
+          "sub_scores": {
+            "A08_S1": 64,
+            "A08_S2": 54,
+            "A08_S3": 92
+          },
+          "evidence": "Fine-grained Bazel targets and huge foundational breadth (containers, strings, time, sync, flags, random), but heavy internal absl::base coupling and slow C++ template builds.",
+          "rank": 11
+        },
+        "A09": {
+          "axis_id": "A09",
+          "axis_name": "Agentic DX, MCP Registry & Multi-ADE Discoverability",
+          "weight_bps": 700,
+          "axis_score_bps": 4180,
+          "axis_score": 41.8,
+          "sub_scores": {
+            "A09_S1": 26,
+            "A09_S2": 24,
+            "A09_S3": 92
+          },
+          "evidence": "Universal clangd LSP, Bazel/vcpkg/Conan support, and deep LLM C++ pretraining knowledge; zero first-party MCP server or SKILL.md.",
+          "rank": 7
+        },
+        "A10": {
+          "axis_id": "A10",
+          "axis_name": "Core Principles Alignment (AIKitLLC/lumilink-be#8033)",
+          "weight_bps": 600,
+          "axis_score_bps": 6930,
+          "axis_score": 69.3,
+          "sub_scores": {
+            "A10_S1": 66,
+            "A10_S2": 74,
+            "A10_S3": 68
+          },
+          "evidence": "Famous Tip-of-the-Week (TotW) engineering WHY doctrine and honest trade-off docs; C++ memory unsafety limits fail-closed untrusted-data posture.",
+          "rank": 6
+        }
+      }
+    },
+    {
+      "overall_rank": 5,
+      "id": "go-std-x",
+      "name": "Go Standard Library + golang.org/x",
+      "ecosystem": "Go (std + x/crypto, x/text, x/sync)",
+      "license": "BSD-3-Clause",
+      "is_subject": false,
+      "url": "https://pkg.go.dev/std",
+      "total_score_bps": 6930,
+      "total_score": 69.3,
+      "delta_vs_top_bps": -803,
+      "axes": {
+        "A01": {
+          "axis_id": "A01",
+          "axis_name": "Raw Execution Speed & Vectorized Throughput",
+          "weight_bps": 1500,
+          "axis_score_bps": 7920,
+          "axis_score": 79.2,
+          "sub_scores": {
+            "A01_S1": 76,
+            "A01_S2": 78,
+            "A01_S3": 86
+          },
+          "evidence": "Hand-written assembly SIMD in crypto/bytes/strings and world-class goroutine work-stealing scheduler; Go compiler trails LLVM on general auto-vectorization.",
+          "rank": 7
+        },
+        "A02": {
+          "axis_id": "A02",
+          "axis_name": "Memory Footprint, Peak RSS & Constrained-Heap Survival",
+          "weight_bps": 1500,
+          "axis_score_bps": 6190,
+          "axis_score": 61.9,
+          "sub_scores": {
+            "A02_S1": 52,
+            "A02_S2": 66,
+            "A02_S3": 72
+          },
+          "evidence": "Mandatory Go runtime + GC carries ~1.8-4 MiB baseline RSS (similar floor to Alien); GOGC/GOMEMLIMIT soft-cap works well above a few MiB, not 64 KiB.",
+          "rank": 10
+        },
+        "A03": {
+          "axis_id": "A03",
+          "axis_name": "Algorithmic Scaling, Bounded Fuel & Worst-Case Guarantees",
+          "weight_bps": 1000,
+          "axis_score_bps": 8050,
+          "axis_score": 80.5,
+          "sub_scores": {
+            "A03_S1": 86,
+            "A03_S2": 76,
+            "A03_S3": 78
+          },
+          "evidence": "Go regexp guarantees linear O(N) RE2 time, hash DoS randomization, and explicit context deadlines/io.LimitReader bounds.",
+          "rank": 4
+        },
+        "A04": {
+          "axis_id": "A04",
+          "axis_name": "Compile-Time Effect Purity & Capability Isolation (--caps none)",
+          "weight_bps": 1000,
+          "axis_score_bps": 5490,
+          "axis_score": 54.9,
+          "sub_scores": {
+            "A04_S1": 34,
+            "A04_S2": 68,
+            "A04_S3": 70
+          },
+          "evidence": "Memory-safe (modulo data races) without manual free, but ambient package-level globals/init() and unrestricted I/O everywhere (no --caps none).",
+          "rank": 8
+        },
+        "A05": {
+          "axis_id": "A05",
+          "axis_name": "Deterministic Mutation Testing (alien-pit) & Formal/Fuzz Rigor",
+          "weight_bps": 1200,
+          "axis_score_bps": 5920,
+          "axis_score": 59.2,
+          "sub_scores": {
+            "A05_S1": 22,
+            "A05_S2": 84,
+            "A05_S3": 84
+          },
+          "evidence": "First-class built-in `go test -fuzz` and `-race` detector across std/x; no repository-wide >=9000 bps mutation kill-rate gate.",
+          "rank": 4
+        },
+        "A06": {
+          "axis_id": "A06",
+          "axis_name": "SemVer Governance, Content-Hash Pinning & ABI Stability",
+          "weight_bps": 1000,
+          "axis_score_bps": 8305,
+          "axis_score": 83.05,
+          "sub_scores": {
+            "A06_S1": 66,
+            "A06_S2": 94,
+            "A06_S3": 95
+          },
+          "evidence": "Gold-standard Go 1 compatibility guarantee (>12 years unbroken) plus cryptographic go.sum + sum.golang.org transparency log.",
+          "rank": 1
+        },
+        "A07": {
+          "axis_id": "A07",
+          "axis_name": "Per-Version Vitals Telemetry & Regression Hard-Gates",
+          "weight_bps": 800,
+          "axis_score_bps": 6260,
+          "axis_score": 62.6,
+          "sub_scores": {
+            "A07_S1": 66,
+            "A07_S2": 62,
+            "A07_S3": 58
+          },
+          "evidence": "Official `sweet` + `benchstat` continuous perf/memory dashboard on perf.golang.org, though not a hard fail-closed SemVer bump blocker per package.",
+          "rank": 2
+        },
+        "A08": {
+          "axis_id": "A08",
+          "axis_name": "Leaf Granularity, Zero-Bloat Packaging & Build Speed",
+          "weight_bps": 700,
+          "axis_score_bps": 8580,
+          "axis_score": 85.8,
+          "sub_scores": {
+            "A08_S1": 72,
+            "A08_S2": 95,
+            "A08_S3": 95
+          },
+          "evidence": "Sub-second compilation and unmatched batteries-included stdlib breadth (HTTP/2, TLS, crypto, JSON, Unicode, compression); std packages cross-import freely.",
+          "rank": 1
+        },
+        "A09": {
+          "axis_id": "A09",
+          "axis_name": "Agentic DX, MCP Registry & Multi-ADE Discoverability",
+          "weight_bps": 700,
+          "axis_score_bps": 5465,
+          "axis_score": 54.65,
+          "sub_scores": {
+            "A09_S1": 44,
+            "A09_S2": 38,
+            "A09_S3": 95
+          },
+          "evidence": "Rock-solid gopls, go mod, official Go MCP SDK ecosystem, and top-tier LLM codegen accuracy; stdlib itself doesn't bundle ADE skill packs.",
+          "rank": 4
+        },
+        "A10": {
+          "axis_id": "A10",
+          "axis_name": "Core Principles Alignment (AIKitLLC/lumilink-be#8033)",
+          "weight_bps": 600,
+          "axis_score_bps": 7240,
+          "axis_score": 72.4,
+          "sub_scores": {
+            "A10_S1": 64,
+            "A10_S2": 78,
+            "A10_S3": 78
+          },
+          "evidence": "Clear Go proposal WHY culture and strong pure-Go crypto/TLS untrusted-input hardening (Filippo Valsorda stdlib crypto); no #8033 ICE/MCP envelope.",
+          "rank": 4
+        }
+      }
+    },
+    {
+      "overall_rank": 6,
+      "id": "zig-std",
+      "name": "Zig Standard Library (std)",
+      "ecosystem": "Zig (0.14.x Systems Standard Library)",
+      "license": "MIT",
+      "is_subject": false,
+      "url": "https://ziglang.org",
+      "total_score_bps": 6849,
+      "total_score": 68.49,
+      "delta_vs_top_bps": -884,
+      "axes": {
+        "A01": {
+          "axis_id": "A01",
+          "axis_name": "Raw Execution Speed & Vectorized Throughput",
+          "weight_bps": 1500,
+          "axis_score_bps": 8905,
+          "axis_score": 89.05,
+          "sub_scores": {
+            "A01_S1": 88,
+            "A01_S2": 91,
+            "A01_S3": 88
+          },
+          "evidence": "First-class @Vector portable SIMD, LLVM -O3 + fast self-hosted codegen, and comptime generic specialization.",
+          "rank": 5
+        },
+        "A02": {
+          "axis_id": "A02",
+          "axis_name": "Memory Footprint, Peak RSS & Constrained-Heap Survival",
+          "weight_bps": 1500,
+          "axis_score_bps": 9420,
+          "axis_score": 94.2,
+          "sub_scores": {
+            "A02_S1": 94,
+            "A02_S2": 96,
+            "A02_S3": 92
+          },
+          "evidence": "#1 explicit allocator discipline: every allocating std API takes std.mem.Allocator, supports FixedBufferAllocator, and passes checkAllAllocationFailures OOM tests in <100 KiB static binaries.",
+          "rank": 1
+        },
+        "A03": {
+          "axis_id": "A03",
+          "axis_name": "Algorithmic Scaling, Bounded Fuel & Worst-Case Guarantees",
+          "weight_bps": 1000,
+          "axis_score_bps": 7800,
+          "axis_score": 78.0,
+          "sub_scores": {
+            "A03_S1": 82,
+            "A03_S2": 72,
+            "A03_S3": 80
+          },
+          "evidence": "Checked arithmetic by default in safe modes, @setEvalBranchQuota comptime fuel, and bounded fixed-buffer data structures.",
+          "rank": 8
+        },
+        "A04": {
+          "axis_id": "A04",
+          "axis_name": "Compile-Time Effect Purity & Capability Isolation (--caps none)",
+          "weight_bps": 1000,
+          "axis_score_bps": 6020,
+          "axis_score": 60.2,
+          "sub_scores": {
+            "A04_S1": 44,
+            "A04_S2": 66,
+            "A04_S3": 78
+          },
+          "evidence": "Explicit allocator parameters expose heap effects clearly, but manual pointer lifetimes lack a borrow checker and ambient syscalls lack --caps none.",
+          "rank": 6
+        },
+        "A05": {
+          "axis_id": "A05",
+          "axis_name": "Deterministic Mutation Testing (alien-pit) & Formal/Fuzz Rigor",
+          "weight_bps": 1200,
+          "axis_score_bps": 5520,
+          "axis_score": 55.2,
+          "sub_scores": {
+            "A05_S1": 20,
+            "A05_S2": 82,
+            "A05_S3": 74
+          },
+          "evidence": "Built-in `zig test`, exhaustive OOM failure injection, and integrated `std.testing.fuzz`; zero >=9000 bps mutation kill-rate gate.",
+          "rank": 7
+        },
+        "A06": {
+          "axis_id": "A06",
+          "axis_name": "SemVer Governance, Content-Hash Pinning & ABI Stability",
+          "weight_bps": 1000,
+          "axis_score_bps": 5760,
+          "axis_score": 57.6,
+          "sub_scores": {
+            "A06_S1": 48,
+            "A06_S2": 84,
+            "A06_S3": 36
+          },
+          "evidence": "build.zig.zon cryptographic multihash pinning is clean, but pre-1.0 Zig breaks std APIs regularly across 0.11 -> 0.13 -> 0.14.",
+          "rank": 8
+        },
+        "A07": {
+          "axis_id": "A07",
+          "axis_name": "Per-Version Vitals Telemetry & Regression Hard-Gates",
+          "weight_bps": 800,
+          "axis_score_bps": 3610,
+          "axis_score": 36.1,
+          "sub_scores": {
+            "A07_S1": 38,
+            "A07_S2": 34,
+            "A07_S3": 36
+          },
+          "evidence": "Zig compiler tracks its own speed/memory telemetry publicly, without per-module SemVer vitals ledgers or 10% regression hard-gates.",
+          "rank": 9
+        },
+        "A08": {
+          "axis_id": "A08",
+          "axis_name": "Leaf Granularity, Zero-Bloat Packaging & Build Speed",
+          "weight_bps": 700,
+          "axis_score_bps": 7670,
+          "axis_score": 76.7,
+          "sub_scores": {
+            "A08_S1": 58,
+            "A08_S2": 90,
+            "A08_S3": 88
+          },
+          "evidence": "Lazy comptime top-level analysis compiles only referenced decls rapidly with rich systems/crypto/compress breadth, though std is one coupled tree.",
+          "rank": 7
+        },
+        "A09": {
+          "axis_id": "A09",
+          "axis_name": "Agentic DX, MCP Registry & Multi-ADE Discoverability",
+          "weight_bps": 700,
+          "axis_score_bps": 3600,
+          "axis_score": 36.0,
+          "sub_scores": {
+            "A09_S1": 24,
+            "A09_S2": 24,
+            "A09_S3": 72
+          },
+          "evidence": "zls + zig fetch work well, though frontier LLMs frequently mix up 0.11-0.14 std APIs and std ships zero MCP/SKILL.md tooling.",
+          "rank": 8
+        },
+        "A10": {
+          "axis_id": "A10",
+          "axis_name": "Core Principles Alignment (AIKitLLC/lumilink-be#8033)",
+          "weight_bps": 600,
+          "axis_score_bps": 6710,
+          "axis_score": 67.1,
+          "sub_scores": {
+            "A10_S1": 52,
+            "A10_S2": 78,
+            "A10_S3": 76
+          },
+          "evidence": "Strong 'no hidden allocations / no hidden control flow' engineering honesty; lacks #8033 WHY/ICE/MCP governance.",
+          "rank": 8
+        }
+      }
+    },
+    {
+      "overall_rank": 7,
+      "id": "ggml-llamacpp-core",
+      "name": "ggml / llama.cpp Core Tensor & Quant Primitives",
+      "ecosystem": "C11 / C++17 + ARM NEON / AMX / AVX-512 / Metal / CUDA",
+      "license": "MIT",
+      "is_subject": false,
+      "url": "https://github.com/ggml-org/ggml",
+      "total_score_bps": 6609,
+      "total_score": 66.09,
+      "delta_vs_top_bps": -1124,
+      "axes": {
+        "A01": {
+          "axis_id": "A01",
+          "axis_name": "Raw Execution Speed & Vectorized Throughput",
+          "weight_bps": 1500,
+          "axis_score_bps": 9515,
+          "axis_score": 95.15,
+          "sub_scores": {
+            "A01_S1": 96,
+            "A01_S2": 95,
+            "A01_S3": 94
+          },
+          "evidence": "World-leading hand-tuned ARM NEON, Apple AMX/Metal, AVX-512 VNNI, and Q4_K/Q8_0 quantized matmul/RoPE/attention kernels.",
+          "rank": 1
+        },
+        "A02": {
+          "axis_id": "A02",
+          "axis_name": "Memory Footprint, Peak RSS & Constrained-Heap Survival",
+          "weight_bps": 1500,
+          "axis_score_bps": 8820,
+          "axis_score": 88.2,
+          "sub_scores": {
+            "A02_S1": 90,
+            "A02_S2": 92,
+            "A02_S3": 80
+          },
+          "evidence": "Explicit static `ggml_context` memory arenas with zero dynamic malloc during inference and mmap GGUF loading; C OOM paths often abort rather than gracefully recover at 64 KiB.",
+          "rank": 4
+        },
+        "A03": {
+          "axis_id": "A03",
+          "axis_name": "Algorithmic Scaling, Bounded Fuel & Worst-Case Guarantees",
+          "weight_bps": 1000,
+          "axis_score_bps": 7920,
+          "axis_score": 79.2,
+          "sub_scores": {
+            "A03_S1": 80,
+            "A03_S2": 82,
+            "A03_S3": 74
+          },
+          "evidence": "Predictable static compute-graph memory sizing and multi-batch throughput scaling; raw C pointer math risks overflow on adversarial GGUF shapes.",
+          "rank": 6
+        },
+        "A04": {
+          "axis_id": "A04",
+          "axis_name": "Compile-Time Effect Purity & Capability Isolation (--caps none)",
+          "weight_bps": 1000,
+          "axis_score_bps": 3460,
+          "axis_score": 34.6,
+          "sub_scores": {
+            "A04_S1": 20,
+            "A04_S2": 26,
+            "A04_S3": 70
+          },
+          "evidence": "Raw C11 pointers, manual buffer indexing, and hardware backend syscalls with zero compile-time memory or capability safety.",
+          "rank": 11
+        },
+        "A05": {
+          "axis_id": "A05",
+          "axis_name": "Deterministic Mutation Testing (alien-pit) & Formal/Fuzz Rigor",
+          "weight_bps": 1200,
+          "axis_score_bps": 4640,
+          "axis_score": 46.4,
+          "sub_scores": {
+            "A05_S1": 16,
+            "A05_S2": 70,
+            "A05_S3": 62
+          },
+          "evidence": "Numerical backend parity tests (`test-backend-ops`) and sanitizer runs, but historical GGUF parser CVEs show gaps vs safe languages and zero mutation ratchet.",
+          "rank": 9
+        },
+        "A06": {
+          "axis_id": "A06",
+          "axis_name": "SemVer Governance, Content-Hash Pinning & ABI Stability",
+          "weight_bps": 1000,
+          "axis_score_bps": 4840,
+          "axis_score": 48.4,
+          "sub_scores": {
+            "A06_S1": 38,
+            "A06_S2": 62,
+            "A06_S3": 46
+          },
+          "evidence": "Fast-moving C ABI/header churn across llama.cpp commits with commit-SHA submodule pinning rather than strict SemVer stability.",
+          "rank": 10
+        },
+        "A07": {
+          "axis_id": "A07",
+          "axis_name": "Per-Version Vitals Telemetry & Regression Hard-Gates",
+          "weight_bps": 800,
+          "axis_score_bps": 5860,
+          "axis_score": 58.6,
+          "sub_scores": {
+            "A07_S1": 66,
+            "A07_S2": 52,
+            "A07_S3": 56
+          },
+          "evidence": "`llama-bench` tracks tok/s and memory rigorously across PRs/hardware, without a fail-closed SemVer source-hash drift blocker.",
+          "rank": 3
+        },
+        "A08": {
+          "axis_id": "A08",
+          "axis_name": "Leaf Granularity, Zero-Bloat Packaging & Build Speed",
+          "weight_bps": 700,
+          "axis_score_bps": 7600,
+          "axis_score": 76.0,
+          "sub_scores": {
+            "A08_S1": 76,
+            "A08_S2": 86,
+            "A08_S3": 62
+          },
+          "evidence": "Zero third-party dependencies and fast C11 builds focused purely on ML tensors/quantization (not a general stdlib).",
+          "rank": 8
+        },
+        "A09": {
+          "axis_id": "A09",
+          "axis_name": "Agentic DX, MCP Registry & Multi-ADE Discoverability",
+          "weight_bps": 700,
+          "axis_score_bps": 4390,
+          "axis_score": 43.9,
+          "sub_scores": {
+            "A09_S1": 34,
+            "A09_S2": 28,
+            "A09_S3": 82
+          },
+          "evidence": "Widely understood by LLMs and C/C++ LSPs, zero built-in MCP registry or multi-ADE SKILL.md in ggml core.",
+          "rank": 6
+        },
+        "A10": {
+          "axis_id": "A10",
+          "axis_name": "Core Principles Alignment (AIKitLLC/lumilink-be#8033)",
+          "weight_bps": 600,
+          "axis_score_bps": 6190,
+          "axis_score": 61.9,
+          "sub_scores": {
+            "A10_S1": 54,
+            "A10_S2": 78,
+            "A10_S3": 52
+          },
+          "evidence": "No-nonsense empirical speed/memory culture, heavily penalized on S3 due to C memory-safety exposure on untrusted model files.",
+          "rank": 10
+        }
+      }
+    },
+    {
+      "overall_rank": 8,
+      "id": "janestreet-base-core",
+      "name": "Jane Street Base / Core (OCaml)",
+      "ecosystem": "OCaml / OxCaml Industrial Standard Library",
+      "license": "MIT",
+      "is_subject": false,
+      "url": "https://github.com/janestreet/base",
+      "total_score_bps": 6532,
+      "total_score": 65.32,
+      "delta_vs_top_bps": -1201,
+      "axes": {
+        "A01": {
+          "axis_id": "A01",
+          "axis_name": "Raw Execution Speed & Vectorized Throughput",
+          "weight_bps": 1500,
+          "axis_score_bps": 7010,
+          "axis_score": 70.1,
+          "sub_scores": {
+            "A01_S1": 62,
+            "A01_S2": 78,
+            "A01_S3": 72
+          },
+          "evidence": "ocamlopt native codegen + unboxed floats/SIMD extensions in OxCaml deliver crisp low-jitter latency, trailing C++/Rust on raw SIMD kernels.",
+          "rank": 8
+        },
+        "A02": {
+          "axis_id": "A02",
+          "axis_name": "Memory Footprint, Peak RSS & Constrained-Heap Survival",
+          "weight_bps": 1500,
+          "axis_score_bps": 6070,
+          "axis_score": 60.7,
+          "sub_scores": {
+            "A02_S1": 50,
+            "A02_S2": 72,
+            "A02_S3": 62
+          },
+          "evidence": "OCaml generational GC carries a multi-MB runtime RSS floor (~2-5 MiB) and boxed value headers, mitigated by OxCaml stack/local_ allocations.",
+          "rank": 11
+        },
+        "A03": {
+          "axis_id": "A03",
+          "axis_name": "Algorithmic Scaling, Bounded Fuel & Worst-Case Guarantees",
+          "weight_bps": 1000,
+          "axis_score_bps": 7820,
+          "axis_score": 78.2,
+          "sub_scores": {
+            "A03_S1": 82,
+            "A03_S2": 74,
+            "A03_S3": 78
+          },
+          "evidence": "Persistent & unboxed containers with well-documented asymptotic bounds hardened in microsecond trading systems.",
+          "rank": 7
+        },
+        "A04": {
+          "axis_id": "A04",
+          "axis_name": "Compile-Time Effect Purity & Capability Isolation (--caps none)",
+          "weight_bps": 1000,
+          "axis_score_bps": 7480,
+          "axis_score": 74.8,
+          "sub_scores": {
+            "A04_S1": 58,
+            "A04_S2": 86,
+            "A04_S3": 86
+          },
+          "evidence": "Strong ML immutability-by-default, module signatures (.mli), and OxCaml local/uniqueness modes; standard OCaml still permits unrestricted side effects without --caps none.",
+          "rank": 3
+        },
+        "A05": {
+          "axis_id": "A05",
+          "axis_name": "Deterministic Mutation Testing (alien-pit) & Formal/Fuzz Rigor",
+          "weight_bps": 1200,
+          "axis_score_bps": 5860,
+          "axis_score": 58.6,
+          "sub_scores": {
+            "A05_S1": 22,
+            "A05_S2": 88,
+            "A05_S3": 76
+          },
+          "evidence": "Pioneered deterministic inline expect-testing (`ppx_expect`) and Base_quickcheck property testing; no >=9000 bps mutation gate.",
+          "rank": 5
+        },
+        "A06": {
+          "axis_id": "A06",
+          "axis_name": "SemVer Governance, Content-Hash Pinning & ABI Stability",
+          "weight_bps": 1000,
+          "axis_score_bps": 7000,
+          "axis_score": 70.0,
+          "sub_scores": {
+            "A06_S1": 58,
+            "A06_S2": 78,
+            "A06_S3": 78
+          },
+          "evidence": "Synchronized `v0.16`/`v0.17` release trains across hundreds of Jane Street packages with strict .mli interface governance.",
+          "rank": 6
+        },
+        "A07": {
+          "axis_id": "A07",
+          "axis_name": "Per-Version Vitals Telemetry & Regression Hard-Gates",
+          "weight_bps": 800,
+          "axis_score_bps": 4940,
+          "axis_score": 49.4,
+          "sub_scores": {
+            "A07_S1": 54,
+            "A07_S2": 48,
+            "A07_S3": 44
+          },
+          "evidence": "`core_bench` microbenchmarking with allocation-word counters (minor/major words/op), without a repo-wide JSON vitals ledger.",
+          "rank": 6
+        },
+        "A08": {
+          "axis_id": "A08",
+          "axis_name": "Leaf Granularity, Zero-Bloat Packaging & Build Speed",
+          "weight_bps": 700,
+          "axis_score_bps": 8060,
+          "axis_score": 80.6,
+          "sub_scores": {
+            "A08_S1": 70,
+            "A08_S2": 86,
+            "A08_S3": 90
+          },
+          "evidence": "`Base` is intentionally lightweight and portable while `Core` covers rich UNIX/async primitives; dune incremental builds are very fast.",
+          "rank": 5
+        },
+        "A09": {
+          "axis_id": "A09",
+          "axis_name": "Agentic DX, MCP Registry & Multi-ADE Discoverability",
+          "weight_bps": 700,
+          "axis_score_bps": 3480,
+          "axis_score": 34.8,
+          "sub_scores": {
+            "A09_S1": 24,
+            "A09_S2": 22,
+            "A09_S3": 70
+          },
+          "evidence": "Strong ocaml-lsp/merlin, moderate LLM OCaml familiarity, zero first-party MCP server or multi-ADE SKILL.md.",
+          "rank": 9
+        },
+        "A10": {
+          "axis_id": "A10",
+          "axis_name": "Core Principles Alignment (AIKitLLC/lumilink-be#8033)",
+          "weight_bps": 600,
+          "axis_score_bps": 7230,
+          "axis_score": 72.3,
+          "sub_scores": {
+            "A10_S1": 62,
+            "A10_S2": 80,
+            "A10_S3": 78
+          },
+          "evidence": "High engineering rigor, total explicit `Or_error`/`Option` APIs (banning silent exceptions in Base), no #8033 runtime principles.",
+          "rank": 5
+        }
+      }
+    },
+    {
+      "overall_rank": 9,
+      "id": "moonbit-core",
+      "name": "MoonBit moonbitlang/core",
+      "ecosystem": "MoonBit (AI-Native WASM / Native Functional-Systems Core)",
+      "license": "Apache-2.0",
+      "is_subject": false,
+      "url": "https://github.com/moonbitlang/core",
+      "total_score_bps": 6262,
+      "total_score": 62.62,
+      "delta_vs_top_bps": -1471,
+      "axes": {
+        "A01": {
+          "axis_id": "A01",
+          "axis_name": "Raw Execution Speed & Vectorized Throughput",
+          "weight_bps": 1500,
+          "axis_score_bps": 6390,
+          "axis_score": 63.9,
+          "sub_scores": {
+            "A01_S1": 52,
+            "A01_S2": 76,
+            "A01_S3": 66
+          },
+          "evidence": "Fast whole-program dead-code elimination and native/C/WASM-GC backends, lacking mature AVX-512/NEON SIMD intrinsics in core.",
+          "rank": 9
+        },
+        "A02": {
+          "axis_id": "A02",
+          "axis_name": "Memory Footprint, Peak RSS & Constrained-Heap Survival",
+          "weight_bps": 1500,
+          "axis_score_bps": 6430,
+          "axis_score": 64.3,
+          "sub_scores": {
+            "A02_S1": 66,
+            "A02_S2": 64,
+            "A02_S3": 62
+          },
+          "evidence": "Produces very compact WASM binaries (~tens of KiB), while native/WASM-GC runtime still uses managed heap/RC rather than #![no_std] manual arenas.",
+          "rank": 9
+        },
+        "A03": {
+          "axis_id": "A03",
+          "axis_name": "Algorithmic Scaling, Bounded Fuel & Worst-Case Guarantees",
+          "weight_bps": 1000,
+          "axis_score_bps": 7220,
+          "axis_score": 72.2,
+          "sub_scores": {
+            "A03_S1": 76,
+            "A03_S2": 68,
+            "A03_S3": 72
+          },
+          "evidence": "Clean functional/imperative standard containers (immut/hashmap, priority_queue, bytes) with predictable asymptotic behavior.",
+          "rank": 11
+        },
+        "A04": {
+          "axis_id": "A04",
+          "axis_name": "Compile-Time Effect Purity & Capability Isolation (--caps none)",
+          "weight_bps": 1000,
+          "axis_score_bps": 7010,
+          "axis_score": 70.1,
+          "sub_scores": {
+            "A04_S1": 54,
+            "A04_S2": 80,
+            "A04_S3": 82
+          },
+          "evidence": "Strong algebraic types, checked errors, and WASM host-import sandboxing, though lacks Alien's compiler-level `--caps none` flag on native modules.",
+          "rank": 4
+        },
+        "A05": {
+          "axis_id": "A05",
+          "axis_name": "Deterministic Mutation Testing (alien-pit) & Formal/Fuzz Rigor",
+          "weight_bps": 1200,
+          "axis_score_bps": 5060,
+          "axis_score": 50.6,
+          "sub_scores": {
+            "A05_S1": 24,
+            "A05_S2": 80,
+            "A05_S3": 52
+          },
+          "evidence": "Built-in snapshot/expect tests (`inspect!`) and coverage tracking across `moonbitlang/core`, without an enforced >=9000 bps mutation gate.",
+          "rank": 8
+        },
+        "A06": {
+          "axis_id": "A06",
+          "axis_name": "SemVer Governance, Content-Hash Pinning & ABI Stability",
+          "weight_bps": 1000,
+          "axis_score_bps": 5610,
+          "axis_score": 56.1,
+          "sub_scores": {
+            "A06_S1": 48,
+            "A06_S2": 74,
+            "A06_S3": 44
+          },
+          "evidence": "`moon.mod.json` module registry (`mooncakes.io`), penalized for pre-1.0 rapid language/stdlib evolution.",
+          "rank": 9
+        },
+        "A07": {
+          "axis_id": "A07",
+          "axis_name": "Per-Version Vitals Telemetry & Regression Hard-Gates",
+          "weight_bps": 800,
+          "axis_score_bps": 4090,
+          "axis_score": 40.9,
+          "sub_scores": {
+            "A07_S1": 44,
+            "A07_S2": 38,
+            "A07_S3": 40
+          },
+          "evidence": "Tracks WASM code-size and `moon bench` metrics, without a fail-closed per-version RSS + mutation vitals ledger.",
+          "rank": 8
+        },
+        "A08": {
+          "axis_id": "A08",
+          "axis_name": "Leaf Granularity, Zero-Bloat Packaging & Build Speed",
+          "weight_bps": 700,
+          "axis_score_bps": 8400,
+          "axis_score": 84.0,
+          "sub_scores": {
+            "A08_S1": 82,
+            "A08_S2": 92,
+            "A08_S3": 76
+          },
+          "evidence": "Blazing parallel typecheck/build (`moon check` in milliseconds) and well-factored micro-packages inside `moonbitlang/core`.",
+          "rank": 3
+        },
+        "A09": {
+          "axis_id": "A09",
+          "axis_name": "Agentic DX, MCP Registry & Multi-ADE Discoverability",
+          "weight_bps": 700,
+          "axis_score_bps": 6380,
+          "axis_score": 63.8,
+          "sub_scores": {
+            "A09_S1": 68,
+            "A09_S2": 66,
+            "A09_S3": 54
+          },
+          "evidence": "Closest philosophical peer on AI-first design: built-in AI agent tooling, block-level semantic incremental compilation, LSP, and `mooncakes` manager.",
+          "rank": 2
+        },
+        "A10": {
+          "axis_id": "A10",
+          "axis_name": "Core Principles Alignment (AIKitLLC/lumilink-be#8033)",
+          "weight_bps": 600,
+          "axis_score_bps": 6430,
+          "axis_score": 64.3,
+          "sub_scores": {
+            "A10_S1": 54,
+            "A10_S2": 72,
+            "A10_S3": 70
+          },
+          "evidence": "Designed explicitly for AI-assisted verification and modular safety, without #8033 Root WHY / ICE / SKY governance.",
+          "rank": 9
+        }
+      }
+    },
+    {
+      "overall_rank": 10,
+      "id": "odin-core",
+      "name": "Odin core: Library Collection",
+      "ecosystem": "Odin (Data-Oriented Systems / Graphics / Game Core)",
+      "license": "BSD-3-Clause",
+      "is_subject": false,
+      "url": "https://odin-lang.org",
+      "total_score_bps": 6142,
+      "total_score": 61.42,
+      "delta_vs_top_bps": -1591,
+      "axes": {
+        "A01": {
+          "axis_id": "A01",
+          "axis_name": "Raw Execution Speed & Vectorized Throughput",
+          "weight_bps": 1500,
+          "axis_score_bps": 8500,
+          "axis_score": 85.0,
+          "sub_scores": {
+            "A01_S1": 86,
+            "A01_S2": 86,
+            "A01_S3": 82
+          },
+          "evidence": "Built-in `#simd` vector types, SOA (`#soa`) data-oriented arrays, matrix/quaternion primitives, and LLVM native codegen.",
+          "rank": 6
+        },
+        "A02": {
+          "axis_id": "A02",
+          "axis_name": "Memory Footprint, Peak RSS & Constrained-Heap Survival",
+          "weight_bps": 1500,
+          "axis_score_bps": 8570,
+          "axis_score": 85.7,
+          "sub_scores": {
+            "A02_S1": 88,
+            "A02_S2": 90,
+            "A02_S3": 76
+          },
+          "evidence": "Zero-GC native binaries with implicit `context.allocator` + `context.temp_allocator` ring/arena support and tracking allocator leak detector.",
+          "rank": 5
+        },
+        "A03": {
+          "axis_id": "A03",
+          "axis_name": "Algorithmic Scaling, Bounded Fuel & Worst-Case Guarantees",
+          "weight_bps": 1000,
+          "axis_score_bps": 7270,
+          "axis_score": 72.7,
+          "sub_scores": {
+            "A03_S1": 76,
+            "A03_S2": 68,
+            "A03_S3": 74
+          },
+          "evidence": "Clean fixed-capacity containers and explicit bounds checks, though fewer formal worst-case automaton guarantees than Rust Nursery.",
+          "rank": 10
+        },
+        "A04": {
+          "axis_id": "A04",
+          "axis_name": "Compile-Time Effect Purity & Capability Isolation (--caps none)",
+          "weight_bps": 1000,
+          "axis_score_bps": 4950,
+          "axis_score": 49.5,
+          "sub_scores": {
+            "A04_S1": 32,
+            "A04_S2": 52,
+            "A04_S3": 74
+          },
+          "evidence": "Implicit `context` can swap allocators/loggers dynamically (hidden ambient state if misused) and pointers are manual without --caps none.",
+          "rank": 9
+        },
+        "A05": {
+          "axis_id": "A05",
+          "axis_name": "Deterministic Mutation Testing (alien-pit) & Formal/Fuzz Rigor",
+          "weight_bps": 1200,
+          "axis_score_bps": 4360,
+          "axis_score": 43.6,
+          "sub_scores": {
+            "A05_S1": 16,
+            "A05_S2": 72,
+            "A05_S3": 48
+          },
+          "evidence": "Solid `odin test` unit suites + tracking allocator leak checks, without mutation-testing ratchets or OSS-Fuzz/formal verification.",
+          "rank": 10
+        },
+        "A06": {
+          "axis_id": "A06",
+          "axis_name": "SemVer Governance, Content-Hash Pinning & ABI Stability",
+          "weight_bps": 1000,
+          "axis_score_bps": 4600,
+          "axis_score": 46.0,
+          "sub_scores": {
+            "A06_S1": 36,
+            "A06_S2": 56,
+            "A06_S3": 48
+          },
+          "evidence": "Monthly `dev-YYYY-MM` releases rather than strict per-package SemVer + SHA-256 lockfiles.",
+          "rank": 11
+        },
+        "A07": {
+          "axis_id": "A07",
+          "axis_name": "Per-Version Vitals Telemetry & Regression Hard-Gates",
+          "weight_bps": 800,
+          "axis_score_bps": 3010,
+          "axis_score": 30.1,
+          "sub_scores": {
+            "A07_S1": 32,
+            "A07_S2": 28,
+            "A07_S3": 30
+          },
+          "evidence": "No per-package versioned RSS/speed/mutation vitals ledger or automated regression hard-gate.",
+          "rank": 10
+        },
+        "A08": {
+          "axis_id": "A08",
+          "axis_name": "Leaf Granularity, Zero-Bloat Packaging & Build Speed",
+          "weight_bps": 700,
+          "axis_score_bps": 8190,
+          "axis_score": 81.9,
+          "sub_scores": {
+            "A08_S1": 74,
+            "A08_S2": 88,
+            "A08_S3": 86
+          },
+          "evidence": "Fast compilation and remarkably rich `core:` batteries (math/linalg, crypto, image, compress, encoding, sync, net) relevant to graphics/pose/isodiorama.",
+          "rank": 4
+        },
+        "A09": {
+          "axis_id": "A09",
+          "axis_name": "Agentic DX, MCP Registry & Multi-ADE Discoverability",
+          "weight_bps": 700,
+          "axis_score_bps": 2830,
+          "axis_score": 28.3,
+          "sub_scores": {
+            "A09_S1": 20,
+            "A09_S2": 18,
+            "A09_S3": 56
+          },
+          "evidence": "`ols` LSP exists, moderate LLM Odin familiarity, zero native MCP server or multi-ADE skill packs.",
+          "rank": 10
+        },
+        "A10": {
+          "axis_id": "A10",
+          "axis_name": "Core Principles Alignment (AIKitLLC/lumilink-be#8033)",
+          "weight_bps": 600,
+          "axis_score_bps": 6060,
+          "axis_score": 60.6,
+          "sub_scores": {
+            "A10_S1": 48,
+            "A10_S2": 74,
+            "A10_S3": 62
+          },
+          "evidence": "Pragmatic, hype-free Ginger Bill systems philosophy; manual memory safety limits untrusted-input guarantees.",
+          "rank": 11
+        }
+      }
+    },
+    {
+      "overall_rank": 11,
+      "id": "hare-stdlib",
+      "name": "Hare Standard Library",
+      "ecosystem": "Hare (Minimalist Zero-GC Systems Language & Stdlib)",
+      "license": "MPL-2.0",
+      "is_subject": false,
+      "url": "https://harelang.org",
+      "total_score_bps": 6070,
+      "total_score": 60.7,
+      "delta_vs_top_bps": -1663,
+      "axes": {
+        "A01": {
+          "axis_id": "A01",
+          "axis_name": "Raw Execution Speed & Vectorized Throughput",
+          "weight_bps": 1500,
+          "axis_score_bps": 6130,
+          "axis_score": 61.3,
+          "sub_scores": {
+            "A01_S1": 48,
+            "A01_S2": 76,
+            "A01_S3": 62
+          },
+          "evidence": "Simple QBE backend produces clean native x86_64/aarch64/riscv64 code in milliseconds, but deliberately omits LLVM auto-vectorization and heavy SIMD.",
+          "rank": 10
+        },
+        "A02": {
+          "axis_id": "A02",
+          "axis_name": "Memory Footprint, Peak RSS & Constrained-Heap Survival",
+          "weight_bps": 1500,
+          "axis_score_bps": 8930,
+          "axis_score": 89.3,
+          "sub_scores": {
+            "A02_S1": 95,
+            "A02_S2": 88,
+            "A02_S3": 82
+          },
+          "evidence": "Ultra-tiny zero-GC, zero-libc static binaries (<80 KiB RSS), explicit `nomem` allocation failure union types, and static buffer APIs.",
+          "rank": 3
+        },
+        "A03": {
+          "axis_id": "A03",
+          "axis_name": "Algorithmic Scaling, Bounded Fuel & Worst-Case Guarantees",
+          "weight_bps": 1000,
+          "axis_score_bps": 7430,
+          "axis_score": 74.3,
+          "sub_scores": {
+            "A03_S1": 78,
+            "A03_S2": 66,
+            "A03_S3": 80
+          },
+          "evidence": "Predictable linear systems algorithms, mandatory tagged-union error handling (`!`), and static buffer sizing without hidden realloc cliffs.",
+          "rank": 9
+        },
+        "A04": {
+          "axis_id": "A04",
+          "axis_name": "Compile-Time Effect Purity & Capability Isolation (--caps none)",
+          "weight_bps": 1000,
+          "axis_score_bps": 5670,
+          "axis_score": 56.7,
+          "sub_scores": {
+            "A04_S1": 38,
+            "A04_S2": 60,
+            "A04_S3": 82
+          },
+          "evidence": "No hidden control flow or libc globals, though manual memory management lacks borrow/uniqueness proofs and syscalls lack --caps none.",
+          "rank": 7
+        },
+        "A05": {
+          "axis_id": "A05",
+          "axis_name": "Deterministic Mutation Testing (alien-pit) & Formal/Fuzz Rigor",
+          "weight_bps": 1200,
+          "axis_score_bps": 4330,
+          "axis_score": 43.3,
+          "sub_scores": {
+            "A05_S1": 16,
+            "A05_S2": 74,
+            "A05_S3": 44
+          },
+          "evidence": "Clean deterministic `hare test` suites across stdlib modules (crypto, format, encoding); zero mutation-testing ratchet or formal proofs.",
+          "rank": 11
+        },
+        "A06": {
+          "axis_id": "A06",
+          "axis_name": "SemVer Governance, Content-Hash Pinning & ABI Stability",
+          "weight_bps": 1000,
+          "axis_score_bps": 5800,
+          "axis_score": 58.0,
+          "sub_scores": {
+            "A06_S1": 44,
+            "A06_S2": 64,
+            "A06_S3": 72
+          },
+          "evidence": "Designed explicitly around a long-term 'freeze the language/stdlib' stability goal, though currently pre-1.0 without cryptographic package lockfiles.",
+          "rank": 7
+        },
+        "A07": {
+          "axis_id": "A07",
+          "axis_name": "Per-Version Vitals Telemetry & Regression Hard-Gates",
+          "weight_bps": 800,
+          "axis_score_bps": 2810,
+          "axis_score": 28.1,
+          "sub_scores": {
+            "A07_S1": 30,
+            "A07_S2": 26,
+            "A07_S3": 28
+          },
+          "evidence": "No automated per-module JSON vitals ledger or >10% regression hard-gate.",
+          "rank": 11
+        },
+        "A08": {
+          "axis_id": "A08",
+          "axis_name": "Leaf Granularity, Zero-Bloat Packaging & Build Speed",
+          "weight_bps": 700,
+          "axis_score_bps": 8480,
+          "axis_score": 84.8,
+          "sub_scores": {
+            "A08_S1": 78,
+            "A08_S2": 96,
+            "A08_S3": 80
+          },
+          "evidence": "Sub-second builds via QBE (`96/100` build speed!) with clean small-module stdlib (crypto, archive, encoding, unix, net).",
+          "rank": 2
+        },
+        "A09": {
+          "axis_id": "A09",
+          "axis_name": "Agentic DX, MCP Registry & Multi-ADE Discoverability",
+          "weight_bps": 700,
+          "axis_score_bps": 2450,
+          "axis_score": 24.5,
+          "sub_scores": {
+            "A09_S1": 18,
+            "A09_S2": 18,
+            "A09_S3": 44
+          },
+          "evidence": "Minimal editor tooling, small LLM training corpus, and zero MCP/ADE integration by minimalist design.",
+          "rank": 11
+        },
+        "A10": {
+          "axis_id": "A10",
+          "axis_name": "Core Principles Alignment (AIKitLLC/lumilink-be#8033)",
+          "weight_bps": 600,
+          "axis_score_bps": 6860,
+          "axis_score": 68.6,
+          "sub_scores": {
+            "A10_S1": 56,
+            "A10_S2": 82,
+            "A10_S3": 70
+          },
+          "evidence": "Exceptionally candid documentation of security/performance limits and explicit `nomem`/error unions; no #8033 MCP/ICE layer.",
+          "rank": 7
+        }
+      }
+    }
+  ]
+}

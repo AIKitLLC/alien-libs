@@ -40,7 +40,7 @@
       (id "verification-dx")
       (title "Verification & Developer Experience")
       (make-target "test-verification-dx")
-      (packages "depgraph" "edge_kernels_abi" "libvitals" "perfguard" "pitcore" "quality_daemon" "regcheck")
+      (packages "depgraph" "edge_kernels_abi" "gpucheck" "libvitals" "perfguard" "pitcore" "quality_daemon" "regcheck")
       (auxiliary-kits "ade" "cabi" "registry" "vitals")))
   (packages
     (package
@@ -230,6 +230,23 @@
       (capabilities "zero-import" "caps-none")
       (maturity "stable")
       (secondary-tags "a-star" "game-ai" "planning"))
+    (package
+      (folder "gpucheck")
+      (path "verification-dx/gpucheck")
+      (name "alien-gpucheck")
+      (version "0.1.0")
+      (caps "none")
+      (infra-group "verification-dx")
+      (status "active")
+      (role "Error measures and repeatable f32 test inputs for checking GPU kernels against reference answers")
+      (leaves-count 1)
+      (zero-import-leaves-count 1)
+      (zero-import-leaves "lib/gpucheck.aln")
+      (dependencies "zero-import")
+      (stdlib-imports)
+      (capabilities "zero-import" "caps-none")
+      (maturity "beta")
+      (secondary-tags "gpu-testing" "numerical-error" "test-inputs"))
     (package
       (folder "hybridbridge")
       (path "security-governance/hybridbridge")

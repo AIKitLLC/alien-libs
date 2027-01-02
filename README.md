@@ -1,6 +1,6 @@
 # alien-libs
 
-Small, standalone libraries in pure [Alien](https://github.com/alienlang/alien) (`--caps none --strict-types`). All **41 packages** (106 `.aln` modules, 75 zero-import leaves) are physically organized into **6 infra-group subdirectories** (Option B, SSOT: [`catalog.json`](catalog.json) / [`catalog.sexp`](catalog.sexp), verified via `make check-catalog`). Each `<infra-group>/<pkg>/` folder works on its own with zero cross-package imports.
+Small, standalone libraries in pure [Alien](https://github.com/alienlang/alien) (`--caps none --strict-types`). All **42 packages** (107 `.aln` modules, 76 zero-import leaves) are physically organized into **6 infra-group subdirectories** (Option B, SSOT: [`catalog.json`](catalog.json) / [`catalog.sexp`](catalog.sexp), verified via `make check-catalog`). Each `<infra-group>/<pkg>/` folder works on its own with zero cross-package imports.
 
 ## Physical 6-Group Infra Layout
 
@@ -11,7 +11,7 @@ Small, standalone libraries in pure [Alien](https://github.com/alienlang/alien) 
 | [`graphics-media/`](graphics-media/) | 11 | `make -j test-graphics-media` | Graphics, Media & UI Accessibility |
 | [`algorithms-math/`](algorithms-math/) | 6 | `make -j test-algorithms-math` | Algorithms, Planning & Statistics |
 | [`security-governance/`](security-governance/) | 7 | `make -j test-security-governance` | Security & Governance |
-| [`verification-dx/`](verification-dx/) | 7 | `make -j test-verification-dx` | Verification & Developer Experience |
+| [`verification-dx/`](verification-dx/) | 8 | `make -j test-verification-dx` | Verification & Developer Experience |
 
 ### AI & Model Inference (`ai-inference/`, 7 packages)
 
@@ -82,7 +82,7 @@ Core Principles v1.0 (#8033) deterministic runtime gates, tamper-evident receipt
 | [`security-governance/weightedaxes/`](security-governance/weightedaxes/) | `alien-weightedaxes` | 4 (3) | `zero-import` | Deterministic 30-axis (5-level x 6-axis) multi-level weighted benchmark and ICE priority scorer |
 | [`security-governance/witcap/`](security-governance/witcap/) | `alien-witcap` | 1 (1) | `zero-import` | WASI-inspired 10-bit deny-by-default capability lattice, transitive dependency propagation, and upgrade escalation auditor |
 
-### Verification & Developer Experience (`verification-dx/`, 7 packages)
+### Verification & Developer Experience (`verification-dx/`, 8 packages)
 
 Pure-Alien dependency DAG & MVS resolver, Edge WASM flat-ABI wire codec, SemVer/SHA-256 vitals pin gate, performance/memory scaling guard, PITest-style mutation engine core, quality daemon router, registry/ABI validator, plus Cross-ADE MCP, C-ABI, Registry & Vitals kits. Run scoped tests with `make -j test-verification-dx`.
 
@@ -90,6 +90,7 @@ Pure-Alien dependency DAG & MVS resolver, Edge WASM flat-ABI wire codec, SemVer/
 |---|---|---:|---|---|
 | [`verification-dx/depgraph/`](verification-dx/depgraph/) | `alien-depgraph` | 1 (1) | `zero-import` | Deterministic dependency DAG Kahn topological scheduler, cycle counter, reverse-dep impact analyzer, and Go-style MVS resolver |
 | [`verification-dx/edge_kernels_abi/`](verification-dx/edge_kernels_abi/) | `alien-edge_kernels_abi` | 1 (1) | `zero-import` | Single-source Edge WASM flat-ABI wire codec, DoS dimension validators, and chained dual-lane FNV-1a receipt proof leaf |
+| [`verification-dx/gpucheck/`](verification-dx/gpucheck/) | `alien-gpucheck` | 1 (1) | `zero-import` | Error measures and repeatable f32 test inputs for checking GPU kernels against reference answers |
 | [`verification-dx/libvitals/`](verification-dx/libvitals/) | `alien-libvitals` | 1 (1) | `zero-import` | Pure-Alien SemVer drift gate, immutable SHA-256 pin parser, and Vitals SLA evaluator |
 | [`verification-dx/perfguard/`](verification-dx/perfguard/) | `alien-perfguard` | 1 (1) | `zero-import` | Deterministic 3-size memory-growth classifier and fail-closed RSS and latency budget-cap verifier |
 | [`verification-dx/pitcore/`](verification-dx/pitcore/) | `alien-pitcore` | 9 (2) | `zero-import` | Pure-Alien PITest-style S-expression mutation testing engine core |
@@ -116,11 +117,11 @@ Each package has an `alien.sexp` in the draft format of [alien-deps](https://git
 ## Verify Everything
 
 ```bash
-make -j test                        # All 41 packages across 6 infra groups
+make -j test                        # All 42 packages across 6 infra groups
 make list-groups                    # Print physical 6-group summary
 make check-catalog                  # Verify catalog.json == catalog.sexp == Makefile == README.md == CODEOWNERS
 make check-vitals                   # Verify Pure-Alien SemVer drift & SHA-256 source pins (libvitals)
-node registry/verify_registry.mjs   # Verify 41/41 registry & ABI compatibility
+node registry/verify_registry.mjs   # Verify 42/42 registry & ABI compatibility
 node ade/smoke-test.mjs             # Verify Cross-ADE MCP & 0-import WASM runtime
 node tools/bench_perf_mem.mjs --check  # Verify -O2 speed, Peak RSS, GC-64K & 3-size scaling
 make -C cabi test && make -C cabi clean
@@ -139,7 +140,7 @@ GitHub Actions workflows run automatically on `push` to `main` and every `pull_r
 
 | Workflow | File | What it enforces |
 |---|---|---|
-| **CI** | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | Runs `make -j test` across all 41 packages under SHA-256-verified Alien `v0.1.1` |
+| **CI** | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | Runs `make -j test` across all 42 packages under SHA-256-verified Alien `v0.1.1` |
 | **Registry & ADE DX Gate** | [`.github/workflows/registry-abi.yml`](.github/workflows/registry-abi.yml) | Catalog SSOT, C99 C-ABI header contract (`cabi/`), `registry/verify_registry.mjs`, and Cross-ADE MCP + zero-import WASM smoke tests |
 | **Perf & Memory Footprint Gate** | [`.github/workflows/perf-mem-gate.yml`](.github/workflows/perf-mem-gate.yml) | Native `-O2` speed, OS peak RSS, `--gc-size 65536`, and 3-size scaling ceilings (`ade-budgets.json` + `perfguard`) |
 | **Hygiene, SKY & Static Contract Gate** | [`.github/workflows/hygiene-static-gate.yml`](.github/workflows/hygiene-static-gate.yml) | Public hygiene & secret scanner, benchmark commit SHA / package SKY integrity, `alien-fmt --check`, isolated zero-import `--caps none --strict-types`, strict new-package & `pit_gated` ratchet, and Alien `v0.1.2` forward-ABI check (`tools/check_hygiene_static.mjs`) |

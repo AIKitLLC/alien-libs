@@ -1,0 +1,75 @@
+;;; tests/gpucheck_test.aln -- Unit tests against answers worked out by hand.
+(import gpucheck :as gc)
+
+(def- vec-loop ((xs (list f64)) (i i64) (out !f32-vec)) -> f32-vec
+  (if (null xs) out (vec-loop (cdr xs) (fx+ i 1) (f32-vec-set out i (car xs)))))
+(def- vec ((xs (list f64))) -> f32-vec (vec-loop xs 0 (f32-vec-make (length xs) 0.0)))
+
+(def- ok ((name str) (p bool)) -> i64 !io
+  (let ((_ (print (cat (if p "PASS " "FAIL ") name)))) (if p 0 1)))
+(def- err-is ((name str) (x (list f64)) (y (list f64)) (norm f64) (peak f64) (each f64)) -> i64 !io
+  (let ((r (gc/err-of (vec x) (vec y))))
+    (ok (cat name " " (gc/err-show r))
+      (and (f64= (gc/err-norm r) norm)
+        (f64= (gc/err-peak r) peak)
+        (f64= (gc/err-each r) each)))))
+(def- str-is ((name str) (got str) (want str)) -> i64 !io (ok (cat name " " got) (equal got want)))
+
+(def- sum ((xs (list i64)) (acc i64)) -> i64 (if (null xs) acc (sum (cdr xs) (fx+ acc (car xs)))))
+
+(def- in-range? ((v f32-vec) (i i64) (neg bool) (pos bool)) -> bool
+  (if (fx>= i (f32-vec-len v)) (and neg pos)
+    (let ((x (f32-vec-ref v i)))
+      (if (or (f64< x -1.0) (not (f64< x 1.0))) nil
+        (in-range? v (fx+ i 1) (or neg (f64< x -0.9)) (or pos (f64> x 0.9)))))))
+
+(def- err-tests () -> (list i64) !io
+  (list
+    (err-is "equal" (list 1.0 2.0) (list 1.0 2.0) 0.0 0.0 0.0)
+    (err-is "3-4-5 norm" (list 0.0 8.0) (list 0.0 4.0) 1.0 1.0 1.0)
+    (err-is "norm is not peak" (list 6.0 4.0) (list 3.0 4.0) 0.6 0.75 1.0)
+    (err-is "sign of the error" (list 0.0 4.0) (list 3.0 4.0) 0.6 0.75 1.0)
+    (err-is "negative answers" (list -4.0 -1.0) (list -4.0 -2.0) (f64/ 1.0 (f64sqrt 20.0)) 0.25 0.5)
+    (err-is "worst element not last" (list 2.0 4.0) (list 1.0 4.0) (f64/ 1.0 (f64sqrt 17.0)) 0.25 1.0)
+    (err-is "zero answers use absolute error" (list 2.0 0.0) (list 0.0 0.0) 2.0 2.0 2.0)
+    (err-is "length" (list 1.0) (list 1.0 2.0) 1e30 1e30 1e30)
+    (err-is "empty" nil nil 1e30 1e30 1e30)
+    (err-is "NaN" (list (f64/ 0.0 0.0) 1.0) (list 1.0 1.0) 1e30 1e30 1e30)
+    (err-is "infinity" (list 1.0 (f64/ 1.0 0.0)) (list 1.0 1.0) 1e30 1e30 1e30)
+    (ok "within" (gc/err-within? (gc/err-of (vec (list 4.5)) (vec (list 4.0))) 0.13))
+    (ok "NaN fails at any limit" (not (gc/err-within? (gc/err-of (vec (list (f64/ 0.0 0.0))) (vec (list 1.0))) 1e31)))
+    (ok "at the limit fails" (not (gc/err-within? (gc/err-of (vec (list 5.0)) (vec (list 4.0))) 0.25)))
+    (ok "peak alone fails" (not (gc/err-within? (gc/err-of (vec (list 6.0 4.0)) (vec (list 3.0 4.0))) 0.7)))
+    (ok "norm alone fails" (not (gc/err-within? (gc/err-of (vec (list 2.0 2.0)) (vec (list 1.0 1.0))) 0.5)))))
+
+(def- peak-is ((name str) (x (list f64)) (y (list f64)) (want f64)) -> i64 !io
+  (let ((r (gc/peak-of x y))) (ok (cat name " " (f64->str r)) (f64= r want))))
+
+(def- peak-tests () -> (list i64) !io
+  (let ((inf (f64/ 1.0 0.0)) (nan (f64/ 0.0 0.0)))
+    (list
+      (peak-is "peak equal" (list 1.0 -2.0) (list 1.0 -2.0) 0.0)
+      (peak-is "peak relative" (list 1.0 -3.0 8.0) (list 1.0 -4.0 8.0) 0.125)
+      (peak-is "peak negative reference" (list -7.0 1.0) (list -8.0 1.0) 0.125)
+      (peak-is "peak keeps the largest" (list 3.0 8.0) (list 1.0 8.0) 0.25)
+      (peak-is "peak same specials" (list nan inf 1.0) (list nan inf 2.0) 0.5)
+      (peak-is "peak other infinity" (list inf 1.0) (list (f64- 0.0 inf) 1.0) 1e30)
+      (peak-is "peak NaN answer" (list nan 1.0) (list 1.0 1.0) 1e30)
+      (peak-is "peak NaN reference" (list 1.0 1.0) (list nan 1.0) 1e30)
+      (peak-is "peak bad stays bad" (list nan 8.0) (list 1.0 8.0) 1e30)
+      (peak-is "peak empty" nil nil 1e30)
+      (peak-is "peak short" (list 1.0) (list 1.0 1.0) 1e30)
+      (peak-is "peak long" (list 1.0 1.0) (list 1.0) 1e30))))
+
+(def- noise-tests () -> (list i64) !io
+  (let ((v (gc/noise-f32s 1000 7)))
+    (list
+      (str-is "noise values" (cat (str (gc/noise 0 1)) " " (str (gc/noise 5 9)) " " (str (gc/noise 1000003 131))) "320631900 3098910460 3417122170")
+      (ok "noise-f32s covers [-1, 1)" (and (fx= (f32-vec-len v) 1000) (in-range? v 0 nil nil)))
+      (ok "noise-f32s is noise-f32" (f64= (f32-vec-ref v 999) (gc/noise-f32 999 7)))
+      (str-is "noise-f32 value" (f64->str (gc/noise-f32 3 7)) "-0.05710029602050781"))))
+
+(def xa-cli-main () -> i64 !io
+  (let* ((fs (append (err-tests) (append (peak-tests) (noise-tests)))) (bad (sum fs 0))
+         (_ (print (cat (str (fx- (length fs) bad)) " passed, " (str bad) " failed"))))
+    bad))

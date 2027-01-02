@@ -7,9 +7,9 @@ Thank you for contributing Pure-Alien leaf libraries, benchmarks, governance too
 ## 1. Pure-Alien Package Requirements
 
 Every library package in `AIKitLLC/alien-libs` MUST be a standalone leaf:
-- Lives in `<pkg>/` (or `<infra-group>/<pkg>/` under Option B 6-group layout) with `alien.sexp`, `Makefile` (`test` target), `README.md`, `LICENSE-MIT`, `LICENSE-APACHE`, `lib/`, and `tests/`.
+- Lives in `<infra-group>/<pkg>/` (Option B 6-group layout: `ai-inference`, `audio-speech`, `graphics-media`, `algorithms-math`, `security-governance`, `verification-dx`) with `alien.sexp`, `Makefile` (`test` target), `README.md`, `LICENSE-MIT`, `LICENSE-APACHE`, `lib/`, and `tests/`.
 - Single namespace (`<pkg>` or `<pkg>.*`), zero cross-package imports, and strict capability isolation (`--caps none --strict-types`).
-- Registered 1:1 in `registry/registry.json` (`node registry/verify_registry.mjs`) and budgeted in `ade-budgets.json`.
+- Registered 1:1 in `registry/registry.json` (`node registry/verify_registry.mjs`), `catalog.{json,sexp}` (`make check-catalog`), and budgeted in `ade-budgets.json`.
 
 ## 2. Collecting Real Local Vitals & PIT Evidence (SKY)
 
@@ -41,10 +41,10 @@ CI runs speed/RSS/GC-64K vitals automatically, while heavy K=2 mutation testing 
 ### Step 3: Compute Immutable `source_sha256` & `manifest_sha256`
 ```bash
 # Single lib file:
-shasum -a 256 <pkg>/lib/<pkg>.aln <pkg>/alien.sexp
+shasum -a 256 <group>/<pkg>/lib/<pkg>.aln <group>/<pkg>/alien.sexp
 
 # Or dry-run the CI vitals tool to print exact source_sha256, manifest_sha256 & pin_spec:
-node tools/post_ci_vitals.mjs --dry-run --skip-bench --changed-files <pkg>/lib/<pkg>.aln
+node tools/post_ci_vitals.mjs --dry-run --skip-bench --changed-files <group>/<pkg>/lib/<pkg>.aln
 ```
 For packages with multiple `.aln` files under `lib/`, `source_sha256` hashes all sorted relative `.aln` file contents joined by `\n` (matching `alien-libvitals` bit-for-bit).
 
@@ -73,6 +73,8 @@ Every library package tracks its per-version Vitals & SHA-256 pin history in a d
 2. Run all verification gates locally:
    ```bash
    make -j test
+   make check-catalog
+   make check-vitals && rm -rf build
    node tools/bench_perf_mem.mjs --check
    node registry/verify_registry.mjs
    node ade/smoke-test.mjs

@@ -336,20 +336,32 @@ function measureBinaryRuns(binPath, args, { runs, cwd, env, timeoutMs }) {
 }
 
 function discoverPackages(repoDir, filterPkgs) {
+  const metaDirs = new Set(['tools', 'benchmarks', 'ade', 'registry', 'cabi', 'vitals']);
   const pkgs = [];
-  for (const entry of fs.readdirSync(repoDir, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    if (entry.name.startsWith('.') || entry.name === 'tools' || entry.name === 'benchmarks' || entry.name === 'ade' || entry.name === 'registry') {
-      continue;
+  for (const groupEnt of fs.readdirSync(repoDir, { withFileTypes: true })) {
+    if (!groupEnt.isDirectory()) continue;
+    if (groupEnt.name.startsWith('.') || metaDirs.has(groupEnt.name)) continue;
+    const groupDir = path.join(repoDir, groupEnt.name);
+    if (fs.existsSync(path.join(groupDir, 'alien.sexp'))) {
+      throw new Error(`Found flat root package '${groupEnt.name}/alien.sexp'; expected <infra-group>/<pkg>/alien.sexp`);
     }
-    const pkgDir = path.join(repoDir, entry.name);
-    if (fs.existsSync(path.join(pkgDir, 'alien.sexp'))) {
-      pkgs.push(entry.name);
+    for (const pkgEnt of fs.readdirSync(groupDir, { withFileTypes: true })) {
+      if (!pkgEnt.isDirectory() || pkgEnt.name.startsWith('.')) continue;
+      const pkgDir = path.join(groupDir, pkgEnt.name);
+      if (fs.existsSync(path.join(pkgDir, 'alien.sexp'))) {
+        pkgs.push({
+          pkg: pkgEnt.name,
+          group: groupEnt.name,
+          relPath: `${groupEnt.name}/${pkgEnt.name}`,
+        });
+      }
     }
   }
-  pkgs.sort();
+  pkgs.sort((a, b) => a.relPath.localeCompare(b.relPath));
   if (filterPkgs.length > 0) {
-    return pkgs.filter((p) => filterPkgs.includes(p));
+    return pkgs.filter(
+      (p) => filterPkgs.includes(p.pkg) || filterPkgs.includes(p.relPath) || filterPkgs.includes(p.group),
+    );
   }
   return pkgs;
 }
@@ -576,7 +588,9 @@ const ARG_HELPERS = `
 const SCALING_PROBES = [
   {
     pkg: 'redact',
-    budgetKey: 'scale:redact',
+    relPath: 'security-governance/redact',
+    budgetKey: 'scale:security-governance/redact',
+    legacyBudgetKey: 'scale:redact',
     unit: 'records (~160B/rec)',
     defaultSizes: [4000, 12000, 24000],
     defaultExpectedGrowth: 'linear',
@@ -605,7 +619,9 @@ ${ARG_HELPERS}
   },
   {
     pkg: 'tokenizer',
-    budgetKey: 'scale:tokenizer',
+    relPath: 'ai-inference/tokenizer',
+    budgetKey: 'scale:ai-inference/tokenizer',
+    legacyBudgetKey: 'scale:tokenizer',
     unit: 'sentences (~64B/sent)',
     defaultSizes: [400, 1000, 1800],
     defaultExpectedGrowth: 'linear',
@@ -636,7 +652,9 @@ ${ARG_HELPERS}
   },
   {
     pkg: 'safetensors',
-    budgetKey: 'scale:safetensors',
+    relPath: 'ai-inference/safetensors',
+    budgetKey: 'scale:ai-inference/safetensors',
+    legacyBudgetKey: 'scale:safetensors',
     unit: 'f32 elements (4B/elem)',
     defaultSizes: [65536, 196608, 393216],
     defaultExpectedGrowth: 'linear',
@@ -665,7 +683,9 @@ ${ARG_HELPERS}
   },
   {
     pkg: 'weightedaxes',
-    budgetKey: 'scale:weightedaxes',
+    relPath: 'security-governance/weightedaxes',
+    budgetKey: 'scale:security-governance/weightedaxes',
+    legacyBudgetKey: 'scale:weightedaxes',
     unit: '30-axis scorecard evals',
     defaultSizes: [5000, 20000, 80000],
     defaultExpectedGrowth: 'flat',
@@ -697,7 +717,9 @@ ${ARG_HELPERS}
   },
   {
     pkg: 'cropdiff',
-    budgetKey: 'scale:cropdiff',
+    relPath: 'graphics-media/cropdiff',
+    budgetKey: 'scale:graphics-media/cropdiff',
+    legacyBudgetKey: 'scale:cropdiff',
     unit: 'RGBA pixels (side^2)',
     defaultSizes: [262144, 589824, 1048576],
     defaultExpectedGrowth: 'linear',
@@ -751,7 +773,9 @@ ${ARG_HELPERS}
   },
   {
     pkg: 'perfguard',
-    budgetKey: 'scale:perfguard',
+    relPath: 'verification-dx/perfguard',
+    budgetKey: 'scale:verification-dx/perfguard',
+    legacyBudgetKey: 'scale:perfguard',
     unit: 'gate evaluations',
     defaultSizes: [5000, 25000, 100000],
     defaultExpectedGrowth: 'flat',
@@ -900,9 +924,9 @@ function main() {
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'alien-perf-mem-'));
   try {
     // 1. Compile pure-Alien perfguard verifier CLI once (zero stdlib imports!).
-    const pgLibDir = path.join(opts.repo, 'perfguard', 'lib');
+    const pgLibDir = path.join(opts.repo, 'verification-dx', 'perfguard', 'lib');
     if (!fs.existsSync(path.join(pgLibDir, 'perfguard.aln'))) {
-      throw new Error('Missing perfguard/lib/perfguard.aln — pure-Alien verifier leaf is required');
+      throw new Error('Missing verification-dx/perfguard/lib/perfguard.aln — pure-Alien verifier leaf is required');
     }
     const pgCliSrc = path.join(tmpRoot, 'perfguard_cli.aln');
     const pgCliBin = path.join(tmpRoot, 'perfguard_cli');
@@ -935,13 +959,14 @@ function main() {
     let gc64kTotal = 0;
 
     // 2. Benchmark every discovered package natively (-O2 --strict-types) + Dual-GC (--gc-size 65536).
-    for (const pkg of pkgs) {
-      const pkgDir = path.join(opts.repo, pkg);
+    for (const item of pkgs) {
+      const pkg = item.relPath;
+      const pkgDir = path.join(opts.repo, item.relPath);
       const testFiles = discoverTestFiles(pkgDir);
-      const pkgBuildDir = path.join(tmpRoot, `pkg_${pkg}`);
+      const pkgBuildDir = path.join(tmpRoot, `pkg_${item.group}_${item.pkg}`);
       fs.mkdirSync(pkgBuildDir, { recursive: true });
 
-      const pkgBudget = (budgets && budgets[pkg]) || defaultBudget;
+      const pkgBudget = (budgets && (budgets[item.relPath] || budgets[item.pkg])) || defaultBudget;
       const limitMb = pkgBudget.limit_mb ?? defaultBudget.limit_mb;
       const maxMedianMs = pkgBudget.max_median_ms ?? defaultBudget.max_median_ms;
       const gc64kLimitMb = pkgBudget.gc64k_limit_mb ?? limitMb;
@@ -1100,7 +1125,9 @@ function main() {
       }
 
       pkgReports.push({
-        package: pkg,
+        package: item.relPath,
+        folder: item.pkg,
+        infra_group: item.group,
         compile_ms_total: round3(compileMsTotal),
         binary_bytes_total: binaryBytesTotal,
         wall_min_ms: round3(wallMinTotal),
@@ -1139,14 +1166,14 @@ function main() {
     const scalingReports = [];
     if (!opts.skipScaling) {
       const selectedProbes = opts.pkgs.length > 0
-        ? SCALING_PROBES.filter((p) => opts.pkgs.includes(p.pkg))
+        ? SCALING_PROBES.filter((p) => opts.pkgs.includes(p.pkg) || opts.pkgs.includes(p.relPath))
         : SCALING_PROBES;
 
       for (const probe of selectedProbes) {
-        const pkgDir = path.join(opts.repo, probe.pkg);
+        const pkgDir = path.join(opts.repo, probe.relPath);
         if (!fs.existsSync(path.join(pkgDir, 'alien.sexp'))) continue;
 
-        const scaleBudget = (budgets && budgets[probe.budgetKey]) || {
+        const scaleBudget = (budgets && (budgets[probe.budgetKey] || budgets[probe.legacyBudgetKey])) || {
           limit_mb: defaultBudget.limit_mb,
           max_median_ms: 1500,
           growth: probe.defaultExpectedGrowth,
@@ -1253,7 +1280,8 @@ function main() {
         }
 
         scalingReports.push({
-          package: probe.pkg,
+          package: probe.relPath,
+          folder: probe.pkg,
           budget_key: probe.budgetKey,
           unit: probe.unit,
           sizes,

@@ -25,11 +25,11 @@ Use this skill on startup, before opening PRs, or when prioritizing tasks across
 - Read MCP Resource `studio://principles/core` (or call tool `alien_get_started`) to obtain canonical `version`, `anchorSha256`, and deterministic `hash`.
 - Score tasks via MCP tool `coreprinciples_score` or CLI:
   ```bash
-  "$HOME/.alien/bin/alien-run" -O2 --strict-types --lib-dir coreprinciples/lib ade/mcp/coreprinciples_cli.aln score 5 5 2 false
+  "$HOME/.alien/bin/alien-run" -O2 --strict-types --lib-dir security-governance/coreprinciples/lib ade/mcp/coreprinciples_cli.aln score 5 5 2 false
   ```
 - Audit PR descriptions or status reports via MCP tool `coreprinciples_audit` or CLI:
   ```bash
-  "$HOME/.alien/bin/alien-run" -O2 --strict-types --lib-dir coreprinciples/lib ade/mcp/coreprinciples_cli.aln audit "WHY: verify SKY gate. Evidence: make test passed." false
+  "$HOME/.alien/bin/alien-run" -O2 --strict-types --lib-dir security-governance/coreprinciples/lib ade/mcp/coreprinciples_cli.aln audit "WHY: verify SKY gate. Evidence: make test passed." false
   ```
 
 ## PR Governance & Tamper-Proof Automated CI Vitals (`AGENTS.md` SSOT)

@@ -40,16 +40,27 @@ const ALIEN_BIN_DIR = resolve(
 );
 const ORG_PRINCIPLES = process.env.AIKIT_ORG_PRINCIPLES || "";
 const CLI_SCRIPT = join(__dirname, "coreprinciples_cli.aln");
-const COREPRINCIPLES_LIB = join(ALIEN_LIBS_DIR, "coreprinciples", "lib");
+const COREPRINCIPLES_LIB = join(ALIEN_LIBS_DIR, "security-governance", "coreprinciples", "lib");
 const REGCHECK_CLI = join(ALIEN_LIBS_DIR, "registry", "regcheck_cli.aln");
-const REGCHECK_LIB = join(ALIEN_LIBS_DIR, "regcheck", "lib");
+const REGCHECK_LIB = join(ALIEN_LIBS_DIR, "verification-dx", "regcheck", "lib");
 const REGISTRY_JSON = join(ALIEN_LIBS_DIR, "registry", "registry.json");
 const ABI_JSON = join(ALIEN_LIBS_DIR, "registry", "alien_abi.json");
+const CATALOG_PATH = join(ALIEN_LIBS_DIR, "catalog.json");
 const VITALS_LEDGER_JSON = join(ALIEN_LIBS_DIR, "vitals", "vitals_ledger.json");
 const VITALS_PIN_LOCK = join(ALIEN_LIBS_DIR, "vitals", "vitals_pin.lock");
 const ALIEN_RUN_BIN = join(ALIEN_BIN_DIR, "alien-run");
 const ALIEN_BIN = join(ALIEN_BIN_DIR, "alien");
 const WASM_PATH = join(ALIEN_LIBS_DIR, "ade", "wasm", "aikit_ade_kernels.wasm");
+
+const INFRA_GROUPS = [
+  "ai-inference",
+  "audio-speech",
+  "graphics-media",
+  "algorithms-math",
+  "security-governance",
+  "verification-dx",
+];
+const KNOWN_CAPABILITIES = ["zero-import", "stdlib-only", "caps-none"];
 
 const SERVER_INFO = {
   name: "aikit-alien-libs-mcp",
@@ -65,6 +76,7 @@ const STARTUP_INSTRUCTIONS =
   "Read MCP resources `studio://principles/core` and `studio://registry/index` or call `alien_get_started` on startup.";
 
 const PKG_NAME_RE = /^[a-z][a-z0-9_-]{0,31}$/;
+const PKG_PATH_RE = /^[a-z][a-z0-9-]{0,31}\/[a-z][a-z0-9_-]{0,31}$/;
 const SHA256_RE = /^[0-9a-f]{64}$/;
 
 function getWasm() {
@@ -90,6 +102,15 @@ function runCorePrinciplesAlienCli(cliArgs) {
   return JSON.parse(stdout.trim());
 }
 
+function loadCatalog() {
+  if (!existsSync(CATALOG_PATH)) return null;
+  try {
+    return JSON.parse(readFileSync(CATALOG_PATH, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
 function loadRegistryData() {
   if (!existsSync(REGISTRY_JSON) || !existsSync(ABI_JSON)) {
     throw new Error("Registry files missing (expected registry/registry.json and registry/alien_abi.json)");
@@ -107,7 +128,8 @@ function loadVitalsLedger() {
 }
 
 function computeLiveSourceSha(entry) {
-  const spec = entry.source_files || `${entry.folder}/lib/${entry.folder}.aln`;
+  const pkgPath = entry.path || entry.folder;
+  const spec = entry.source_files || `${pkgPath}/lib/${entry.folder}.aln`;
   const rels = String(spec)
     .split(",")
     .map((s) => s.trim())
@@ -123,11 +145,13 @@ function computeLiveSourceSha(entry) {
 }
 
 function inspectVitalsPin(pkgQuery) {
-  if (typeof pkgQuery !== "string" || !PKG_NAME_RE.test(pkgQuery)) {
-    throw new Error("Invalid package name; must match ^[a-z][a-z0-9_-]{0,31}$");
+  if (typeof pkgQuery !== "string" || (!PKG_NAME_RE.test(pkgQuery) && !PKG_PATH_RE.test(pkgQuery))) {
+    throw new Error("Invalid package name; must match '<pkg>' or '<infra-group>/<pkg>'");
   }
   const ledger = loadVitalsLedger();
-  const entry = (ledger.packages || []).find((p) => p.folder === pkgQuery || p.name === pkgQuery);
+  const entry = (ledger.packages || []).find(
+    (p) => p.folder === pkgQuery || p.name === pkgQuery || p.path === pkgQuery,
+  );
   if (!entry) {
     throw new Error(`Package '${pkgQuery}' not found in vitals/vitals_ledger.json`);
   }
@@ -206,64 +230,201 @@ function auditRegistryZeroInstall(registry, compilerVersion) {
   return null;
 }
 
-function listAlienPackages() {
+function discoverPhysicalPackages() {
   if (!existsSync(ALIEN_LIBS_DIR)) return [];
-  const entries = readdirSync(ALIEN_LIBS_DIR, { withFileTypes: true });
   const pkgs = [];
-  for (const ent of entries) {
-    if (!ent.isDirectory() || !PKG_NAME_RE.test(ent.name)) continue;
-    const manifestPath = join(ALIEN_LIBS_DIR, ent.name, "alien.sexp");
-    if (!existsSync(manifestPath)) continue;
-    const manifest = readFileSync(manifestPath, "utf8");
-    const nameMatch = manifest.match(/\(name\s+([^\s)]+)\)/);
-    const verMatch = manifest.match(/\(version\s+"([^"]+)"\)/);
-    const capsMatch = manifest.match(/\(caps\s+([^\s)]+)\)/);
-    pkgs.push({
-      folder: ent.name,
-      package: nameMatch ? nameMatch[1] : `alien-${ent.name}`,
-      version: verMatch ? verMatch[1] : "0.1.0",
-      caps: capsMatch ? capsMatch[1] : "unknown",
-      hasMakefile: existsSync(join(ALIEN_LIBS_DIR, ent.name, "Makefile")),
-    });
+  for (const group of INFRA_GROUPS) {
+    const groupDir = join(ALIEN_LIBS_DIR, group);
+    if (!existsSync(groupDir)) continue;
+    const subEntries = readdirSync(groupDir, { withFileTypes: true });
+    for (const sub of subEntries) {
+      if (!sub.isDirectory() || !PKG_NAME_RE.test(sub.name)) continue;
+      const pkgDir = join(groupDir, sub.name);
+      const manifestPath = join(pkgDir, "alien.sexp");
+      if (!existsSync(manifestPath)) continue;
+      const manifest = readFileSync(manifestPath, "utf8");
+      const nameMatch = manifest.match(/\(name\s+([^\s)]+)\)/);
+      const verMatch = manifest.match(/\(version\s+"([^"]+)"\)/);
+      const capsMatch = manifest.match(/\(caps\s+([^\s)]+)\)/);
+      pkgs.push({
+        folder: sub.name,
+        infra_group: group,
+        path: `${group}/${sub.name}`,
+        package: nameMatch ? nameMatch[1] : `alien-${sub.name}`,
+        version: verMatch ? verMatch[1] : "0.1.0",
+        caps: capsMatch ? capsMatch[1] : "unknown",
+        hasMakefile: existsSync(join(pkgDir, "Makefile")),
+      });
+    }
   }
   pkgs.sort((a, b) => a.folder.localeCompare(b.folder));
   return pkgs;
 }
 
-function inspectRegistryPackage(pkgFolder) {
-  if (typeof pkgFolder !== "string" || !PKG_NAME_RE.test(pkgFolder)) {
-    throw new Error("Invalid package name; must match ^[a-z][a-z0-9_-]{0,31}$");
+function listAlienPackages(filters = {}) {
+  const catalog = loadCatalog();
+  const allGroups = Array.isArray(catalog?.groups) ? catalog.groups : [];
+  const validGroups = allGroups.length > 0 ? allGroups.map((g) => g.id) : INFRA_GROUPS;
+
+  const catalogPkgMap = new Map();
+  const allCapabilities = new Set(KNOWN_CAPABILITIES);
+  const allTags = new Set();
+  const pendingPackages = [];
+  if (Array.isArray(catalog?.packages)) {
+    for (const p of catalog.packages) {
+      if (p && typeof p.folder === "string") {
+        catalogPkgMap.set(p.folder, p);
+        for (const c of p.capabilities || []) allCapabilities.add(c);
+        for (const t of p.secondary_tags || []) allTags.add(t);
+        if (p.status === "pending-pr") pendingPackages.push(p);
+      }
+    }
+  }
+
+  let infraGroup = filters.infra_group ?? null;
+  if (infraGroup !== null && infraGroup !== undefined && infraGroup !== "") {
+    if (typeof infraGroup !== "string") {
+      throw new Error("infra_group must be a string");
+    }
+    if (!validGroups.includes(infraGroup)) {
+      throw new Error(`Unknown infra_group '${infraGroup}'. Valid groups: ${validGroups.join(", ")}`);
+    }
+  } else {
+    infraGroup = null;
+  }
+
+  let capability = filters.capability ?? null;
+  if (capability !== null && capability !== undefined && capability !== "") {
+    if (typeof capability !== "string") {
+      throw new Error("capability must be a string");
+    }
+    if (!allCapabilities.has(capability)) {
+      throw new Error(
+        `Unknown capability '${capability}'. Valid capabilities: ${[...allCapabilities].sort().join(", ")}`,
+      );
+    }
+  } else {
+    capability = null;
+  }
+
+  let tag = filters.tag ?? null;
+  if (tag !== null && tag !== undefined && tag !== "") {
+    if (typeof tag !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(tag)) {
+      throw new Error("tag must be a lowercase kebab-case string (e.g. 'text-processing', 'binary-encoding')");
+    }
+  } else {
+    tag = null;
+  }
+
+  const diskPkgs = discoverPhysicalPackages();
+  const pkgs = [];
+  for (const base of diskPkgs) {
+    const meta = catalogPkgMap.get(base.folder);
+    const merged = meta
+      ? {
+          ...base,
+          role: meta.role,
+          leaves_count: meta.leaves_count,
+          zero_import_leaves_count: meta.zero_import_leaves_count,
+          dependencies: meta.dependencies,
+          capabilities: meta.capabilities,
+          maturity: meta.maturity,
+          secondary_tags: meta.secondary_tags,
+        }
+      : {
+          ...base,
+          capabilities: [`caps-${base.caps}`],
+          secondary_tags: [],
+        };
+    if (infraGroup && merged.infra_group !== infraGroup) continue;
+    if (capability && !(merged.capabilities || []).includes(capability)) continue;
+    if (tag && !(merged.secondary_tags || []).includes(tag)) continue;
+    pkgs.push(merged);
+  }
+
+  const groups = (infraGroup ? allGroups.filter((g) => g.id === infraGroup) : allGroups).map((g) => ({
+    id: g.id,
+    title: g.title,
+    make_target: g.make_target,
+    packageCount: (g.packages || []).length,
+  }));
+
+  return {
+    layout: "option-b-physical-infra-subdirs",
+    infra_group: infraGroup,
+    tag,
+    capability,
+    totalPackages: diskPkgs.length,
+    returnedPackages: pkgs.length,
+    packages: pkgs,
+    pendingPackages,
+    groups,
+    taxonomyPolicy: catalog?.taxonomy_policy || null,
+  };
+}
+
+function resolvePackageDir(pkgRef) {
+  if (typeof pkgRef !== "string") {
+    throw new Error("Invalid package name; expected '<pkg>' or '<infra-group>/<pkg>'");
+  }
+  if (PKG_PATH_RE.test(pkgRef)) {
+    const [group, folder] = pkgRef.split("/");
+    if (!INFRA_GROUPS.includes(group)) {
+      throw new Error(`Unknown infra_group '${group}'. Valid groups: ${INFRA_GROUPS.join(", ")}`);
+    }
+    const pkgDir = join(ALIEN_LIBS_DIR, group, folder);
+    if (!existsSync(join(pkgDir, "alien.sexp"))) {
+      throw new Error(`Package '${pkgRef}' not found in alien-libs`);
+    }
+    return { folder, infra_group: group, path: pkgRef, pkgDir };
+  }
+  if (PKG_NAME_RE.test(pkgRef)) {
+    const found = discoverPhysicalPackages().find((p) => p.folder === pkgRef || p.package === pkgRef);
+    if (!found) {
+      throw new Error(`Package '${pkgRef}' not found in alien-libs`);
+    }
+    return {
+      folder: found.folder,
+      infra_group: found.infra_group,
+      path: found.path,
+      pkgDir: join(ALIEN_LIBS_DIR, found.infra_group, found.folder),
+    };
+  }
+  throw new Error("Invalid package name; must match '<pkg>' or '<infra-group>/<pkg>'");
+}
+
+function inspectRegistryPackage(pkgRef) {
+  if (typeof pkgRef !== "string" || (!PKG_NAME_RE.test(pkgRef) && !PKG_PATH_RE.test(pkgRef))) {
+    throw new Error("Invalid package name; must match '<pkg>' or '<infra-group>/<pkg>'");
   }
   const { registry, abi } = loadRegistryData();
-  const entry = registry.packages.find((p) => p.folder === pkgFolder || p.name === pkgFolder);
+  const entry = registry.packages.find(
+    (p) => p.folder === pkgRef || p.name === pkgRef || p.path === pkgRef,
+  );
   if (!entry) {
-    throw new Error(`Package '${pkgFolder}' not found in registry/registry.json`);
+    throw new Error(`Package '${pkgRef}' not found in registry/registry.json`);
   }
-  const manifestPath = join(ALIEN_LIBS_DIR, entry.folder, "alien.sexp");
+  const relPath = entry.path || `${entry.infra_group}/${entry.folder}`;
+  const manifestPath = join(ALIEN_LIBS_DIR, relPath, "alien.sexp");
   const liveSha256 = existsSync(manifestPath)
     ? createHash("sha256").update(readFileSync(manifestPath)).digest("hex")
     : null;
   return {
     ...entry,
+    path: relPath,
     liveManifestSha256: liveSha256,
     digestMatchesDisk: liveSha256 !== null && liveSha256 === entry.manifest_sha256,
     ciPinVersion: abi.ciPin.version,
     commands: {
-      check: `make -C ${entry.folder} check`,
-      test: `make -C ${entry.folder} test`,
-      use: `alien-run --lib-dir alien-libs/${entry.folder}/lib your_program.aln`,
+      check: `make -C ${relPath} check`,
+      test: `make -C ${relPath} test`,
+      use: `alien-run --lib-dir alien-libs/${relPath}/lib your_program.aln`,
     },
   };
 }
 
-function runLeafPackageCheck(pkgFolder, mode) {
-  if (typeof pkgFolder !== "string" || !PKG_NAME_RE.test(pkgFolder)) {
-    throw new Error("Invalid package name; must match ^[a-z][a-z0-9_-]{0,31}$");
-  }
-  const pkgDir = join(ALIEN_LIBS_DIR, pkgFolder);
-  if (!existsSync(join(pkgDir, "alien.sexp"))) {
-    throw new Error(`Package '${pkgFolder}' not found in alien-libs`);
-  }
+function runLeafPackageCheck(pkgRef, mode) {
+  const { path: relPath, pkgDir } = resolvePackageDir(pkgRef);
   const target = mode === "check" ? "check" : "test";
   const t0 = performance.now();
   const stdout = execFileSync("make", ["-C", pkgDir, target], {
@@ -278,7 +439,7 @@ function runLeafPackageCheck(pkgFolder, mode) {
   });
   const elapsedMs = Math.round((performance.now() - t0) * 100) / 100;
   return {
-    package: pkgFolder,
+    package: relPath,
     target,
     passed: true,
     elapsedMs,
@@ -390,23 +551,41 @@ const TOOLS = [
   {
     name: "alien_list_packages",
     description:
-      "Lists all installed Pure-Alien leaf packages in ALIEN_LIBS_DIR with version and capability isolation metadata.",
+      "Lists installed Pure-Alien leaf packages in ALIEN_LIBS_DIR across the 6 physical infra-group subdirectories (filterable by infra_group, tag, or capability).",
     inputSchema: {
       type: "object",
-      properties: {},
+      properties: {
+        infra_group: { type: "string", enum: INFRA_GROUPS },
+        tag: { type: "string", description: "Optional kebab-case secondary tag filter (e.g. text-processing)." },
+        capability: { type: "string", enum: KNOWN_CAPABILITIES },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "list_alien_libs",
+    description:
+      "Lists Pure-Alien leaf libraries from the 6-group physical layout & SSOT catalog (filterable by infra_group, tag, or capability).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        infra_group: { type: "string", enum: INFRA_GROUPS },
+        tag: { type: "string", description: "Optional kebab-case secondary tag filter (e.g. text-processing)." },
+        capability: { type: "string", enum: KNOWN_CAPABILITIES },
+      },
       additionalProperties: false,
     },
   },
   {
     name: "alien_run_leaf",
     description:
-      "Runs `make check` (--caps none --strict-types) or `make test` on an allowlisted Pure-Alien leaf package (requires Alien compiler installed).",
+      "Runs `make check` (--caps none --strict-types) or `make test` on an allowlisted Pure-Alien leaf package (accepts '<pkg>' or '<infra-group>/<pkg>'; requires Alien compiler installed).",
     inputSchema: {
       type: "object",
       properties: {
         package: {
           type: "string",
-          description: "Folder name of the leaf package (e.g. coreprinciples, receiptproof, fixedarena, regcheck).",
+          description: "Folder name or physical path (e.g. 'coreprinciples' or 'security-governance/coreprinciples').",
         },
         mode: {
           type: "string",
@@ -421,10 +600,11 @@ const TOOLS = [
   {
     name: "alien_libs.registry.list",
     description:
-      "Lists Pure-Alien leaf packages from registry/registry.json with ABI pins, SHA-256 digests, and alien-pit scores (filterable by pitGatedOnly or minPitBps).",
+      "Lists Pure-Alien leaf packages from registry/registry.json with physical paths, ABI pins, SHA-256 digests, and alien-pit scores (filterable by infra_group, pitGatedOnly, or minPitBps).",
     inputSchema: {
       type: "object",
       properties: {
+        infra_group: { type: "string", enum: INFRA_GROUPS },
         pitGatedOnly: { type: "boolean", default: false },
         minPitBps: { type: "integer", minimum: 0, maximum: 10000, default: 0 },
       },
@@ -434,13 +614,13 @@ const TOOLS = [
   {
     name: "alien_libs.registry.inspect",
     description:
-      "Inspects one Pure-Alien leaf package from registry/registry.json, verifying live manifest SHA-256 against disk and returning ABI pin and 1-command run snippets.",
+      "Inspects one Pure-Alien leaf package from registry/registry.json (accepts '<pkg>' or '<infra-group>/<pkg>'), verifying live manifest SHA-256 against disk and returning ABI pin and 1-command run snippets.",
     inputSchema: {
       type: "object",
       properties: {
         package: {
           type: "string",
-          description: "Package folder name (e.g. coreprinciples, receiptproof, fixedarena, regcheck).",
+          description: "Package folder name or physical path (e.g. 'regcheck' or 'verification-dx/regcheck').",
         },
       },
       required: ["package"],
@@ -634,6 +814,7 @@ function handleRequest(req) {
         const startup = wasm
           ? wasm.cpStartupInstructions(orgP)
           : runCorePrinciplesAlienCli(["startup", orgP]);
+        const listing = listAlienPackages({});
         payload = {
           ...startup,
           runtimeMode: wasm ? "wasm-0import-zero-install" : "native-alien-cli",
@@ -646,9 +827,15 @@ function handleRequest(req) {
                 memoryPages: wasm.memoryPages(),
               }
             : null,
-          packages: listAlienPackages(),
+          packages: listing.packages,
+          pendingPackages: listing.pendingPackages,
+          groups: listing.groups,
+          taxonomyPolicy: listing.taxonomyPolicy,
           smokeCommands: {
             testAll: "make -j test",
+            listGroups: "make list-groups",
+            checkCatalog: "make check-catalog",
+            checkVitals: "make check-vitals",
             verifyRegistry: "node registry/verify_registry.mjs",
             adeSmoke: "node ade/smoke-test.mjs",
             bootstrap: "node ade/bootstrap.mjs --client all",
@@ -736,9 +923,14 @@ function handleRequest(req) {
       } else if (name === "weightedaxes_score") {
         if (!wasm) throw new Error("weightedaxes_score requires prebuilt ade/wasm/aikit_ade_kernels.wasm");
         payload = wasm.waDefaultScoreBps(args.scores);
-      } else if (name === "alien_list_packages") {
+      } else if (name === "alien_list_packages" || name === "list_alien_libs") {
+        const listing = listAlienPackages({
+          infra_group: args.infra_group ?? null,
+          tag: args.tag ?? null,
+          capability: args.capability ?? null,
+        });
         payload = {
-          packages: listAlienPackages(),
+          ...listing,
           wasmZeroInstallAvailable: wasm !== null,
           alienCompilerAvailable: existsSync(ALIEN_BIN) && existsSync(ALIEN_RUN_BIN),
         };
@@ -748,7 +940,12 @@ function handleRequest(req) {
         const { registry, abi } = loadRegistryData();
         const pitGatedOnly = Boolean(args.pitGatedOnly);
         const minPitBps = Number.isInteger(args.minPitBps) ? args.minPitBps : 0;
+        const groupFilter = typeof args.infra_group === "string" && args.infra_group !== "" ? args.infra_group : null;
+        if (groupFilter && !INFRA_GROUPS.includes(groupFilter)) {
+          throw new Error(`Unknown infra_group '${groupFilter}'. Valid groups: ${INFRA_GROUPS.join(", ")}`);
+        }
         const filtered = registry.packages.filter((p) => {
+          if (groupFilter && p.infra_group !== groupFilter) return false;
           if (pitGatedOnly && !p.pit_gated) return false;
           if (p.alien_pit_bps < minPitBps) return false;
           return true;

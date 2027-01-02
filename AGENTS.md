@@ -34,12 +34,12 @@ Every Pull Request opened against `AIKitLLC/alien-libs` MUST satisfy BOTH rules:
   - **Section 4** MUST record real local pre-push K=2 `alien-pit` evidence (`>= 9000 bps`, `killed/total`, `0 unviable`, `0` new pragmas), `source_sha256`, version, and honest SKY competitor gap.
 - Non-library PRs (docs, tooling, CI, or ADE changes with zero `lib/**` files modified) MUST write `N/A — non-library PR (no package lib/** files modified)` in Sections 3 and 4 while still complying with Sections 1, 2, 5, 6 and zero-leak rules.
 
-## 3. Repository Layout Compatibility
+## 3. Repository Layout (Option B Physical 6-Group Subdirectories)
 
-Tools and workflows MUST cleanly support BOTH:
-- **Flat layout (current `main`):** `<pkg>/alien.sexp`, `<pkg>/lib/**`, `<pkg>/tests/**`
-- **Option B 6-group layout:** `<infra-group>/<pkg>/alien.sexp`, `<infra-group>/<pkg>/lib/**` across `ai-inference`, `algorithms-math`, `audio-speech`, `graphics-media`, `security-governance`, `verification-dx`
+All 41 standalone packages live under 6 physical `<infra-group>/<pkg>/` folders (SSOT: `catalog.json` / `catalog.sexp`, verified by `make check-catalog`):
+- `ai-inference/`, `audio-speech/`, `graphics-media/`, `algorithms-math/`, `security-governance/`, `verification-dx/`
 - Non-package directories (`.github`, `ade`, `benchmarks`, `build`, `cabi`, `docs`, `registry`, `tools`, `vitals`) are never treated as Alien leaf packages.
+- Zero stray flat `<pkg>/alien.sexp` folders are allowed at repo root.
 
 ## 4. Mandatory Local Verification Gates (Run Before Push)
 
@@ -47,12 +47,14 @@ Run all applicable gates and record exact results:
 
 1. **Formatting & `--caps none --strict-types` isolation:**
    ```bash
-   "$HOME/.alien/bin/alien-fmt" --check <pkg>/lib/*.aln <pkg>/tests/*.aln
-   make -C <pkg> test
+   "$HOME/.alien/bin/alien-fmt" --check <group>/<pkg>/lib/*.aln <group>/<pkg>/tests/*.aln
+   make -C <group>/<pkg> test
    ```
-2. **Full package test suite:**
+2. **Full package test suite & catalog/vitals gates:**
    ```bash
    make -j test
+   make check-catalog
+   make check-vitals && rm -rf build
    ```
 3. **Performance, OS Peak RSS, `--gc-size 65536` & 3-Size Scaling gate (`ade-budgets.json`):**
    ```bash

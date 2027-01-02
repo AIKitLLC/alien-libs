@@ -40,7 +40,7 @@
       "version": "0.1.0",
       "git_tag": "coreprinciples-v0.1.0",
       "caps": "none",
-      "source_files": "coreprinciples/lib/coreprinciples.aln,coreprinciples/lib/coreprinciples/doctrine.aln,coreprinciples/lib/coreprinciples/envelope.aln,coreprinciples/lib/coreprinciples/gate.aln,coreprinciples/lib/coreprinciples/hash.aln",
+      "source_files": "security-governance/coreprinciples/lib/coreprinciples.aln,security-governance/coreprinciples/lib/coreprinciples/doctrine.aln,security-governance/coreprinciples/lib/coreprinciples/envelope.aln,security-governance/coreprinciples/lib/coreprinciples/gate.aln,security-governance/coreprinciples/lib/coreprinciples/hash.aln",
       "prev_source_sha256": "c96728693f59ee29cbf286a2640b5a36ac990421bb5dcf08043ecd7cfaa44922",
       "source_sha256": "c96728693f59ee29cbf286a2640b5a36ac990421bb5dcf08043ecd7cfaa44922",
       "prev_manifest_sha256": "a645c55c94c09b1de9dc867cb58eb27b9af694d49e460d736aa43b2d0be2cddf",
@@ -101,7 +101,9 @@
           "sla_grade": "A",
           "notes": "v0.1.0 baseline verified under default GC & --gc-size 65536 (0 source edits)."
         }
-      ]
+      ],
+      "infra_group": "security-governance",
+      "path": "security-governance/coreprinciples"
     },
     {
       "folder": "cropdiff",
@@ -110,7 +112,7 @@
       "version": "0.1.0",
       "git_tag": "cropdiff-v0.1.0",
       "caps": "none",
-      "source_files": "cropdiff/lib/cropdiff.aln,cropdiff/lib/cropdiff/guards.aln,cropdiff/lib/cropdiff/metrics.aln,cropdiff/lib/cropdiff/svg.aln,cropdiff/lib/cropdiff/verdict.aln",
+      "source_files": "graphics-media/cropdiff/lib/cropdiff.aln,graphics-media/cropdiff/lib/cropdiff/guards.aln,graphics-media/cropdiff/lib/cropdiff/metrics.aln,graphics-media/cropdiff/lib/cropdiff/svg.aln,graphics-media/cropdiff/lib/cropdiff/verdict.aln",
       "prev_source_sha256": "6a308bb8d06e4f6c208d9d2255e754b66b93afbf7236f13d80ad650ebf7ca1dd",
       "source_sha256": "6a308bb8d06e4f6c208d9d2255e754b66b93afbf7236f13d80ad650ebf7ca1dd",
       "prev_manifest_sha256": "cf7459470d29e1b999cabc78fed9205dc77e02a008208071657a196c46bb17a5",
@@ -171,7 +173,9 @@
           "sla_grade": "A_PLUS",
           "notes": "v0.1.0 baseline verified under default GC & --gc-size 65536 (0 source edits)."
         }
-      ]
+      ],
+      "infra_group": "graphics-media",
+      "path": "graphics-media/cropdiff"
     },
     {
       "folder": "flowmatch",
@@ -180,7 +184,7 @@
       "version": "0.1.0",
       "git_tag": "flowmatch-v0.1.0",
       "caps": "none",
-      "source_files": "flowmatch/lib/flowmatch.aln",
+      "source_files": "ai-inference/flowmatch/lib/flowmatch.aln",
       "prev_source_sha256": "48bf34805e8040e5fd67ec7428e425c966cdd038b309ebde103dc093ae9cd4a5",
       "source_sha256": "48bf34805e8040e5fd67ec7428e425c966cdd038b309ebde103dc093ae9cd4a5",
       "prev_manifest_sha256": "57f9642f73373015f5c86038b3c530584886c34463b577b23ee6622b57d6a7c2",
@@ -248,7 +252,9 @@
           "sla_grade": "A",
           "notes": "Hoisted exp(mu) out of shifted-sigmas loop; renamed parameter t->tm to eliminate unviable PIT mutants; fixed eq/2 shadowing in test suite; hardened PIT to 9843 bps."
         }
-      ]
+      ],
+      "infra_group": "ai-inference",
+      "path": "ai-inference/flowmatch"
     },
     {
       "folder": "hybridbridge",
@@ -257,7 +263,7 @@
       "version": "0.1.0",
       "git_tag": "hybridbridge-v0.1.0",
       "caps": "none",
-      "source_files": "hybridbridge/lib/hybridbridge.aln",
+      "source_files": "security-governance/hybridbridge/lib/hybridbridge.aln",
       "prev_source_sha256": "67e5dee93515aa3883a5441cb356f287ce30df7b7deb8ce9a8671900ee140c30",
       "source_sha256": "67e5dee93515aa3883a5441cb356f287ce30df7b7deb8ce9a8671900ee140c30",
       "prev_manifest_sha256": "51e325f78649e7cbc235ca4afe1dadf7de29015c64b408f931eb716c47fb554d",
@@ -318,7 +324,9 @@
           "sla_grade": "A_PLUS",
           "notes": "v0.1.0 baseline verified under default GC & --gc-size 65536 (0 source edits)."
         }
-      ]
+      ],
+      "infra_group": "security-governance",
+      "path": "security-governance/hybridbridge"
     },
     {
       "folder": "isodiorama",
@@ -327,7 +335,7 @@
       "version": "0.1.0",
       "git_tag": "isodiorama-v0.1.0",
       "caps": "none",
-      "source_files": "isodiorama/lib/isodiorama.aln,isodiorama/lib/isodiorama/camera.aln,isodiorama/lib/isodiorama/cull.aln,isodiorama/lib/isodiorama/picking.aln,isodiorama/lib/isodiorama/vec3.aln",
+      "source_files": "graphics-media/isodiorama/lib/isodiorama.aln,graphics-media/isodiorama/lib/isodiorama/camera.aln,graphics-media/isodiorama/lib/isodiorama/cull.aln,graphics-media/isodiorama/lib/isodiorama/picking.aln,graphics-media/isodiorama/lib/isodiorama/vec3.aln",
       "prev_source_sha256": "05203aeae4702e0c1e8ce96bc99112a3f5f3c6c8fbbea67c89da7dc1844cafbd",
       "source_sha256": "05203aeae4702e0c1e8ce96bc99112a3f5f3c6c8fbbea67c89da7dc1844cafbd",
       "prev_manifest_sha256": "01480a13ce368808f277701b24e9c288b30939a296da714d1f65b8793852bdbc",
@@ -388,7 +396,9 @@
           "sla_grade": "A_PLUS",
           "notes": "v0.1.0 baseline verified under default GC & --gc-size 65536 (0 source edits)."
         }
-      ]
+      ],
+      "infra_group": "graphics-media",
+      "path": "graphics-media/isodiorama"
     },
     {
       "folder": "libvitals",
@@ -397,7 +407,7 @@
       "version": "0.1.0",
       "git_tag": "libvitals-v0.1.0",
       "caps": "none",
-      "source_files": "libvitals/lib/libvitals.aln",
+      "source_files": "verification-dx/libvitals/lib/libvitals.aln",
       "prev_source_sha256": "eec6b289fb61c2c4ab8fae9a647a7d6b34358f2555b838433036c17d348e00af",
       "source_sha256": "eec6b289fb61c2c4ab8fae9a647a7d6b34358f2555b838433036c17d348e00af",
       "prev_manifest_sha256": "2db0cb94abe27092221fd0d9bd63a473ee3540e416fa9f0ba506f7418d124ba5",
@@ -458,7 +468,9 @@
           "sla_grade": "A_PLUS",
           "notes": "New 18th Pure-Alien leaf package (--caps none): SemVer source-hash drift gate (BLOCK_HASH_DRIFT_WITHOUT_BUMP), immutable <name>@<semver>#sha256:<hex> pin parser, and Vitals SLA & delta evaluator (9519 bps, 198/208, 0 unviable)."
         }
-      ]
+      ],
+      "infra_group": "verification-dx",
+      "path": "verification-dx/libvitals"
     },
     {
       "folder": "membudget",
@@ -467,7 +479,7 @@
       "version": "0.1.0",
       "git_tag": "membudget-v0.1.0",
       "caps": "none",
-      "source_files": "membudget/lib/membudget.aln",
+      "source_files": "ai-inference/membudget/lib/membudget.aln",
       "prev_source_sha256": "a9b488e203aabaf205f1c87d9417e4e3e75ba1de47eb50c9746b79af97f2d51c",
       "source_sha256": "a9b488e203aabaf205f1c87d9417e4e3e75ba1de47eb50c9746b79af97f2d51c",
       "prev_manifest_sha256": "56de949bd2d515799ec8e7082fd8de3e9bd9f13744230a5841dc16d13393d9f0",
@@ -535,7 +547,9 @@
           "sla_grade": "A",
           "notes": "Eliminated redundant budget pass in mb-max-batch-slots and duplicate negative guards; added 61-bit saturation slow-path & boundary PIT tests reaching 9352 bps."
         }
-      ]
+      ],
+      "infra_group": "ai-inference",
+      "path": "ai-inference/membudget"
     },
     {
       "folder": "pose14",
@@ -544,7 +558,7 @@
       "version": "0.1.0",
       "git_tag": "pose14-v0.1.0",
       "caps": "none",
-      "source_files": "pose14/lib/pose14.aln,pose14/lib/pose14/audit.aln,pose14/lib/pose14/geom.aln,pose14/lib/pose14/rom.aln",
+      "source_files": "graphics-media/pose14/lib/pose14.aln,graphics-media/pose14/lib/pose14/audit.aln,graphics-media/pose14/lib/pose14/geom.aln,graphics-media/pose14/lib/pose14/rom.aln",
       "prev_source_sha256": "8d1114455df9f6c197fab509f8eba86403d8f1c04f7d6d8fc6eea20524baecb7",
       "source_sha256": "8d1114455df9f6c197fab509f8eba86403d8f1c04f7d6d8fc6eea20524baecb7",
       "prev_manifest_sha256": "610f76ffa3e822ad29661401b020adf451e43c0539348a5c8fa778df83f01c8f",
@@ -605,7 +619,9 @@
           "sla_grade": "A_PLUS",
           "notes": "v0.1.0 baseline verified under default GC & --gc-size 65536 (0 source edits)."
         }
-      ]
+      ],
+      "infra_group": "graphics-media",
+      "path": "graphics-media/pose14"
     },
     {
       "folder": "redact",
@@ -614,7 +630,7 @@
       "version": "0.1.0",
       "git_tag": "redact-v0.1.0",
       "caps": "none",
-      "source_files": "redact/lib/redact.aln,redact/lib/redact/entropy.aln,redact/lib/redact/ip_text.aln,redact/lib/redact/pan_luhn.aln,redact/lib/redact/pii_scan.aln,redact/lib/redact/secret_scan.aln,redact/lib/redact/spans.aln,redact/lib/redact/stream.aln",
+      "source_files": "security-governance/redact/lib/redact.aln,security-governance/redact/lib/redact/entropy.aln,security-governance/redact/lib/redact/ip_text.aln,security-governance/redact/lib/redact/pan_luhn.aln,security-governance/redact/lib/redact/pii_scan.aln,security-governance/redact/lib/redact/secret_scan.aln,security-governance/redact/lib/redact/spans.aln,security-governance/redact/lib/redact/stream.aln",
       "prev_source_sha256": "654df5ac1c1959c19e2498cc7780322f0aa3fe5a7d6e497dee4466f1949db612",
       "source_sha256": "654df5ac1c1959c19e2498cc7780322f0aa3fe5a7d6e497dee4466f1949db612",
       "prev_manifest_sha256": "08f26a9f3469e082d42132da46ddff6282da040c0d19dc186a3eeef666860059",
@@ -682,7 +698,9 @@
           "sla_grade": "A",
           "notes": "Eliminated redundant duplicate word-boundary check in redact.aln and formatted ip_text.aln; all 5 modules pass alien-pit >=9000 bps (redact=9230, pan_luhn=10000, ip_text=9183, pii_scan=9259, secret_scan=9291; aggregate 672/720 = 9333 bps, 0 unviable)."
         }
-      ]
+      ],
+      "infra_group": "security-governance",
+      "path": "security-governance/redact"
     },
     {
       "folder": "regcheck",
@@ -691,7 +709,7 @@
       "version": "0.1.0",
       "git_tag": "regcheck-v0.1.0",
       "caps": "none",
-      "source_files": "regcheck/lib/regcheck.aln",
+      "source_files": "verification-dx/regcheck/lib/regcheck.aln",
       "prev_source_sha256": "bf6dd7f1e8076bcb1adacbd4a1ef07a7caefa24a7aa3c045b5435ee263152dc2",
       "source_sha256": "bf6dd7f1e8076bcb1adacbd4a1ef07a7caefa24a7aa3c045b5435ee263152dc2",
       "prev_manifest_sha256": "2529a003333130cc79772a0d2dae5b98a6c4fdd20dc14c2aab768da2159b6769",
@@ -752,7 +770,9 @@
           "sla_grade": "A_PLUS",
           "notes": "v0.1.0 baseline verified under default GC & --gc-size 65536 (0 source edits)."
         }
-      ]
+      ],
+      "infra_group": "verification-dx",
+      "path": "verification-dx/regcheck"
     },
     {
       "folder": "rope",
@@ -761,7 +781,7 @@
       "version": "0.1.0",
       "git_tag": "rope-v0.1.0",
       "caps": "none",
-      "source_files": "rope/lib/rope.aln",
+      "source_files": "ai-inference/rope/lib/rope.aln",
       "prev_source_sha256": "8d9cf1606d0d6db714e19d64394ef918ad6d3d95afba89ea5d59c71115878d41",
       "source_sha256": "8d9cf1606d0d6db714e19d64394ef918ad6d3d95afba89ea5d59c71115878d41",
       "prev_manifest_sha256": "04cb11dfb099215897310487a9465afa6d5e5bcf6ab3b8bf97720f30938d26f9",
@@ -829,7 +849,9 @@
           "sla_grade": "A",
           "notes": "Fused cos/sin RoPE table generation with division-free row/col stepping and division-free 2D grid-ids; added input dimension guards; fixed eq/2 shadowing; reached 9733 bps."
         }
-      ]
+      ],
+      "infra_group": "ai-inference",
+      "path": "ai-inference/rope"
     },
     {
       "folder": "safetensors",
@@ -838,7 +860,7 @@
       "version": "0.1.0",
       "git_tag": "safetensors-v0.1.0",
       "caps": "none",
-      "source_files": "safetensors/lib/safetensors.aln,safetensors/lib/safetensors/dtypes.aln,safetensors/lib/safetensors/metadata.aln",
+      "source_files": "ai-inference/safetensors/lib/safetensors.aln,ai-inference/safetensors/lib/safetensors/dtypes.aln,ai-inference/safetensors/lib/safetensors/metadata.aln",
       "prev_source_sha256": "08d6a095fff02eb5e07ef3853b26a172a70962d47f34f3c3f3a1554ce3870934",
       "source_sha256": "08d6a095fff02eb5e07ef3853b26a172a70962d47f34f3c3f3a1554ce3870934",
       "prev_manifest_sha256": "3a504a56945a6127b6e445da6793ab46db7a347abaacf727396ab8f513b17eb0",
@@ -906,7 +928,9 @@
           "sla_grade": "B",
           "notes": "Eliminated recursive cat string allocations in encode-f32 8-byte header padding via direct strbuf push and removed duplicate header-size guard; expanded dtype/escape/offset PIT suite to 9166 bps (187/204, 0 unviable)."
         }
-      ]
+      ],
+      "infra_group": "ai-inference",
+      "path": "ai-inference/safetensors"
     },
     {
       "folder": "springpolicy",
@@ -915,7 +939,7 @@
       "version": "0.1.0",
       "git_tag": "springpolicy-v0.1.0",
       "caps": "none",
-      "source_files": "springpolicy/lib/springpolicy.aln",
+      "source_files": "graphics-media/springpolicy/lib/springpolicy.aln",
       "prev_source_sha256": "e18148f515ea6c4a07feb2562bdca8e700f4bad3346f69166f2383fb9de14d80",
       "source_sha256": "e18148f515ea6c4a07feb2562bdca8e700f4bad3346f69166f2383fb9de14d80",
       "prev_manifest_sha256": "5a9bb0fed71cdad9221806e1d32a7cda02e5e7f7a0e95c43ae633c5b254a7cf5",
@@ -976,7 +1000,9 @@
           "sla_grade": "A",
           "notes": "v0.1.0 baseline verified under default GC & --gc-size 65536 (0 source edits)."
         }
-      ]
+      ],
+      "infra_group": "graphics-media",
+      "path": "graphics-media/springpolicy"
     },
     {
       "folder": "statemachine",
@@ -985,7 +1011,7 @@
       "version": "0.1.0",
       "git_tag": "statemachine-v0.1.0",
       "caps": "none",
-      "source_files": "statemachine/lib/statemachine.aln",
+      "source_files": "graphics-media/statemachine/lib/statemachine.aln",
       "prev_source_sha256": "fad2ed4daf78b507b9a24858114d637f4186f0fb8a6d6bbc7498ad462e127ed8",
       "source_sha256": "fad2ed4daf78b507b9a24858114d637f4186f0fb8a6d6bbc7498ad462e127ed8",
       "prev_manifest_sha256": "e9a0cb7456789acb6deb39f7f946c18a5592278644354dd4649e334dfd494705",
@@ -1046,7 +1072,9 @@
           "sla_grade": "B",
           "notes": "v0.1.0 baseline spot-checked with alien-pit (9053 bps, 220/243, 0 unviable) & --gc-size 65536."
         }
-      ]
+      ],
+      "infra_group": "graphics-media",
+      "path": "graphics-media/statemachine"
     },
     {
       "folder": "temporalflicker",
@@ -1055,7 +1083,7 @@
       "version": "0.1.0",
       "git_tag": "temporalflicker-v0.1.0",
       "caps": "none",
-      "source_files": "temporalflicker/lib/temporalflicker.aln",
+      "source_files": "graphics-media/temporalflicker/lib/temporalflicker.aln",
       "prev_source_sha256": "15edd6bccfcf3d3d0ec42c70cbf610952a0cb2dbb9222ffee221d1711b4b2fd0",
       "source_sha256": "15edd6bccfcf3d3d0ec42c70cbf610952a0cb2dbb9222ffee221d1711b4b2fd0",
       "prev_manifest_sha256": "7f74ecc4e1a5f403aec3a87565d70840d77f7001144d5f5e9a748c01e1a25c80",
@@ -1116,7 +1144,9 @@
           "sla_grade": "A_PLUS",
           "notes": "v0.1.0 baseline verified under default GC & --gc-size 65536 (0 source edits)."
         }
-      ]
+      ],
+      "infra_group": "graphics-media",
+      "path": "graphics-media/temporalflicker"
     },
     {
       "folder": "tilelod",
@@ -1125,7 +1155,7 @@
       "version": "0.1.0",
       "git_tag": "tilelod-v0.1.0",
       "caps": "none",
-      "source_files": "tilelod/lib/tilelod.aln",
+      "source_files": "graphics-media/tilelod/lib/tilelod.aln",
       "prev_source_sha256": "1afdcb7cdfa3c5c73fa0eaaace454476963859b31dec24aed581e6584211b5d0",
       "source_sha256": "1afdcb7cdfa3c5c73fa0eaaace454476963859b31dec24aed581e6584211b5d0",
       "prev_manifest_sha256": "3c3692db6c2d88d441a66a4bb9b1a6ec41ee8492f32f9753ccf2e0c5c1f0d8e6",
@@ -1186,7 +1216,9 @@
           "sla_grade": "B",
           "notes": "v0.1.0 baseline spot-checked with alien-pit (9083 bps, 317/349, 0 unviable) & --gc-size 65536."
         }
-      ]
+      ],
+      "infra_group": "graphics-media",
+      "path": "graphics-media/tilelod"
     },
     {
       "folder": "tokenizer",
@@ -1195,7 +1227,7 @@
       "version": "0.1.0",
       "git_tag": "tokenizer-v0.1.0",
       "caps": "none",
-      "source_files": "tokenizer/lib/tokenizer.aln,tokenizer/lib/tokenizer/bpe.aln,tokenizer/lib/tokenizer/chat.aln,tokenizer/lib/tokenizer/trie.aln,tokenizer/lib/tokenizer/utf8_cls.aln",
+      "source_files": "ai-inference/tokenizer/lib/tokenizer.aln,ai-inference/tokenizer/lib/tokenizer/bpe.aln,ai-inference/tokenizer/lib/tokenizer/chat.aln,ai-inference/tokenizer/lib/tokenizer/trie.aln,ai-inference/tokenizer/lib/tokenizer/utf8_cls.aln",
       "prev_source_sha256": "f54dd80f97041fb8cb164d0170bc110528ea814334dd3894a6c48edc79a62c4f",
       "source_sha256": "f54dd80f97041fb8cb164d0170bc110528ea814334dd3894a6c48edc79a62c4f",
       "prev_manifest_sha256": "b7236236d3911ac5665acbbe46f849621d8f23f763ccda1641a5817fb7a6d5f3",
@@ -1264,7 +1296,9 @@
           "sla_grade": "B",
           "notes": "Single-arena !i64-vec BPE encoder eliminating per-word i64-vec & cons-cell churn (10.63x faster N_large under --gc-size 65536: 172.14ms -> 16.19ms; 3.46x lower p99 latency); single-pass split-ws; full PIT suite >=9000 bps (0 unviable)."
         }
-      ]
+      ],
+      "infra_group": "ai-inference",
+      "path": "ai-inference/tokenizer"
     },
     {
       "folder": "weightedaxes",
@@ -1273,7 +1307,7 @@
       "version": "0.1.0",
       "git_tag": "weightedaxes-v0.1.0",
       "caps": "none",
-      "source_files": "weightedaxes/lib/weightedaxes.aln,weightedaxes/lib/weightedaxes/profiles.aln,weightedaxes/lib/weightedaxes/ranking.aln,weightedaxes/lib/weightedaxes/scoring.aln",
+      "source_files": "security-governance/weightedaxes/lib/weightedaxes.aln,security-governance/weightedaxes/lib/weightedaxes/profiles.aln,security-governance/weightedaxes/lib/weightedaxes/ranking.aln,security-governance/weightedaxes/lib/weightedaxes/scoring.aln",
       "prev_source_sha256": "be771f3dc0ffd7f07f59dac3d9954748278d38aa366ae3502a8a2036baec220c",
       "source_sha256": "be771f3dc0ffd7f07f59dac3d9954748278d38aa366ae3502a8a2036baec220c",
       "prev_manifest_sha256": "fd31ec030aa02a0a22d6af81e4648a45e900ef75a00eeb72d461c76b1631135e",
@@ -1334,7 +1368,9 @@
           "sla_grade": "A_PLUS",
           "notes": "v0.1.0 baseline verified under default GC & --gc-size 65536 (0 source edits)."
         }
-      ]
+      ],
+      "infra_group": "security-governance",
+      "path": "security-governance/weightedaxes"
     }
   ]
 }

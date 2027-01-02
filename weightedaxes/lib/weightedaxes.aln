@@ -1,0 +1,241 @@
+;;; weighted_axes_30.aln -- Deterministic 30-Axis Multi-Level Weighted Benchmark & ICE Scorer
+;;;
+;;; Pure (--strict-types --caps none) zero-dependency Alien leaf library implementing:
+;;;   - 5-Level x 6-Axis (= 30 axes) weighted scoring in exact basis points (10,000 bps = 100.00%)
+;;;   - Level rollups (normalized 0..10000 bps and total contribution bps)
+;;;   - Deterministic competition ranking & stable descending sort
+;;;   - Sensitivity analysis (Equal-Levels 20/20/20/20/20 & Incumbent-Stress 15/15/20/25/25)
+;;;   - Core Principles v1.0 (AIKitLLC/lumilink-be#8033) Decision Doctrine: Score = I * C / E
+;;;   - IEEE-754 NaN / +/-Inf safe telemetry-to-score conversion
+
+(module weightedaxes
+  (export default-level-weights default-axis-weights
+          equal-level-weights equal-level-axis-weights
+          incumbent-stress-level-weights incumbent-stress-axis-weights
+          weights-valid? scores-valid?
+          weighted-raw-sum weighted-score-bps
+          level-score-bps level-contrib-bps
+          rank-of-index sort-indices-desc
+          axis-gap-raw ice-score-x100 ice-tier-code
+          safe-f64-to-score sensitivity-delta-bps)
+
+  ;; Default 5-level weights (bps): L1=2500, L2=2500, L3=2000, L4=1500, L5=1500 (sum=10000).
+  (def default-level-weights () -> (vec i64)
+    (vec 2500 2500 2000 1500 1500))
+
+  ;; Default 30-axis weights (bps), 6 axes per level, summing strictly to 10000 bps.
+  (def default-axis-weights () -> (vec i64)
+    (vec
+      500 450 450 400 350 350
+      450 450 450 400 400 350
+      350 400 350 350 300 250
+      250 250 250 250 250 250
+      300 250 250 300 200 200))
+
+  ;; Sensitivity Profile A: Equal level weights (2000 bps each, sum=10000).
+  (def equal-level-weights () -> (vec i64)
+    (vec 2000 2000 2000 2000 2000))
+
+  ;; Sensitivity Profile A: 30-axis weights normalized to 2000 bps per level (sum=10000).
+  (def equal-level-axis-weights () -> (vec i64)
+    (vec
+      400 360 360 320 280 280
+      360 360 360 320 320 280
+      350 400 350 350 300 250
+      334 334 333 333 333 333
+      400 334 333 400 267 266))
+
+  ;; Sensitivity Profile B: Incumbent-Favored Stress Test (15/15/20/25/25, sum=10000).
+  (def incumbent-stress-level-weights () -> (vec i64)
+    (vec 1500 1500 2000 2500 2500))
+
+  ;; Sensitivity Profile B: 30-axis weights emphasizing Creative & Ecosystem Maturity (sum=10000).
+  (def incumbent-stress-axis-weights () -> (vec i64)
+    (vec
+      300 270 270 240 210 210
+      270 270 270 240 240 210
+      350 400 350 350 300 250
+      417 417 417 417 416 416
+      500 417 417 500 333 333))
+
+  ;; Sums 6 positive axis weights starting at base; returns -1 if any entry is <= 0.
+  (def- sum-level-pos ((axis-w (vec i64)) (base i64) (j i64) (acc i64)) -> i64
+    (if (fx>= j 6)
+      acc
+      (let ((w (vec-ref axis-w (fx+ base j))))
+        (if (fx<= w 0)
+          -1
+          (sum-level-pos axis-w base (fx+ j 1) (fx+ acc w))))))
+
+  ;; Validates all 5 levels match level-w and sum to 10000 bps.
+  (def- check-levels ((axis-w (vec i64)) (level-w (vec i64)) (lvl i64) (total i64)) -> bool
+    (if (fx>= lvl 5)
+      (fx= total 10000)
+      (let ((ls (sum-level-pos axis-w (fx* lvl 6) 0 0)))
+        (if (or (fx< ls 0) (not (fx= ls (vec-ref level-w lvl))))
+          nil
+          (check-levels axis-w level-w (fx+ lvl 1) (fx+ total ls))))))
+
+  ;; True iff axis-w has 30 positive weights matching each of the 5 level-w targets and summing to 10000 bps.
+  (def weights-valid? ((axis-w (vec i64)) (level-w (vec i64))) -> bool
+    (if (or (not (fx= (vec-len axis-w) 30))
+            (not (fx= (vec-len level-w) 5)))
+      nil
+      (check-levels axis-w level-w 0 0)))
+
+  ;; Tail-recursive bounds check for 30 integer scores in [0, 100].
+  (def- check-scores-loop ((scores (vec i64)) (i i64)) -> bool
+    (if (fx>= i 30)
+      t
+      (let ((s (vec-ref scores i)))
+        (if (or (fx< s 0) (fx> s 100))
+          nil
+          (check-scores-loop scores (fx+ i 1))))))
+
+  ;; True iff scores has 30 integer entries each within [0, 100].
+  (def scores-valid? ((scores (vec i64))) -> bool
+    (if (not (fx= (vec-len scores) 30))
+      nil
+      (check-scores-loop scores 0)))
+
+  ;; Tail-recursive dot product over [idx, end).
+  (def- dot-range ((scores (vec i64)) (axis-w (vec i64)) (idx i64) (end i64) (acc i64)) -> i64
+    (if (fx>= idx end)
+      acc
+      (dot-range scores axis-w (fx+ idx 1) end
+                 (fx+ acc (fx* (vec-ref scores idx) (vec-ref axis-w idx))))))
+
+  ;; Tail-recursive weight sum over [idx, end).
+  (def- sum-range ((axis-w (vec i64)) (idx i64) (end i64) (acc i64)) -> i64
+    (if (fx>= idx end)
+      acc
+      (sum-range axis-w (fx+ idx 1) end (fx+ acc (vec-ref axis-w idx)))))
+
+  ;; Exact raw weighted sum: sum_{i=0..29} (scores[i] * axis-w[i]) in [0, 1000000], or -1 on invalid input.
+  (def weighted-raw-sum ((scores (vec i64)) (axis-w (vec i64))) -> i64
+    (if (or (not (scores-valid? scores))
+            (not (fx= (vec-len axis-w) 30)))
+      -1
+      (dot-range scores axis-w 0 30 0)))
+
+  ;; Overall weighted score in bps (0..10000, where 8425 = 84.25/100.00), half-up rounded; -1 on invalid input.
+  (def weighted-score-bps ((scores (vec i64)) (axis-w (vec i64))) -> i64
+    (let ((raw (weighted-raw-sum scores axis-w)))
+      (if (fx< raw 0)
+        -1
+        (fx/ (fx+ raw 50) 100))))
+
+  ;; Normalized level score in bps (0..10000) for level lvl in [0..4]; -1 on invalid input.
+  (def level-score-bps ((scores (vec i64)) (axis-w (vec i64)) (lvl i64)) -> i64
+    (if (or (fx< lvl 0)
+            (fx>= lvl 5)
+            (not (scores-valid? scores))
+            (not (fx= (vec-len axis-w) 30)))
+      -1
+      (let* ((base (fx* lvl 6))
+             (end (fx+ base 6))
+             (raw (dot-range scores axis-w base end 0))
+             (wsum (sum-range axis-w base end 0)))
+        (if (fx<= wsum 0)
+          -1
+          (fx/ (fx+ (fx* raw 100) (fx/ wsum 2)) wsum)))))
+
+  ;; Contribution of level lvl in [0..4] toward the 10000-bps overall score; -1 on invalid input.
+  (def level-contrib-bps ((scores (vec i64)) (axis-w (vec i64)) (lvl i64)) -> i64
+    (if (or (fx< lvl 0)
+            (fx>= lvl 5)
+            (not (scores-valid? scores))
+            (not (fx= (vec-len axis-w) 30)))
+      -1
+      (let* ((base (fx* lvl 6))
+             (raw (dot-range scores axis-w base (fx+ base 6) 0)))
+        (fx/ (fx+ raw 50) 100))))
+
+  ;; Counts entries in totals strictly greater than target.
+  (def- count-greater ((totals (vec i64)) (target i64) (i i64) (n i64) (rank i64)) -> i64
+    (if (fx>= i n)
+      rank
+      (count-greater totals target (fx+ i 1) n
+                     (if (fx> (vec-ref totals i) target) (fx+ rank 1) rank))))
+
+  ;; Standard competition rank (1-based: 1 + count of strictly greater totals); -1 if idx out of bounds.
+  (def rank-of-index ((totals (vec i64)) (idx i64)) -> i64
+    (let ((n (vec-len totals)))
+      (if (or (fx< idx 0) (fx>= idx n))
+        -1
+        (count-greater totals (vec-ref totals idx) 0 n 1))))
+
+  ;; Initializes a unique vector with 0, 1, ..., n-1.
+  (def- fill-iota ((dst (!vec i64)) (i i64) (n i64)) -> (!vec i64)
+    (if (fx>= i n)
+      dst
+      (fill-iota (put dst i i) (fx+ i 1) n)))
+
+  ;; Shifts elements smaller than key-val rightward and inserts key-idx stably.
+  (def- insert-desc ((totals (vec i64)) (ord (!vec i64)) (j i64) (key-idx i64) (key-val i64)) -> (!vec i64)
+    (if (fx< j 0)
+      (put ord 0 key-idx)
+      (let ((prev-idx (vec-ref ord j)))
+        (if (fx< (vec-ref totals prev-idx) key-val)
+          (insert-desc totals (put ord (fx+ j 1) prev-idx) (fx- j 1) key-idx key-val)
+          (put ord (fx+ j 1) key-idx)))))
+
+  ;; Insertion-sort outer pass for descending order.
+  (def- sort-desc-loop ((totals (vec i64)) (ord (!vec i64)) (i i64) (n i64)) -> (vec i64)
+    (if (fx>= i n)
+      (let ((done ord)) done)
+      (let* ((key-idx (vec-ref ord i))
+             (key-val (vec-ref totals key-idx)))
+        (sort-desc-loop totals (insert-desc totals ord (fx- i 1) key-idx key-val) (fx+ i 1) n))))
+
+  ;; Stable descending insertion sort returning indices [0..n-1] ordered by totals[idx] desc (lower index wins ties).
+  (def sort-indices-desc ((totals (vec i64))) -> (vec i64)
+    (let ((n (vec-len totals)))
+      (sort-desc-loop totals (fill-iota (vec-make n 0) 0 n) 1 n)))
+
+  ;; Exact raw weighted gap on one axis: max(0, leader - subject) * axis-weight, or -1 on invalid bounds.
+  (def axis-gap-raw ((leader-score i64) (subject-score i64) (axis-weight i64)) -> i64
+    (cond
+      ((or (fx< leader-score 0)
+           (fx> leader-score 100)
+           (fx< subject-score 0)
+           (fx> subject-score 100)
+           (fx<= axis-weight 0))
+       -1)
+      ((fx<= leader-score subject-score) 0)
+      (t (fx* (fx- leader-score subject-score) axis-weight))))
+
+  ;; Core Principles v1.0 (lumilink-be#8033) Decision Doctrine: Score = (I * C / E) * 100, half-up rounded.
+  ;; Inputs I, C, E must lie in [1, 5]; returns -1 on invalid input.
+  (def ice-score-x100 ((impact i64) (confidence i64) (effort i64)) -> i64
+    (if (or (fx< impact 1) (fx> impact 5)
+            (fx< confidence 1) (fx> confidence 5)
+            (fx< effort 1) (fx> effort 5))
+      -1
+      (fx/ (fx+ (fx* (fx* impact confidence) 100) (fx/ effort 2)) effort)))
+
+  ;; Priority tier from scaled ICE score: 0=P0 (>=1000), 1=P1 (>=600), 2=P2 (>=300), 3=P3 (<300), -1=invalid.
+  (def ice-tier-code ((score-x100 i64)) -> i64
+    (cond
+      ((fx< score-x100 0) -1)
+      ((fx>= score-x100 1000) 0)
+      ((fx>= score-x100 600) 1)
+      ((fx>= score-x100 300) 2)
+      (t 3)))
+
+  ;; Safe IEEE-754 f64 telemetry score [0.0, 100.0] -> integer [0, 100] (half-up); rejects NaN / +/-Inf / out-of-range with -1.
+  (def safe-f64-to-score ((x f64)) -> i64
+    (if (or (not (f64= (f64- x x) 0.0))
+            (f64< x 0.0)
+            (f64> x 100.0))
+      -1
+      (let ((v (f64->int (f64+ x 0.5))))
+        (if (fixnump v) v -1))))
+
+  ;; Sensitivity delta in bps: score(alt-w) - score(base-w), or -10001 if either input is invalid.
+  (def sensitivity-delta-bps ((scores (vec i64)) (base-w (vec i64)) (alt-w (vec i64))) -> i64
+    (let ((b (weighted-score-bps scores base-w))
+          (a (weighted-score-bps scores alt-w)))
+      (if (or (fx< b 0) (fx< a 0))
+        -10001
+        (fx- a b)))))

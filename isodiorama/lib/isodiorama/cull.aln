@@ -1,0 +1,79 @@
+;;; lib/isodiorama/cull.aln -- Open-Front 2-Wall Dollhouse Culling & 3-Mood Lighting Curves
+;;; Standalone zero-import pure-Alien leaf (--caps none --strict-types).
+
+(module isodiorama.cull
+  (export V3 MoodPalette
+          dollhouse-wall-visible dollhouse-back-wall-signs
+          mood-preset-t mood-palette mood-ambient mood-emissive-boost)
+
+  (type V3 (tuple f64 f64 f64))
+  (type MoodPalette (tuple V3 V3 V3 V3))
+
+  (def- f64le ((a f64) (b f64)) -> bool (or (f64< a b) (f64= a b)))
+  (def- f64ge ((a f64) (b f64)) -> bool (or (f64> a b) (f64= a b)))
+  (def- safe-01 ((x f64)) -> f64
+    (cond
+      ((or (not (f64= x x)) (f64< x 0.0) (f64> x 1000000000.0)) 0.0)
+      ((f64> x 1.0) 1.0)
+      (t x)))
+  (def- lerp ((a f64) (b f64) (u f64)) -> f64 (f64+ a (f64* (f64- b a) u)))
+  (def- lerp3 ((ax f64) (ay f64) (az f64) (bx f64) (by f64) (bz f64) (u f64)) -> V3
+    (vec (lerp ax bx u) (lerp ay by u) (lerp az bz u)))
+  (def- norm-lerp3 ((ax f64) (ay f64) (az f64) (bx f64) (by f64) (bz f64) (u f64)) -> V3
+    (let* ((x (lerp ax bx u))
+           (y (lerp ay by u))
+           (z (lerp az bz u))
+           (inv (f64/ 1.0 (f64sqrt (f64+ (f64* x x) (f64+ (f64* y y) (f64* z z)))))))
+      (vec (f64* x inv) (f64* y inv) (f64* z inv))))
+
+  ;; Wall IDs: 0 = always visible, 1 = -X, 2 = +X, 3 = -Y, 4 = +Y.
+  (def dollhouse-wall-visible ((wall-id i64) (fwd V3)) -> bool
+    (cond
+      ((fx= wall-id 1) (f64< (at fwd 0) 0.0))
+      ((fx= wall-id 2) (f64ge (at fwd 0) 0.0))
+      ((fx= wall-id 3) (f64< (at fwd 1) 0.0))
+      ((fx= wall-id 4) (f64ge (at fwd 1) 0.0))
+      (t t)))
+
+  ;; Active (sx, sy) back-wall signs (+1 or -1) for any camera forward vector.
+  (def dollhouse-back-wall-signs ((fwd V3)) -> (tuple i64 i64)
+    (vec (if (f64ge (at fwd 0) 0.0) 1 -1)
+         (if (f64ge (at fwd 1) 0.0) 1 -1)))
+
+  ;; Preset selector: 0=day (0.0), 1=sunset (0.5), 2=night (1.0), other=-1.0 (scene default).
+  (def mood-preset-t ((mood-id i64)) -> f64
+    (cond
+      ((fx= mood-id 0) 0.0)
+      ((fx= mood-id 1) 0.5)
+      ((fx= mood-id 2) 1.0)
+      (t -1.0)))
+
+  ;; Returns (sky-top, sky-horizon, light-dir, light-tint) for theme-t in [0.0, 1.0].
+  ;; Pre-normalized unit light dirs + branch-local scalar interpolation (zero wasted endpoint V3 allocs).
+  (def mood-palette ((theme-t f64)) -> MoodPalette
+    (let ((tt (safe-01 theme-t)))
+      (if (f64le tt 0.5)
+        (let ((u (f64* tt 2.0)))
+          (vec (lerp3 0.80 0.87 0.94 0.23 0.11 0.22 u)
+               (lerp3 0.95 0.95 0.97 0.96 0.62 0.04 u)
+               (norm-lerp3 -0.4192539782839767 -0.6521728551084083 0.6335393449624538
+                           -0.8156368516736073 -0.43918907397809624 0.37644777769551105 u)
+               (lerp3 1.00 0.99 0.96 1.06 0.82 0.56 u)))
+        (let ((u (f64* (f64- tt 0.5) 2.0)))
+          (vec (lerp3 0.23 0.11 0.22 0.05 0.05 0.09 u)
+               (lerp3 0.96 0.62 0.04 0.08 0.08 0.15 u)
+               (norm-lerp3 -0.8156368516736073 -0.43918907397809624 0.37644777769551105
+                           0.3495461487312142 -0.5492868051490508 0.7590144943877794 u)
+               (lerp3 1.06 0.82 0.56 0.58 0.66 0.92 u))))))
+
+  (def mood-ambient ((theme-t f64)) -> f64
+    (let ((tt (safe-01 theme-t)))
+      (if (f64le tt 0.5)
+        (lerp 0.30 0.22 (f64* tt 2.0))
+        (lerp 0.22 0.12 (f64* (f64- tt 0.5) 2.0)))))
+
+  (def mood-emissive-boost ((theme-t f64)) -> f64
+    (let ((tt (safe-01 theme-t)))
+      (if (f64le tt 0.5)
+        (lerp 0.16 0.26 (f64* tt 2.0))
+        (lerp 0.26 0.48 (f64* (f64- tt 0.5) 2.0))))))

@@ -1,59 +1,38 @@
 ;;; lib/coreprinciples/hash.aln -- Dual-lane 64-bit FNV-1a fingerprinting & constant-scan hex verification
-;;; Zero-import pure leaf (--caps none --strict-types).
+;;; Standalone zero-import pure-Alien leaf (--caps none --strict-types).
 
 (module coreprinciples.hash
-  (export cp-hash64-hex cp-hash64-pair-hex
-          cp-valid-hex? cp-valid-sha256-hex?
+  (export cp-hash64-hex cp-valid-hex? cp-valid-sha256-hex?
           cp-verify-hash? cp-hash-changed?)
-
-  (def- HEX-DIGITS () -> str "0123456789abcdef")
 
   ;; 32-bit FNV-1a step masked to u32 (max product = 4294967295 * 16777619 < 2^57 << 2^60 - 1).
   (def- fnv32-step ((h i64) (b i64)) -> i64
-    (fxand (fx* (fxxor h (fxand b 255)) 16777619) 4294967295))
-
-  (def- hash-lane1 ((s str) (i i64) (n i64) (h i64)) -> i64
-    (if (fx>= i n) h (hash-lane1 s (fx+ i 1) n (fnv32-step h (byte s i)))))
-
-  ;; Second independent lane salted with global byte position (off + i) and alternate seed.
-  (def- hash-lane2-off ((s str) (i i64) (n i64) (off i64) (h i64)) -> i64
-    (if (fx>= i n)
-      h
-      (hash-lane2-off s (fx+ i 1) n off
-                      (fnv32-step h (fxxor (byte s i) (fxand (fx+ (fx+ off i) 17) 255))))))
+    (fxand (fx* (fxxor h b) 16777619) 4294967295))
 
   (def- push-hex-u32 ((sb !strbuf) (v i64) (shift i64)) -> !strbuf
     (if (fx< shift 0)
       sb
       (push-hex-u32
-        (strbuf-push-byte! sb (byte (HEX-DIGITS) (fxand (fxshr v shift) 15)))
+        (strbuf-push-byte! sb (byte "0123456789abcdef" (fxand (fxshr v shift) 15)))
         v
         (fx- shift 4))))
 
-  (def- format-hash64 ((h1 i64) (h2 i64)) -> str
-    (let* (((sb0 !strbuf) (strbuf-new (len (HEX-DIGITS))))
-           ((sb1 !strbuf) (push-hex-u32 sb0 h1 28))
-           ((sb2 !strbuf) (push-hex-u32 sb1 h2 28)))
-      (strbuf-to-str sb2)))
+  ;; Single-pass dual-lane 64-bit FNV-1a: lane 1 raw bytes, lane 2 position-salted with alternate seed.
+  (def- hash-both-hex ((s str) (i i64) (n i64) (h1 i64) (h2 i64)) -> str
+    (if (fx>= i n)
+      (let* (((sb0 !strbuf) (strbuf-new 16))
+             ((sb1 !strbuf) (push-hex-u32 sb0 h1 28))
+             ((sb2 !strbuf) (push-hex-u32 sb1 h2 28)))
+        (strbuf-to-str sb2))
+      (let ((b (byte s i)))
+        (hash-both-hex s (fx+ i 1) n
+          (fnv32-step h1 b)
+          (fnv32-step h2 (fxxor b (fxand (fx+ i 17) 255)))))))
 
   ;; Deterministic 16-char lowercase hex digest (dual-lane 64-bit FNV-1a) for hash change detection.
   (def cp-hash64-hex ((s str)) -> str
-    (let* ((n (len s))
-           (h1 (hash-lane1 s 0 n 2166136261))
-           (h2 (hash-lane2-off s 0 n 0 (fnv32-step 33554467 n))))
-      (format-hash64 h1 h2)))
-
-  ;; Streaming zero-allocation 64-bit digest of (cat a <sep-byte> b).
-  (def cp-hash64-pair-hex ((a str) (sep i64) (b str)) -> str
-    (let* ((na (len a))
-           (nb (len b))
-           (h1a (hash-lane1 a 0 na 2166136261))
-           (h1b (hash-lane1 b 0 nb (fnv32-step h1a sep)))
-           (seed2 (fnv32-step 33554467 (fx+ (fx+ na 1) nb)))
-           (h2a (hash-lane2-off a 0 na 0 seed2)))
-      (->> (fnv32-step h2a (fxxor sep (fxand (fx+ na 17) 255)))
-        (hash-lane2-off b 0 nb (fx+ na 1))
-        (format-hash64 h1b))))
+    (let ((n (len s)))
+      (hash-both-hex s 0 n 2166136261 (fnv32-step 33554467 (fxand n 255)))))
 
   (def- hex-lower? ((b i64)) -> bool
     (or (and (fx>= b 48) (fx<= b 57))
@@ -81,7 +60,6 @@
       (eq-const-loop a b (fx+ i 1) n (fxor acc (fxxor (byte a i) (byte b i))))))
 
   ;; Verifies that expected and actual are valid lowercase hex strings of identical length and content.
-  ;; When eq-const-loop == 0, expected and actual are byte-for-byte identical, so checking hex-loop once suffices.
   (def cp-verify-hash? ((expected str) (actual str)) -> bool
     (let ((ne (len expected))
           (na (len actual)))

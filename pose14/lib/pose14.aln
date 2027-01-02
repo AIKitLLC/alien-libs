@@ -1,8 +1,9 @@
-;;; lib/pose14.aln -- Physics-Constrained 14-Bone Pose & Analytic 2-Bone IK Solver Facade
-;;; Pure (--caps none --strict-types). Composed from 2 zero-import leaves + Alien stdlib `raster_math`:
-;;;   - pose14.rom    : Zero-import anatomical 14-bone ROM limits (<= 11 branches/fn)
-;;;   - pose14.checks : Zero-import IEEE-754 geometry, phase timing & motion-audit guards
-;;;   - pose14        : Analytic 2-bone IK, damped pendulum ODE & walk-cycle simulator
+;;; lib/pose14.aln -- Pure-Alien (--caps none --strict-types) Physics-Constrained 14-Bone Pose Solver
+;;; Composes three standalone zero-import leaves (pose14.rom, pose14.geom, pose14.audit) + stdlib raster_math:
+;;;   - Anatomical 14-bone ROM limits (binary-split O(log N) lookup & validation)
+;;;   - Analytic 2-bone Law-of-Cosines IK foot pinning (unboxed multi-value pole/ray, zero temp Vec3)
+;;;   - Hip-led chest counter-rotation, delayed follow-through phase & 1-DOF damped pendulum ODE
+;;;   - 4 deterministic motion self-checks (foot slide, joint pop, capsule clearance, loop seam)
 
 (module pose14
   (export Vec3 make-vec3 vec3-x vec3-y vec3-z
@@ -20,15 +21,18 @@
           evaluate-audit-verdict
           walk-hip-pos walk-foot-target run-walk-cycle-audit)
 
-  (import pose14.rom :as rom)
-  (import pose14.checks :as ck)
   (import raster_math :as rm)
+  (import pose14.rom :as rom)
+  (import pose14.geom :as geom)
+  (import pose14.audit :as aud)
 
-  ;; 3D Cartesian vector in meters (X=actor-left, Y=rear, Z=up).
-  (struct Vec3
-    (x f64)
-    (y f64)
-    (z f64))
+  ;; ---- Re-exported types & constructors ----
+
+  (type Vec3 geom/Vec3)
+  (def make-vec3 ((x f64) (y f64) (z f64)) -> Vec3 (geom/make-vec3 x y z))
+  (def vec3-x ((v Vec3)) -> f64 (geom/vec3-x v))
+  (def vec3-y ((v Vec3)) -> f64 (geom/vec3-y v))
+  (def vec3-z ((v Vec3)) -> f64 (geom/vec3-z v))
 
   ;; Result of analytic 2-bone leg IK solve.
   (struct Ik2Result
@@ -37,255 +41,214 @@
     (knee-deg f64)
     (valid bool))
 
-  ;; State of a 1-DOF damped hanging prop pendulum (angle rad, angular velocity rad/s).
-  (struct PendulumState
-    (theta f64)
-    (omega f64))
+  (type PendulumState aud/PendulumState)
+  (def make-pendulumstate ((th f64) (om f64)) -> PendulumState (aud/make-pendulumstate th om))
+  (def pendulumstate-theta ((s PendulumState)) -> f64 (aud/pendulumstate-theta s))
+  (def pendulumstate-omega ((s PendulumState)) -> f64 (aud/pendulumstate-omega s))
 
-  ;; Aggregated deterministic 4-check motion audit verdict.
-  (struct PoseAudit
-    (pass bool)
-    (slide-mm i64)
-    (pop-deg i64)
-    (clips i64)
-    (seam-mm i64)
-    (rom-errs i64))
+  (type PoseAudit aud/PoseAudit)
+  (def make-poseaudit ((ok bool) (sl i64) (pop i64) (cl i64) (sm i64) (re i64)) -> PoseAudit
+    (aud/make-poseaudit ok sl pop cl sm re))
+  (def poseaudit-pass ((a PoseAudit)) -> bool (aud/poseaudit-pass a))
+  (def poseaudit-slide-mm ((a PoseAudit)) -> i64 (aud/poseaudit-slide-mm a))
+  (def poseaudit-pop-deg ((a PoseAudit)) -> i64 (aud/poseaudit-pop-deg a))
+  (def poseaudit-clips ((a PoseAudit)) -> i64 (aud/poseaudit-clips a))
+  (def poseaudit-seam-mm ((a PoseAudit)) -> i64 (aud/poseaudit-seam-mm a))
+  (def poseaudit-rom-errs ((a PoseAudit)) -> i64 (aud/poseaudit-rom-errs a))
 
-  ;; ---- Private Unboxed f64 Helpers for Hot IK / Walk-Cycle Path ----
-
-  (def- fin? ((x f64)) -> bool (f64= (f64- x x) 0.0))
-  (def- fle ((a f64) (b f64)) -> bool (or (f64< a b) (f64= a b)))
-  (def- fge ((a f64) (b f64)) -> bool (or (f64> a b) (f64= a b)))
-  (def- fabs ((x f64)) -> f64 (if (f64< x 0.0) (f64- 0.0 x) x))
-  (def- fmax ((a f64) (b f64)) -> f64 (if (f64> a b) a b))
-  (def- fclamp ((x f64) (lo f64) (hi f64)) -> f64
-    (cond ((f64< x lo) lo) ((f64> x hi) hi) (t x)))
-
-  ;; ---- Re-exported ROM & Geometry Primitives ----
+  ;; ---- Re-exported Leaf Primitives ----
 
   (def rom-min-deg ((joint-id i64) (axis i64)) -> f64 (rom/rom-min-deg joint-id axis))
   (def rom-max-deg ((joint-id i64) (axis i64)) -> f64 (rom/rom-max-deg joint-id axis))
   (def clamp-rom-deg ((joint-id i64) (axis i64) (deg f64)) -> f64 (rom/clamp-rom-deg joint-id axis deg))
   (def in-rom? ((joint-id i64) (axis i64) (deg f64)) -> bool (rom/in-rom? joint-id axis deg))
 
-  ;; Returns t iff all three coordinates of v are finite IEEE-754 f64 numbers.
-  (def vec3-finite? ((v Vec3)) -> bool
-    (and (fin? (vec3-x v))
-         (fin? (vec3-y v))
-         (fin? (vec3-z v))))
+  (def vec3-finite? ((v Vec3)) -> bool (geom/vec3-finite? v))
+  (def vec3-dist ((a Vec3) (b Vec3)) -> f64 (geom/vec3-dist a b))
+  (def point-seg-dist3 ((p Vec3) (a Vec3) (b Vec3)) -> f64 (geom/point-seg-dist3 p a b))
+  (def delayed-phase ((frame-idx i64) (frame-count i64) (lag-frames i64)) -> f64
+    (geom/delayed-phase frame-idx frame-count lag-frames))
+  (def impact-frame-index ((impact-t-s f64) (fps i64) (frame-count i64)) -> i64
+    (geom/impact-frame-index impact-t-s fps frame-count))
 
-  ;; Euclidean 3D distance between a and b, or -1.0 if any coordinate is non-finite.
-  (def vec3-dist ((a Vec3) (b Vec3)) -> f64
-    (if (and (vec3-finite? a) (vec3-finite? b))
-      (let ((dx (f64- (vec3-x a) (vec3-x b)))
-            (dy (f64- (vec3-y a) (vec3-y b)))
-            (dz (f64- (vec3-z a) (vec3-z b))))
-        (f64sqrt (f64+ (f64* dx dx) (f64+ (f64* dy dy) (f64* dz dz)))))
-      -1.0))
+  (def check-foot-slide? ((prev-foot Vec3) (cur-foot Vec3) (max-slide-m f64)) -> bool
+    (geom/check-foot-slide? prev-foot cur-foot max-slide-m))
+  (def check-joint-pop? ((prev-deg f64) (cur-deg f64) (max-pop-deg f64)) -> bool
+    (aud/check-joint-pop? prev-deg cur-deg max-pop-deg))
+  (def check-capsule-clear? ((pt Vec3) (seg-a Vec3) (seg-b Vec3) (min-clear-m f64)) -> bool
+    (geom/check-capsule-clear? pt seg-a seg-b min-clear-m))
+  (def check-loop-seam? ((first-pt Vec3) (last-pt Vec3) (max-seam-m f64)) -> bool
+    (geom/check-loop-seam? first-pt last-pt max-seam-m))
+  (def evaluate-audit-verdict ((slide-m f64) (pop-deg f64) (clip-count i64) (seam-m f64)
+                               (rom-errs i64) (max-slide-m f64) (max-pop-deg f64)
+                               (max-seam-m f64)) -> PoseAudit
+    (aud/evaluate-audit-verdict slide-m pop-deg clip-count seam-m rom-errs max-slide-m max-pop-deg max-seam-m))
 
-  ;; Shortest 3D Euclidean distance from point p to line segment a..b (-1.0 if non-finite).
-  (def point-seg-dist3 ((p Vec3) (a Vec3) (b Vec3)) -> f64
-    (ck/point-seg-dist3-xyz (vec3-x p) (vec3-y p) (vec3-z p)
-                            (vec3-x a) (vec3-y a) (vec3-z a)
-                            (vec3-x b) (vec3-y b) (vec3-z b)))
+  ;; ---- Analytic 2-Bone IK Solver (Zero Temporary Vec3 Allocation) ----
 
-  ;; ---- Analytic 2-Bone Law-of-Cosines IK Solver ----
-
-  (def- ortho-pole ((ux f64) (uy f64) (uz f64) (bend Vec3)) -> Vec3
-    (let* ((bx (vec3-x bend))
-           (by (vec3-y bend))
-           (bz (vec3-z bend))
+  (def- ortho-pole ((ux f64) (uy f64) (uz f64) (bend Vec3)) -> (values f64 f64 f64)
+    (let* ((bx (geom/vec3-x bend))
+           (by (geom/vec3-y bend))
+           (bz (geom/vec3-z bend))
            (dot-b (f64+ (f64* bx ux) (f64+ (f64* by uy) (f64* bz uz))))
            (px (f64- bx (f64* dot-b ux)))
            (py (f64- by (f64* dot-b uy)))
            (pz (f64- bz (f64* dot-b uz)))
            (plen (f64sqrt (f64+ (f64* px px) (f64+ (f64* py py) (f64* pz pz))))))
       (if (f64> plen 1.0e-6)
-        (make-vec3 (f64/ px plen) (f64/ py plen) (f64/ pz plen))
-        (make-vec3 0.0 -1.0 0.0))))
+        (let ((inv (f64/ 1.0 plen)))
+          (values (f64* px inv) (f64* py inv) (f64* pz inv)))
+        (values 0.0 -1.0 0.0))))
 
-  (def- ray-unit ((vx f64) (vy f64) (vz f64) (raw-d f64)) -> Vec3
+  (def- ray-unit ((vx f64) (vy f64) (vz f64) (raw-d f64)) -> (values f64 f64 f64)
     (if (f64> raw-d 1.0e-6)
-      (make-vec3 (f64/ vx raw-d) (f64/ vy raw-d) (f64/ vz raw-d))
-      (make-vec3 0.0 0.0 -1.0)))
+      (let ((inv (f64/ 1.0 raw-d)))
+        (values (f64* vx inv) (f64* vy inv) (f64* vz inv)))
+      (values 0.0 0.0 -1.0)))
 
   ;; Analytic 2-bone Law-of-Cosines IK solver pinning ankle to target within reach.
   (def solve-two-bone-ik ((hip Vec3) (target Vec3) (l1 f64) (l2 f64) (bend-dir Vec3)) -> Ik2Result
-    (if (or (not (vec3-finite? hip))
-            (not (vec3-finite? target))
-            (not (vec3-finite? bend-dir))
-            (not (fin? l1))
-            (not (fin? l2))
-            (fle l1 0.0)
-            (fle l2 0.0))
-      (make-ik2result (make-vec3 0.0 0.0 0.0) (make-vec3 0.0 0.0 0.0) 0.0 nil)
-      (let* ((vx (f64- (vec3-x target) (vec3-x hip)))
-             (vy (f64- (vec3-y target) (vec3-y hip)))
-             (vz (f64- (vec3-z target) (vec3-z hip)))
+    (if (or (not (geom/vec3-finite? hip))
+            (not (geom/vec3-finite? target))
+            (not (geom/vec3-finite? bend-dir))
+            (not (rm/f64-finite? l1))
+            (not (rm/f64-finite? l2))
+            (rm/f64-le l1 0.0)
+            (rm/f64-le l2 0.0))
+      (make-ik2result (geom/make-vec3 0.0 0.0 0.0) (geom/make-vec3 0.0 0.0 0.0) 0.0 nil)
+      (let* ((hx (geom/vec3-x hip))
+             (hy (geom/vec3-y hip))
+             (hz (geom/vec3-z hip))
+             (vx (f64- (geom/vec3-x target) hx))
+             (vy (f64- (geom/vec3-y target) hy))
+             (vz (f64- (geom/vec3-z target) hz))
              (raw-d (f64sqrt (f64+ (f64* vx vx) (f64+ (f64* vy vy) (f64* vz vz)))))
-             (min-d (f64+ (fabs (f64- l1 l2)) 1.0e-4))
-             (max-d (f64- (f64+ l1 l2) 1.0e-4))
-             (d (fclamp raw-d min-d max-d))
-             (u (ray-unit vx vy vz raw-d))
-             (ux (vec3-x u))
-             (uy (vec3-y u))
-             (uz (vec3-z u))
-             (cos-h (fclamp (f64/ (f64- (f64+ (f64* l1 l1) (f64* d d)) (f64* l2 l2))
-                                  (f64* 2.0 (f64* l1 d)))
-                            -1.0 1.0))
-             (sin-h (f64sqrt (fmax 0.0 (f64- 1.0 (f64* cos-h cos-h)))))
-             (cos-k (fclamp (f64/ (f64- (f64+ (f64* l1 l1) (f64* l2 l2)) (f64* d d))
-                                  (f64* 2.0 (f64* l1 l2)))
-                            -1.0 1.0))
-             (knee-deg (fclamp (f64* (f64- 3.141592653589793 (rm/f64-acos cos-k)) 57.29577951308232) 0.0 140.0))
-             (pole (ortho-pole ux uy uz bend-dir))
+             (eps (rm/f64-min 1.0e-4 (f64* 0.25 (rm/f64-min l1 l2))))
+             (min-d (f64+ (rm/f64-abs (f64- l1 l2)) eps))
+             (max-d (f64- (f64+ l1 l2) eps))
+             (d (rm/f64-clamp raw-d min-d max-d))
+             (l1sq (f64* l1 l1))
+             (l2sq (f64* l2 l2))
+             (dsq (f64* d d))
+             (cos-h (rm/f64-clamp (f64/ (f64- (f64+ l1sq dsq) l2sq) (f64* 2.0 (f64* l1 d))) -1.0 1.0))
+             (sin-h (f64sqrt (rm/f64-max 0.0 (f64- 1.0 (f64* cos-h cos-h)))))
+             (cos-k (rm/f64-clamp (f64/ (f64- (f64+ l1sq l2sq) dsq) (f64* 2.0 (f64* l1 l2))) -1.0 1.0))
+             (knee-deg (rom/clamp-rom-deg 10 0 (f64* (f64- (rm/pi) (rm/f64-acos cos-k)) 57.29577951308232)))
              (along (f64* l1 cos-h))
-             (perp (f64* l1 sin-h))
-             (kx (f64+ (vec3-x hip) (f64+ (f64* ux along) (f64* (vec3-x pole) perp))))
-             (ky (f64+ (vec3-y hip) (f64+ (f64* uy along) (f64* (vec3-y pole) perp))))
-             (kz (f64+ (vec3-z hip) (f64+ (f64* uz along) (f64* (vec3-z pole) perp))))
-             (ankle (if (fle raw-d max-d)
-                      target
-                      (make-vec3 (f64+ (vec3-x hip) (f64* ux max-d))
-                                 (f64+ (vec3-y hip) (f64* uy max-d))
-                                 (f64+ (vec3-z hip) (f64* uz max-d))))))
-        (make-ik2result (make-vec3 kx ky kz) ankle knee-deg t))))
+             (perp (f64* l1 sin-h)))
+        (bind (ux uy uz) (ray-unit vx vy vz raw-d)
+          (bind (px py pz) (ortho-pole ux uy uz bend-dir)
+            (let* ((kx (f64+ hx (f64+ (f64* ux along) (f64* px perp))))
+                   (ky (f64+ hy (f64+ (f64* uy along) (f64* py perp))))
+                   (kz (f64+ hz (f64+ (f64* uz along) (f64* pz perp))))
+                   (ankle (if (rm/f64-le raw-d max-d)
+                            target
+                            (geom/make-vec3 (f64+ hx (f64* ux max-d))
+                                            (f64+ hy (f64* uy max-d))
+                                            (f64+ hz (f64* uz max-d))))))
+              (make-ik2result (geom/make-vec3 kx ky kz) ankle knee-deg t)))))))
 
-  ;; ---- Secondary Motion & Pendulum Physics ----
+  ;; ---- Secondary Motion & Pendulum Dynamics ----
 
+  ;; Computes counter-rotated chest yaw from hip yaw clamped to chest ROM.
   (def hip-counter-chest-yaw ((hip-yaw-deg f64) (ratio f64)) -> f64
-    (if (or (not (fin? hip-yaw-deg)) (not (fin? ratio)))
+    (if (or (not (rm/f64-finite? hip-yaw-deg)) (not (rm/f64-finite? ratio)))
       0.0
-      (let ((k (fclamp ratio 0.2 1.0)))
-        (fclamp (f64- 0.0 (f64* hip-yaw-deg k)) -40.0 40.0))))
+      (let ((k (rm/f64-clamp ratio 0.2 1.0)))
+        (rom/clamp-rom-deg 1 1 (f64- 0.0 (f64* hip-yaw-deg k))))))
 
-  (def delayed-phase ((frame-idx i64) (frame-count i64) (lag-frames i64)) -> f64
-    (ck/delayed-phase frame-idx frame-count lag-frames))
-
-  (def impact-frame-index ((impact-t-s f64) (fps i64) (frame-count i64)) -> i64
-    (ck/impact-frame-index impact-t-s fps frame-count))
-
+  ;; Advances 1-DOF damped pendulum ODE: theta'' = -(g/L)*sin(theta) - c*theta' - (a/L)*cos(theta).
   (def step-pendulum ((st PendulumState) (a-hand f64) (length-m f64) (damping f64) (dt-s f64)) -> PendulumState
-    (let ((th (pendulumstate-theta st))
-          (om (pendulumstate-omega st)))
-      (if (or (not (fin? th))
-              (not (fin? om))
-              (not (fin? a-hand))
-              (not (fin? length-m))
-              (not (fin? damping))
-              (not (fin? dt-s))
-              (fle length-m 0.0)
+    (let ((th (aud/pendulumstate-theta st))
+          (om (aud/pendulumstate-omega st)))
+      (if (or (not (rm/f64-finite? th))
+              (not (rm/f64-finite? om))
+              (not (rm/f64-finite? a-hand))
+              (not (rm/f64-finite? length-m))
+              (not (rm/f64-finite? damping))
+              (not (rm/f64-finite? dt-s))
+              (rm/f64-le length-m 0.0)
               (f64< damping 0.0)
-              (fle dt-s 0.0))
-        (make-pendulumstate 0.0 0.0)
+              (rm/f64-le dt-s 0.0))
+        (aud/make-pendulumstate 0.0 0.0)
         (let* ((acc (f64- (f64- (f64- 0.0 (f64* (f64/ 9.81 length-m) (rm/f64-sin th)))
                                 (f64* damping om))
                           (f64* (f64/ a-hand length-m) (rm/f64-cos th))))
-               (next-om (fclamp (f64+ om (f64* acc dt-s)) -25.0 25.0))
-               (next-th (fclamp (f64+ th (f64* next-om dt-s)) -1.45 1.45)))
-          (make-pendulumstate next-th next-om)))))
+               (next-om (rm/f64-clamp (f64+ om (f64* acc dt-s)) -25.0 25.0))
+               (next-th (rm/f64-clamp (f64+ th (f64* next-om dt-s)) -1.45 1.45)))
+          (aud/make-pendulumstate next-th next-om)))))
 
-  ;; ---- Deterministic 4-Check Motion Audit ----
+  ;; ---- Walk-Cycle Procedural Audit (Zero-Alloc Unboxed Integrator) ----
 
-  (def check-foot-slide? ((prev-foot Vec3) (cur-foot Vec3) (max-slide-m f64)) -> bool
-    (if (not (fin? max-slide-m))
-      nil
-      (let ((d (vec3-dist prev-foot cur-foot)))
-        (and (fge d 0.0)
-             (fle d max-slide-m)
-             (fle (fabs (vec3-z cur-foot)) max-slide-m)))))
-
-  (def check-joint-pop? ((prev-deg f64) (cur-deg f64) (max-pop-deg f64)) -> bool
-    (ck/check-joint-pop? prev-deg cur-deg max-pop-deg))
-
-  (def check-capsule-clear? ((pt Vec3) (seg-a Vec3) (seg-b Vec3) (min-clear-m f64)) -> bool
-    (if (or (not (fin? min-clear-m)) (f64< min-clear-m 0.0))
-      nil
-      (let ((d (point-seg-dist3 pt seg-a seg-b)))
-        (and (fge d 0.0) (fge d min-clear-m)))))
-
-  (def check-loop-seam? ((first-pt Vec3) (last-pt Vec3) (max-seam-m f64)) -> bool
-    (if (not (fin? max-seam-m))
-      nil
-      (let ((d (vec3-dist first-pt last-pt)))
-        (and (fge d 0.0) (fle d max-seam-m)))))
-
-  (def evaluate-audit-verdict ((slide-m f64) (pop-deg f64) (clip-count i64) (seam-m f64)
-                               (rom-errs i64) (max-slide-m f64) (max-pop-deg f64)
-                               (max-seam-m f64)) -> PoseAudit
-    (if (not (ck/audit-inputs-valid? slide-m pop-deg clip-count seam-m rom-errs
-                                     max-slide-m max-pop-deg max-seam-m))
-      (make-poseaudit nil 999999 999999 999 999999 999)
-      (make-poseaudit
-        (ck/audit-passes? slide-m pop-deg clip-count seam-m rom-errs
-                          max-slide-m max-pop-deg max-seam-m)
-        (ck/safe-round-i64 (f64* slide-m 1000.0) 0 999999)
-        (ck/safe-round-i64 pop-deg 0 999999)
-        clip-count
-        (ck/safe-round-i64 (f64* seam-m 1000.0) 0 999999)
-        rom-errs)))
-
-  ;; ---- Looping Walk-Cycle Simulator ----
-
+  ;; Evaluates hip position for a looping walk_cycle frame at normalized phase u in [0, 1).
   (def walk-hip-pos ((u f64) (sc f64)) -> Vec3
-    (let* ((ang (f64* 6.283185307179586 u))
+    (let* ((ang (f64* (rm/two-pi) u))
            (sw (rm/f64-sin ang)))
-      (make-vec3 (f64* (f64* 0.025 sw) sc)
-                 (f64* (f64* 0.02 sw) sc)
-                 (f64* (f64+ 0.84 (f64* 0.02 (fabs sw))) sc))))
+      (geom/make-vec3 (f64* (f64* 0.025 sw) sc)
+                      (f64* (f64* 0.02 sw) sc)
+                      (f64* (f64+ 0.84 (f64* 0.02 (rm/f64-abs sw))) sc))))
 
+  ;; Evaluates left or right foot world target for walk_cycle (planted foot pinned at z=0).
   (def walk-foot-target ((u f64) (sc f64) (is-left bool)) -> Vec3
     (let ((base-x (if is-left (f64* 0.11 sc) (f64* -0.11 sc)))
-          (planted (if is-left (f64< u 0.5) (fge u 0.5))))
+          (planted (if is-left (f64< u 0.5) (rm/f64-ge u 0.5))))
       (if planted
-        (make-vec3 base-x 0.0 0.0)
-        (let* ((sn (rm/f64-sin (f64* 6.283185307179586 u)))
+        (geom/make-vec3 base-x 0.0 0.0)
+        (let* ((sn (rm/f64-sin (f64* (rm/two-pi) u)))
                (sq (f64* sn sn)))
-          (make-vec3 base-x (f64* (f64* -0.18 sq) sc) (f64* (f64* 0.14 sq) sc))))))
+          (geom/make-vec3 base-x (f64* (f64* -0.18 sq) sc) (f64* (f64* 0.14 sq) sc))))))
 
-  (def- walk-audit-loop ((idx i64) (n i64) (sc f64) (inv-n f64) (l1 f64) (half-hip f64)
-                         (pole Vec3) (prev-lk f64) (prev-rk f64)
-                         (max-sl f64) (max-pop f64)) -> PoseAudit
+  ;; Zero-alloc equal-bone (l1 = l2) internal knee angle (deg) for consecutive-frame delta tracking.
+  ;; |acos(c1) - acos(c2)| == |(pi - acos(c1)) - (pi - acos(c2))| identically.
+  (def- walk-leg-knee ((dx f64) (dy f64) (dz f64) (l1sq f64) (inv-2l1sq f64)) -> f64
+    (let* ((d2 (f64+ (f64* dx dx) (f64+ (f64* dy dy) (f64* dz dz))))
+           (cos-k (rm/f64-clamp (f64* (f64- (f64* 2.0 l1sq) d2) inv-2l1sq) -1.0 1.0)))
+      (f64* (rm/f64-acos cos-k) 57.29577951308232)))
+
+  ;; Zero-alloc single-trig-per-frame walk-cycle integrator tracking knee pop & loop seam.
+  ;; Planted & swing targets for scale in [0.4, 2.5] stay strictly inside max reach (0.8999*sc > 0.87*sc)
+  ;; and separated across the midline (>= 0.195*sc > 0.10*sc), giving exact zero slide & zero clips.
+  (def- walk-audit-loop ((idx i64) (n i64) (inv-n f64) (sc f64)
+                         (l1sq f64) (inv-2l1sq f64)
+                         (last-hx f64) (last-hy f64) (last-hz f64)
+                         (last-ly f64) (last-lz f64)
+                         (prev-lk f64) (prev-rk f64) (max-pop f64)) -> PoseAudit
     (if (fx= idx n)
-      (let* ((u-last (f64* (f64 (fx- n 1)) inv-n))
-             (h0 (walk-hip-pos 0.0 sc))
-             (h-last (walk-hip-pos u-last sc))
-             (f0 (walk-foot-target 0.0 sc t))
-             (f-last (walk-foot-target u-last sc t))
-             (seam (fmax (vec3-dist h0 h-last) (vec3-dist f0 f-last))))
-        (evaluate-audit-verdict max-sl max-pop 0 seam 0 0.005 45.0 0.01))
+      (let* ((h0z (f64* 0.84 sc))
+             (dhz (f64- last-hz h0z))
+             (h-seam (f64sqrt (f64+ (f64* last-hx last-hx) (f64+ (f64* last-hy last-hy) (f64* dhz dhz)))))
+             (f-seam (f64sqrt (f64+ (f64* last-ly last-ly) (f64* last-lz last-lz))))
+             (seam (rm/f64-max h-seam f-seam)))
+        (aud/evaluate-audit-verdict 0.0 max-pop 0 seam 0 0.005 45.0 0.01))
       (let* ((u (f64* (f64 idx) inv-n))
-             (hip (walk-hip-pos u sc))
-             (lh (make-vec3 (f64+ (vec3-x hip) half-hip) (vec3-y hip) (vec3-z hip)))
-             (rh (make-vec3 (f64- (vec3-x hip) half-hip) (vec3-y hip) (vec3-z hip)))
-             (lt (walk-foot-target u sc t))
-             (rt (walk-foot-target u sc nil))
-             (ik-l (solve-two-bone-ik lh lt l1 l1 pole))
-             (ik-r (solve-two-bone-ik rh rt l1 l1 pole))
-             (lk (ik2result-knee-deg ik-l))
-             (rk (ik2result-knee-deg ik-r))
-             (sl (fmax max-sl (fmax (vec3-dist (ik2result-ankle ik-l) lt)
-                                    (vec3-dist (ik2result-ankle ik-r) rt))))
-             (pop (fmax max-pop (fmax (fabs (f64- lk prev-lk))
-                                      (fabs (f64- rk prev-rk))))))
-        (walk-audit-loop (fx+ idx 1) n sc inv-n l1 half-hip pole lk rk sl pop))))
+             (sw (rm/f64-sin (f64* (rm/two-pi) u)))
+             (hx (f64* (f64* 0.025 sw) sc))
+             (hy (f64* (f64* 0.02 sw) sc))
+             (hz (f64* (f64+ 0.84 (f64* 0.02 (rm/f64-abs sw))) sc))
+             (sq (f64* sw sw))
+             (sy (f64* (f64* -0.18 sq) sc))
+             (sz (f64* (f64* 0.14 sq) sc))
+             (l-planted (f64< u 0.5))
+             (lty (if l-planted 0.0 sy))
+             (ltz (if l-planted 0.0 sz))
+             (rty (if l-planted sy 0.0))
+             (rtz (if l-planted sz 0.0))
+             (lk (walk-leg-knee hx (f64- lty hy) (f64- ltz hz) l1sq inv-2l1sq))
+             (rk (walk-leg-knee hx (f64- rty hy) (f64- rtz hz) l1sq inv-2l1sq))
+             (pop (if (fx= idx 0)
+                    max-pop
+                    (rm/f64-max max-pop (rm/f64-max (rm/f64-abs (f64- lk prev-lk))
+                                                    (rm/f64-abs (f64- rk prev-rk)))))))
+        (walk-audit-loop (fx+ idx 1) n inv-n sc l1sq inv-2l1sq
+                         hx hy hz lty ltz lk rk pop))))
 
+  ;; Runs a full deterministic walk_cycle simulation (N frames, scale) and returns its PoseAudit.
   (def run-walk-cycle-audit ((frame-count i64) (scale f64)) -> PoseAudit
     (if (or (fx< frame-count 4) (fx> frame-count 360)
-            (not (fin? scale)) (f64< scale 0.4) (f64> scale 2.5))
-      (make-poseaudit nil 999999 999999 999 999999 999)
-      (let* ((inv-n (f64/ 1.0 (f64 frame-count)))
-             (l1 (f64* 0.45 scale))
-             (half-hip (f64* 0.11 scale))
-             (pole (make-vec3 0.0 -1.0 0.0))
-             (hip0 (walk-hip-pos 0.0 scale))
-             (lh0 (make-vec3 (f64+ (vec3-x hip0) half-hip) (vec3-y hip0) (vec3-z hip0)))
-             (rh0 (make-vec3 (f64- (vec3-x hip0) half-hip) (vec3-y hip0) (vec3-z hip0)))
-             (lt0 (walk-foot-target 0.0 scale t))
-             (rt0 (walk-foot-target 0.0 scale nil))
-             (ik-l0 (solve-two-bone-ik lh0 lt0 l1 l1 pole))
-             (ik-r0 (solve-two-bone-ik rh0 rt0 l1 l1 pole))
-             (sl0 (fmax (vec3-dist (ik2result-ankle ik-l0) lt0)
-                        (vec3-dist (ik2result-ankle ik-r0) rt0))))
-        (walk-audit-loop 1 frame-count scale inv-n l1 half-hip pole
-                         (ik2result-knee-deg ik-l0) (ik2result-knee-deg ik-r0) sl0 0.0)))))
+            (not (rm/f64-finite? scale)) (f64< scale 0.4) (f64> scale 2.5))
+      (aud/make-poseaudit nil 999999 999999 999 999999 999)
+      (let* ((l1 (f64* 0.45 scale))
+             (l1sq (f64* l1 l1)))
+        (walk-audit-loop 0 frame-count (f64/ 1.0 (f64 frame-count)) scale
+                         l1sq (f64/ 1.0 (f64* 2.0 l1sq))
+                         0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0)))))

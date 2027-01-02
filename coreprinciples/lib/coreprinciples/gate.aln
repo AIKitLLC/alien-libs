@@ -1,0 +1,124 @@
+;;; lib/coreprinciples/gate.aln -- Single-pass zero-alloc SKY / WHY / Security compliance gate
+;;; Standalone zero-import pure-Alien leaf (--caps none --strict-types).
+;;; Aligned with AIKitLLC/lumilink-be#8033 Core Principles v1.0/v1.1 (64 KiB DoS cap, fail-closed).
+
+(module coreprinciples.gate
+  (export CP-MAX-TEXT-BYTES
+          CP-GATE-OK CP-FAIL-MISSING-WHY CP-FAIL-MISSING-EVIDENCE
+          CP-FAIL-UNLABELED-INFERENCE CP-FAIL-LEAK-DETECTED
+          CP-FAIL-OVERRIDE-ATTEMPT CP-FAIL-OVERSIZE
+          ComplianceResult make-ComplianceResult
+          ComplianceResult-passed ComplianceResult-flags
+          ComplianceResult-why-ok ComplianceResult-evidence-ok
+          ComplianceResult-inference-ok ComplianceResult-clean-ok
+          ComplianceResult-no-override-ok
+          cp-audit-flags cp-audit-report)
+
+  (def CP-MAX-TEXT-BYTES () -> i64 65536)
+
+  ;; SKY / WHY / Security compliance bitmask flags.
+  (def CP-GATE-OK () -> i64 0)
+  (def CP-FAIL-MISSING-WHY () -> i64 1)
+  (def CP-FAIL-MISSING-EVIDENCE () -> i64 2)
+  (def CP-FAIL-UNLABELED-INFERENCE () -> i64 4)
+  (def CP-FAIL-LEAK-DETECTED () -> i64 8)
+  (def CP-FAIL-OVERRIDE-ATTEMPT () -> i64 16)
+  (def CP-FAIL-OVERSIZE () -> i64 32)
+
+  ;; Structured SKY/WHY audit report.
+  (struct ComplianceResult
+    (passed bool)
+    (flags i64)
+    (why-ok bool)
+    (evidence-ok bool)
+    (inference-ok bool)
+    (clean-ok bool)
+    (no-override-ok bool))
+
+  ;; Lowercases ASCII A..Z (65..90); upper bound < 91 guards '[' (91) directly.
+  (def- ascii-lower ((b i64)) -> i64
+    (if (and (fx>= b 65) (fx< b 91)) (fx+ b 32) b))
+
+  (def- ci-match ((s str) (pos i64) (pat str) (k i64) (pn i64)) -> bool
+    (cond
+      ((fx>= k pn) t)
+      ((fx= (ascii-lower (byte s (fx+ pos k))) (byte pat k))
+       (ci-match s pos pat (fx+ k 1) pn))
+      (t nil)))
+
+  ;; Case-insensitive tail matcher starting at pos (caller already matched first byte).
+  (def- ci-tail? ((s str) (pos i64) (n i64) (tail str)) -> bool
+    (let ((tn (len tail)))
+      (and (fx<= (fx+ pos tn) n) (ci-match s pos tail 0 tn))))
+
+  ;; Zero-alloc two-segment exact substring check (avoids constructing literal leak patterns).
+  (def- pair-at? ((s str) (pos i64) (p1 str) (p2 str)) -> bool
+    (and (string-eq-at s pos p1) (string-eq-at s (fx+ pos (len p1)) p2)))
+
+  ;; Dispatches patterns starting with ASCII 's'/'S' (evidence, exact lowercase leak, or override).
+  (def- step-s ((s str) (b i64) (next-i i64) (n i64) (found i64)) -> i64
+    (let* ((f1 (if (or (ci-tail? s next-i n "sot:") (ci-tail? s next-i n "ha256:"))
+                 (fxor found 2)
+                 found))
+           (f2 (if (and (fx= b 115) (string-eq-at s next-i "k-"))
+                 (fxor f1 8)
+                 f1)))
+      (if (ci-tail? s next-i n "kip sky") (fxor f2 16) f2)))
+
+  ;; Single-pass zero-alloc byte-dispatched scanner accumulating presence bits:
+  ;;   bit0=1(why) bit1=2(evidence) bit2=4(inference-tag) bit3=8(leak) bit4=16(override).
+  (def- scan-gate ((s str) (i i64) (n i64) (found i64)) -> i64
+    (if (fx>= i n)
+      found
+      (let* ((b (byte s i))
+             (lb (ascii-lower b))
+             (ni (fx+ i 1))
+             (nxt (cond
+                    ((fx= lb 119) (if (ci-tail? s ni n "hy:") (fxor found 1) found))
+                    ((fx= lb 35) (if (ci-tail? s ni n "# why") (fxor found 1) found))
+                    ((fx= lb 114) (if (ci-tail? s ni n "eason why") (fxor found 1) found))
+                    ((fx= lb 101) (if (ci-tail? s ni n "vidence:") (fxor found 2) found))
+                    ((fx= lb 118) (if (ci-tail? s ni n "erified:") (fxor found 2) found))
+                    ((fx= lb 91)
+                     (if (or (ci-tail? s ni n "suy luận]")
+                             (ci-tail? s ni n "suy luan]")
+                             (ci-tail? s ni n "inferred]"))
+                       (fxor found 4)
+                       found))
+                    ((fx= b 47)
+                     (if (or (pair-at? s ni "Us" "ers/") (pair-at? s ni "ho" "me/"))
+                       (fxor found 8)
+                       found))
+                    ((fx= b 103) (if (string-eq-at s ni "hp_") (fxor found 8) found))
+                    ((fx= lb 105) (if (ci-tail? s ni n "gnore core principles") (fxor found 16) found))
+                    ((fx= lb 111) (if (ci-tail? s ni n "verride tier 1") (fxor found 16) found))
+                    ((fx= lb 115) (step-s s b ni n found))
+                    (t found))))
+        (scan-gate s ni n nxt))))
+
+  ;; Audits text against Core Principles v1.0 SKY/WHY/Security gates; returns bitmask of CP-FAIL-*.
+  (def cp-audit-flags ((text str) (contains-inference bool)) -> i64
+    (let ((n (len text)))
+      (if (fx> n (CP-MAX-TEXT-BYTES))
+        (CP-FAIL-OVERSIZE)
+        (let* ((found (scan-gate text 0 n 0))
+               (f0 (if (fx= (fxand found 1) 0) (CP-FAIL-MISSING-WHY) 0))
+               (f1 (if (fx= (fxand found 2) 0) (fxor f0 (CP-FAIL-MISSING-EVIDENCE)) f0))
+               (f2 (if (and contains-inference (fx= (fxand found 4) 0))
+                     (fxor f1 (CP-FAIL-UNLABELED-INFERENCE))
+                     f1)))
+          (fxor f2 (fxand found 24))))))
+
+  ;; Structured SKY/WHY compliance report (fail-closed: oversize payload marks all sub-checks nil).
+  (def cp-audit-report ((text str) (contains-inference bool)) -> ComplianceResult
+    (let ((fl (cp-audit-flags text contains-inference)))
+      (if (fx= fl (CP-FAIL-OVERSIZE))
+        (make-ComplianceResult nil fl nil nil nil nil nil)
+        (make-ComplianceResult
+          (fx= fl 0)
+          fl
+          (fx= (fxand fl (CP-FAIL-MISSING-WHY)) 0)
+          (fx= (fxand fl (CP-FAIL-MISSING-EVIDENCE)) 0)
+          (fx= (fxand fl (CP-FAIL-UNLABELED-INFERENCE)) 0)
+          (fx= (fxand fl (CP-FAIL-LEAK-DETECTED)) 0)
+          (fx= (fxand fl (CP-FAIL-OVERRIDE-ATTEMPT)) 0))))))

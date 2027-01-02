@@ -1,7 +1,11 @@
-;;; lib/coreprinciples/scoring.aln -- Decision Doctrine (Score = I * C / E) & 3-Layer Filter
-;;; Zero-import pure leaf (--caps none --strict-types).
+;;; lib/coreprinciples/doctrine.aln -- Core Principles v1.0 Decision Doctrine & 3-Layer Filter leaf
+;;; Standalone zero-import pure-Alien leaf (--caps none --strict-types).
+;;; Aligned with AIKitLLC/lumilink-be#8033:
+;;;   - Decision Doctrine: Score = Impact * Confidence / Effort (1..5 scale, x100 exact)
+;;;   - Security-first priority banding and exact rational comparator (zero truncation bias)
+;;;   - 3-Layer Filter & Owner Anchor authorization (Owner/Admin web-only edits; tenant isolation)
 
-(module coreprinciples.scoring
+(module coreprinciples.doctrine
   (export CP-BAND-SECURITY CP-BAND-P0 CP-BAND-P1 CP-BAND-P2 CP-BAND-P3 CP-BAND-INVALID
           CP-ROLE-AGENT CP-ROLE-MEMBER CP-ROLE-ADMIN CP-ROLE-OWNER
           cp-score-x100 cp-priority-band cp-compare-priority
@@ -46,7 +50,6 @@
   ;; Compare two decision items: returns 1 if item 1 outranks item 2, -1 if item 2 outranks item 1,
   ;; 0 if equal, -2 if either item has invalid 1..5 inputs.
   ;; Uses exact cross-multiplication (i1 * c1 * e2 vs i2 * c2 * e1) so rational ties never truncate.
-  ;; Note: when i1*c1*e2 == i2*c2*e1 with i1 == i2 >= 1 and c1 == c2 >= 1, e1 == e2 follows identically.
   (def cp-compare-priority ((i1 i64) (c1 i64) (e1 i64) (s1 bool)
                             (i2 i64) (c2 i64) (e2 i64) (s2 bool)) -> i64
     (cond

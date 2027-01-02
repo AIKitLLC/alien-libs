@@ -1,105 +1,76 @@
-;;; lib/pose14/rom.aln -- Anatomical 14-bone ROM limits (pitch/yaw/roll clamping & validation)
-;;; Zero-import pure leaf (--caps none --strict-types).
+;;; lib/pose14/rom.aln -- 14-Bone Anatomical ROM Limits, Clamping & Validation
+;;; Standalone zero-import pure-Alien leaf (--caps none --strict-types).
 
 (module pose14.rom
   (export rom-min-deg rom-max-deg clamp-rom-deg in-rom?)
 
-  (def- f64-fin? ((x f64)) -> bool
-    (f64= (f64- x x) 0.0))
+  (def- fin? ((x f64)) -> bool (f64= (f64- x x) 0.0))
+  (def- f64-le ((a f64) (b f64)) -> bool (or (f64< a b) (f64= a b)))
+  (def- f64-ge ((a f64) (b f64)) -> bool (or (f64> a b) (f64= a b)))
 
-  (def- f64-le ((a f64) (b f64)) -> bool
-    (or (f64< a b) (f64= a b)))
-
-  (def- f64-ge ((a f64) (b f64)) -> bool
-    (or (f64> a b) (f64= a b)))
-
-  (def- rom-min-pitch ((j i64)) -> f64
+  (def- rom-min-lo ((j i64) (axis i64)) -> f64
     (cond
-      ((fx= j 0) -30.0)
-      ((fx= j 1) -25.0)
-      ((fx= j 2) -35.0)
-      ((fx= j 3) -40.0)
-      ((or (fx= j 4) (fx= j 7)) -60.0)
-      ((or (fx= j 6) (fx= j 9)) -70.0)
-      ((or (fx= j 11) (fx= j 13)) -45.0)
-      (t 0.0)))
+      ((fx< j 4)
+       (cond
+         ((fx= j 0) (cond ((fx= axis 0) -30.0) ((fx= axis 1) -45.0) ((fx= axis 2) -25.0) (t 0.0)))
+         ((fx= j 1) (cond ((fx= axis 0) -25.0) ((fx= axis 1) -40.0) ((fx= axis 2) -25.0) (t 0.0)))
+         ((fx= j 2) (cond ((fx= axis 0) -35.0) ((fx= axis 1) -65.0) ((fx= axis 2) -35.0) (t 0.0)))
+         ((fx= j 3) (cond ((fx= axis 0) -40.0) ((fx= axis 1) -75.0) ((fx= axis 2) -35.0) (t 0.0)))
+         (t 0.0)))
+      ((fx= j 4) (cond ((fx= axis 0) -60.0) ((fx= axis 1) -45.0) ((fx= axis 2) -30.0) (t 0.0)))
+      ((fx= j 5) (if (fx= axis 2) -10.0 0.0))
+      (t (cond ((fx= axis 0) -70.0) ((fx= axis 1) -25.0) ((fx= axis 2) -80.0) (t 0.0)))))
 
-  (def- rom-min-yaw ((j i64)) -> f64
+  (def- rom-min-hi ((j i64) (axis i64)) -> f64
     (cond
-      ((or (fx= j 0) (fx= j 4)) -45.0)
-      ((fx= j 1) -40.0)
-      ((fx= j 2) -65.0)
-      ((fx= j 3) -75.0)
-      ((fx= j 6) -25.0)
-      ((fx= j 7) -130.0)
-      ((fx= j 9) -35.0)
-      ((or (fx= j 11) (fx= j 13)) -20.0)
-      (t 0.0)))
-
-  (def- rom-min-roll ((j i64)) -> f64
-    (cond
-      ((or (fx= j 0) (fx= j 1) (fx= j 11) (fx= j 13)) -25.0)
-      ((or (fx= j 2) (fx= j 3)) -35.0)
-      ((fx= j 4) -30.0)
-      ((or (fx= j 5) (fx= j 8)) -10.0)
-      ((or (fx= j 6) (fx= j 9)) -80.0)
-      ((fx= j 7) -165.0)
-      ((or (fx= j 10) (fx= j 12)) -5.0)
-      (t 0.0)))
-
-  (def- rom-max-pitch ((j i64)) -> f64
-    (cond
-      ((or (fx= j 0) (fx= j 2) (fx= j 3)) 45.0)
-      ((fx= j 1) 40.0)
-      ((or (fx= j 4) (fx= j 7)) 170.0)
-      ((or (fx= j 5) (fx= j 8)) 145.0)
-      ((or (fx= j 6) (fx= j 9)) 75.0)
-      ((or (fx= j 10) (fx= j 12)) 140.0)
-      ((or (fx= j 11) (fx= j 13)) 25.0)
-      (t 0.0)))
-
-  (def- rom-max-yaw ((j i64)) -> f64
-    (cond
-      ((or (fx= j 0) (fx= j 7)) 45.0)
-      ((fx= j 1) 40.0)
-      ((fx= j 2) 65.0)
-      ((fx= j 3) 75.0)
-      ((fx= j 4) 130.0)
-      ((fx= j 6) 35.0)
-      ((fx= j 9) 25.0)
-      ((or (fx= j 11) (fx= j 13)) 20.0)
-      (t 0.0)))
-
-  (def- rom-max-roll ((j i64)) -> f64
-    (cond
-      ((or (fx= j 0) (fx= j 1) (fx= j 11) (fx= j 13)) 25.0)
-      ((or (fx= j 2) (fx= j 3)) 35.0)
-      ((fx= j 4) 165.0)
-      ((or (fx= j 5) (fx= j 8)) 10.0)
-      ((or (fx= j 6) (fx= j 9)) 80.0)
-      ((fx= j 7) 30.0)
-      ((or (fx= j 10) (fx= j 12)) 5.0)
+      ((fx< j 11)
+       (cond
+         ((fx= j 7) (cond ((fx= axis 0) -60.0) ((fx= axis 1) -130.0) ((fx= axis 2) -165.0) (t 0.0)))
+         ((fx= j 8) (if (fx= axis 2) -10.0 0.0))
+         ((fx= j 9) (cond ((fx= axis 0) -70.0) ((fx= axis 1) -35.0) ((fx= axis 2) -80.0) (t 0.0)))
+         (t (if (fx= axis 2) -5.0 0.0))))
+      ((fx= j 11) (cond ((fx= axis 0) -45.0) ((fx= axis 1) -20.0) ((fx= axis 2) -25.0) (t 0.0)))
+      ((fx= j 12) (if (fx= axis 2) -5.0 0.0))
+      ((fx= j 13) (cond ((fx= axis 0) -45.0) ((fx= axis 1) -20.0) ((fx= axis 2) -25.0) (t 0.0)))
       (t 0.0)))
 
   ;; Lower anatomical ROM bound (degrees) for bone id 0..13 and axis 0=pitch, 1=yaw, 2=roll.
   (def rom-min-deg ((joint-id i64) (axis i64)) -> f64
+    (if (fx< joint-id 7) (rom-min-lo joint-id axis) (rom-min-hi joint-id axis)))
+
+  (def- rom-max-lo ((j i64) (axis i64)) -> f64
     (cond
-      ((fx= axis 0) (rom-min-pitch joint-id))
-      ((fx= axis 1) (rom-min-yaw joint-id))
-      ((fx= axis 2) (rom-min-roll joint-id))
+      ((fx< j 4)
+       (cond
+         ((fx= j 0) (cond ((fx= axis 0) 45.0) ((fx= axis 1) 45.0) ((fx= axis 2) 25.0) (t 0.0)))
+         ((fx= j 1) (cond ((fx= axis 0) 40.0) ((fx= axis 1) 40.0) ((fx= axis 2) 25.0) (t 0.0)))
+         ((fx= j 2) (cond ((fx= axis 0) 45.0) ((fx= axis 1) 65.0) ((fx= axis 2) 35.0) (t 0.0)))
+         ((fx= j 3) (cond ((fx= axis 0) 45.0) ((fx= axis 1) 75.0) ((fx= axis 2) 35.0) (t 0.0)))
+         (t 0.0)))
+      ((fx= j 4) (cond ((fx= axis 0) 170.0) ((fx= axis 1) 130.0) ((fx= axis 2) 165.0) (t 0.0)))
+      ((fx= j 5) (cond ((fx= axis 0) 145.0) ((fx= axis 2) 10.0) (t 0.0)))
+      (t (cond ((fx= axis 0) 75.0) ((fx= axis 1) 35.0) ((fx= axis 2) 80.0) (t 0.0)))))
+
+  (def- rom-max-hi ((j i64) (axis i64)) -> f64
+    (cond
+      ((fx< j 11)
+       (cond
+         ((fx= j 7) (cond ((fx= axis 0) 170.0) ((fx= axis 1) 45.0) ((fx= axis 2) 30.0) (t 0.0)))
+         ((fx= j 8) (cond ((fx= axis 0) 145.0) ((fx= axis 2) 10.0) (t 0.0)))
+         ((fx= j 9) (cond ((fx= axis 0) 75.0) ((fx= axis 1) 25.0) ((fx= axis 2) 80.0) (t 0.0)))
+         (t (cond ((fx= axis 0) 140.0) ((fx= axis 2) 5.0) (t 0.0)))))
+      ((fx= j 11) (cond ((fx= axis 0) 25.0) ((fx= axis 1) 20.0) ((fx= axis 2) 25.0) (t 0.0)))
+      ((fx= j 12) (cond ((fx= axis 0) 140.0) ((fx= axis 2) 5.0) (t 0.0)))
+      ((fx= j 13) (cond ((fx= axis 0) 25.0) ((fx= axis 1) 20.0) ((fx= axis 2) 25.0) (t 0.0)))
       (t 0.0)))
 
   ;; Upper anatomical ROM bound (degrees) for bone id 0..13 and axis 0=pitch, 1=yaw, 2=roll.
   (def rom-max-deg ((joint-id i64) (axis i64)) -> f64
-    (cond
-      ((fx= axis 0) (rom-max-pitch joint-id))
-      ((fx= axis 1) (rom-max-yaw joint-id))
-      ((fx= axis 2) (rom-max-roll joint-id))
-      (t 0.0)))
+    (if (fx< joint-id 7) (rom-max-lo joint-id axis) (rom-max-hi joint-id axis)))
 
   ;; Clamps deg strictly into anatomical [rom-min-deg, rom-max-deg]; non-finite maps to 0.0.
   (def clamp-rom-deg ((joint-id i64) (axis i64) (deg f64)) -> f64
-    (if (not (f64-fin? deg))
+    (if (not (fin? deg))
       0.0
       (let ((lo (rom-min-deg joint-id axis))
             (hi (rom-max-deg joint-id axis)))
@@ -110,7 +81,7 @@
 
   ;; Returns t iff joint-id is 0..13, axis is 0..2, deg is finite, and deg lies in [lo, hi].
   (def in-rom? ((joint-id i64) (axis i64) (deg f64)) -> bool
-    (if (or (fx< joint-id 0) (fx> joint-id 13) (fx< axis 0) (fx> axis 2) (not (f64-fin? deg)))
+    (if (or (fx< joint-id 0) (fx> joint-id 13) (fx< axis 0) (fx> axis 2) (not (fin? deg)))
       nil
       (and (f64-ge deg (rom-min-deg joint-id axis))
            (f64-le deg (rom-max-deg joint-id axis))))))

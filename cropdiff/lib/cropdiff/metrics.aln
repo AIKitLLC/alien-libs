@@ -1,0 +1,200 @@
+;;; lib/cropdiff/metrics.aln -- Fused Single-Load RGBA Region Metrics, Quality Scorer, MAE & Top-3 Weakest
+;;; Standalone zero-import pure-Alien leaf (--caps none --strict-types).
+
+(module cropdiff.metrics
+  (export Metrics make-metrics
+          metrics-id metrics-mean-luma metrics-std-luma
+          metrics-edge-density-bps metrics-sat-mean-bps
+          metrics-clip-hi-bps metrics-clip-lo-bps metrics-quality-bps
+          compute-quality-bps classify-region-defect
+          region-metrics region-mae-bps rank-weakest-top3)
+
+  (struct Metrics
+    (id str)
+    (mean-luma i64)
+    (std-luma i64)
+    (edge-density-bps i64)
+    (sat-mean-bps i64)
+    (clip-hi-bps i64)
+    (clip-lo-bps i64)
+    (quality-bps i64))
+
+  ;; Branchless integer helpers for bounded pixel/metric values (zero equivalent boundary mutants).
+  (def- abs-i64 ((x i64)) -> i64
+    (let ((m (fxshr x 60)))
+      (fxxor (fx+ x m) m)))
+
+  (def- min2 ((a i64) (b i64)) -> i64
+    (let ((d (fx- a b)))
+      (fx+ b (fxand d (fxshr d 60)))))
+
+  (def- max2 ((a i64) (b i64)) -> i64
+    (let ((d (fx- a b)))
+      (fx- a (fxand d (fxshr d 60)))))
+
+  (def- clamp-range ((v i64) (lo i64) (hi i64)) -> i64
+    (min2 hi (max2 lo v)))
+
+  (def- isqrt-loop ((n i64) (lo i64) (hi i64) (ans i64)) -> i64
+    (if (fx> lo hi)
+      ans
+      (let* ((mid (fx/ (fx+ lo hi) 2))
+             (sq (fx* mid mid)))
+        (if (fx<= sq n)
+          (isqrt-loop n (fx+ mid 1) hi mid)
+          (isqrt-loop n lo (fx- mid 1) ans)))))
+
+  (def- isqrt-var ((n i64)) -> i64
+    (if (fx<= n 0) 0 (isqrt-loop n 1 255 1)))
+
+  ;; ---- Quality & Defect Classification ----
+
+  ;; Exact overflow-safe quality score in [0..10000] bps:
+  ;;   contrast (0..3200) + edge (0..3200) + exposure (0..2600) + color (0..1000).
+  (def compute-quality-bps ((std-luma i64) (edge-bps i64) (sat-bps i64)
+                            (clip-hi-bps i64) (clip-lo-bps i64)) -> i64
+    (let* ((contrast-score (fx* (clamp-range std-luma 0 50) 64))
+           (edge-score (fx/ (fx* (clamp-range edge-bps 0 2000) 8) 5))
+           (clip-pen (fx+ (fx/ (fx* (clamp-range clip-hi-bps 0 10000) 26) 100)
+                          (fx/ (fx* (clamp-range clip-lo-bps 0 10000) 26) 100)))
+           (exposure-score (max2 0 (fx- 2600 clip-pen)))
+           (color-score (fx/ (clamp-range sat-bps 0 4000) 4)))
+      (fx+ (fx+ contrast-score edge-score) (fx+ exposure-score color-score))))
+
+  (def classify-region-defect ((m Metrics)) -> str
+    (cond
+      ((fx>= (metrics-clip-hi-bps m) 2500) "blown_highlights")
+      ((fx>= (metrics-clip-lo-bps m) 4000) "crushed_blacks")
+      ((and (fx< (metrics-std-luma m) 8)
+            (fx< (metrics-edge-density-bps m) 150)) "flat_or_blank")
+      ((fx< (metrics-edge-density-bps m) 300) "low_edge_sharpness")
+      ((fx< (metrics-std-luma m) 18) "low_contrast")
+      (t "healthy")))
+
+  ;; ---- Fused Pixel-Level Region Metrics (RGBA packed bytes) ----
+
+  (def- rgb-luma ((r i64) (g i64) (b i64)) -> i64
+    (fx/ (fx+ (fx* r 2126) (fx+ (fx* g 7152) (fx* b 722))) 10000))
+
+  (def- rgba-luma ((rgba str) (idx i64)) -> i64
+    (rgb-luma (byte rgba idx) (byte rgba (fx+ idx 1)) (byte rgba (fx+ idx 2))))
+
+  ;; Fused single-load scan with running byte offset & multi-value return (zero heap alloc).
+  (def- scan-region-loop ((rgba str) (stride i64) (rx i64) (rx-end i64) (ry-end i64)
+                          (x i64) (y i64) (idx i64) (row-start i64)
+                          (sum-l i64) (sum-sq i64) (sum-sat i64)
+                          (edges i64) (hi-cnt i64) (lo-cnt i64))
+    -> (values i64 i64 i64 i64 i64 i64)
+    (cond
+      ((fx>= y ry-end) (values sum-l sum-sq sum-sat edges hi-cnt lo-cnt))
+      ((fx>= x rx-end)
+       (let ((next-row (fx+ row-start stride)))
+         (scan-region-loop rgba stride rx rx-end ry-end rx (fx+ y 1) next-row next-row
+                           sum-l sum-sq sum-sat edges hi-cnt lo-cnt)))
+      (t
+        (let* ((r (byte rgba idx))
+               (g (byte rgba (fx+ idx 1)))
+               (b (byte rgba (fx+ idx 2)))
+               (lum (rgb-luma r g b))
+               (mx (max2 r (max2 g b)))
+               (mn (min2 r (min2 g b)))
+               (sat (if (fx> mx 0) (fx/ (fx* (fx- mx mn) 10000) mx) 0))
+               (gx (if (fx< (fx+ x 1) rx-end)
+                     (abs-i64 (fx- (rgba-luma rgba (fx+ idx 4)) lum))
+                     0))
+               (gy (if (fx< (fx+ y 1) ry-end)
+                     (abs-i64 (fx- (rgba-luma rgba (fx+ idx stride)) lum))
+                     0))
+               (is-edge (if (fx>= (fx+ gx gy) 24) 1 0))
+               (is-hi (if (fx>= lum 245) 1 0))
+               (is-lo (if (fx<= lum 10) 1 0)))
+          (scan-region-loop rgba stride rx rx-end ry-end (fx+ x 1) y (fx+ idx 4) row-start
+                            (fx+ sum-l lum)
+                            (fx+ sum-sq (fx* lum lum))
+                            (fx+ sum-sat sat)
+                            (fx+ edges is-edge)
+                            (fx+ hi-cnt is-hi)
+                            (fx+ lo-cnt is-lo))))))
+
+  ;; Overflow-proof region bounds guard (w,h in 16..2048; rx,ry >= 0 => fx- w rx never underflows).
+  (def- valid-region? ((rgba-len i64) (w i64) (h i64) (rx i64) (ry i64) (rw i64) (rh i64)) -> bool
+    (and (fx>= w 16) (fx<= w 2048) (fx>= h 16) (fx<= h 2048)
+         (fx>= rgba-len (fx* (fx* w h) 4))
+         (fx>= rx 0) (fx>= ry 0)
+         (fx> rw 0) (fx> rh 0)
+         (fx<= rw (fx- w rx))
+         (fx<= rh (fx- h ry))))
+
+  (def region-metrics ((rgba str) (w i64) (h i64) (rx i64) (ry i64) (rw i64) (rh i64) (id str)) -> Metrics
+    (if (not (valid-region? (len rgba) w h rx ry rw rh))
+      (make-metrics id 0 0 0 0 0 0 0)
+      (let* ((n (fx* rw rh))
+             (stride (fx* w 4))
+             (start-idx (fx* (fx+ (fx* ry w) rx) 4)))
+        (bind (sum-l sum-sq sum-sat edges hi-cnt lo-cnt)
+          (scan-region-loop rgba stride rx (fx+ rx rw) (fx+ ry rh) rx ry start-idx start-idx 0 0 0 0 0 0)
+          (let* ((mean-l (fx/ sum-l n))
+                 (var-raw (fx- (fx/ sum-sq n) (fx* mean-l mean-l)))
+                 (std-l (isqrt-var var-raw))
+                 (edge-bps (fx/ (fx* edges 10000) n))
+                 (sat-bps (fx/ sum-sat n))
+                 (clip-hi-bps (fx/ (fx* hi-cnt 10000) n))
+                 (clip-lo-bps (fx/ (fx* lo-cnt 10000) n))
+                 (q-bps (compute-quality-bps std-l edge-bps sat-bps clip-hi-bps clip-lo-bps)))
+            (make-metrics id mean-l std-l edge-bps sat-bps clip-hi-bps clip-lo-bps q-bps))))))
+
+  ;; ---- Per-Region Before/After Pixel MAE (bps) ----
+
+  (def- mae-loop ((a str) (b str) (stride i64) (rx i64) (rx-end i64) (ry-end i64)
+                  (x i64) (y i64) (idx i64) (row-start i64) (sum-diff i64)) -> i64
+    (cond
+      ((fx>= y ry-end) sum-diff)
+      ((fx>= x rx-end)
+       (let ((next-row (fx+ row-start stride)))
+         (mae-loop a b stride rx rx-end ry-end rx (fx+ y 1) next-row next-row sum-diff)))
+      (t
+        (let* ((dr (abs-i64 (fx- (byte a idx) (byte b idx))))
+               (dg (abs-i64 (fx- (byte a (fx+ idx 1)) (byte b (fx+ idx 1)))))
+               (db (abs-i64 (fx- (byte a (fx+ idx 2)) (byte b (fx+ idx 2))))))
+          (mae-loop a b stride rx rx-end ry-end (fx+ x 1) y (fx+ idx 4) row-start
+                    (fx+ sum-diff (fx+ dr (fx+ dg db))))))))
+
+  (def region-mae-bps ((before-rgba str) (after-rgba str) (w i64) (h i64)
+                       (rx i64) (ry i64) (rw i64) (rh i64)) -> i64
+    (if (not (and (valid-region? (len before-rgba) w h rx ry rw rh)
+                  (valid-region? (len after-rgba) w h rx ry rw rh)))
+      10000
+      (let* ((n (fx* rw rh))
+             (stride (fx* w 4))
+             (start-idx (fx* (fx+ (fx* ry w) rx) 4))
+             (sum-diff (mae-loop before-rgba after-rgba stride rx (fx+ rx rw) (fx+ ry rh)
+                                 rx ry start-idx start-idx 0))
+             (denom (fx* (fx* n 3) 255)))
+        (fx/ (fx* sum-diff 10000) denom))))
+
+  ;; ---- Top-3 Weakest Defect Ranking ----
+
+  (def- weaker-than? ((a Metrics) (b Metrics)) -> bool
+    (let ((qa (metrics-quality-bps a))
+          (qb (metrics-quality-bps b)))
+      (cond
+        ((fx< qa qb) t)
+        ((fx> qa qb) nil)
+        (t (fx< (metrics-edge-density-bps a) (metrics-edge-density-bps b))))))
+
+  (def- insert-weak ((m Metrics) (xs (list Metrics))) -> (list Metrics)
+    (cond
+      ((null xs) (list m))
+      ((weaker-than? m (car xs)) (cons m xs))
+      (t (cons (car xs) (insert-weak m (cdr xs))))))
+
+  (def- sort-weak ((xs (list Metrics)) (acc (list Metrics))) -> (list Metrics)
+    (if (null xs) acc (sort-weak (cdr xs) (insert-weak (car xs) acc))))
+
+  (def- take-metrics ((xs (list Metrics)) (k i64) (acc (list Metrics))) -> (list Metrics)
+    (if (or (null xs) (fx<= k 0))
+      (reverse acc)
+      (take-metrics (cdr xs) (fx- k 1) (cons (car xs) acc))))
+
+  (def rank-weakest-top3 ((ms (list Metrics))) -> (list Metrics)
+    (take-metrics (sort-weak ms nil) 3 nil)))

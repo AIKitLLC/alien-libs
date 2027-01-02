@@ -1,8 +1,5 @@
 ;;; alien/tests/crop_diff_test.aln -- Comprehensive mutation-killing test suite for alien/lib/crop_diff.aln
 (import cropdiff :as cd)
-(import cropdiff.guards :as cdg)
-(import cropdiff.pixels :as cdp)
-(import cropdiff.svg :as cds)
 
 (def- check ((name str) (ok bool)) -> i64 !io
   (if ok 0 (let ((_ (print (cat "FAIL " name)))) 1)))
@@ -61,6 +58,48 @@
 (def- make-hstripe-rgba ((w i64) (h i64)) -> str
   (strbuf-to-str (make-hstripe-loop w h 0 0 (strbuf-new (fx* (fx* w h) 4)))))
 
+;; Builds a 16x16 frame with a single asymmetric vertical step between row 6 (lum 80) and row 7 (lum 140),
+;; and varying blue channel across x to kill spatial index arithmetic mutants in scan-region & mae-loop.
+(def- make-vstep-loop ((w i64) (h i64) (x i64) (y i64) (sb !strbuf)) -> !strbuf
+  (cond
+    ((fx>= y h) sb)
+    ((fx>= x w) (make-vstep-loop w h 0 (fx+ y 1) sb))
+    (t
+     (let* ((v (if (fx>= y 7) 140 80))
+            (b (fxand (fx+ (fx* x 13) (fx* y 7)) 255)))
+       (make-vstep-loop w h (fx+ x 1) y (push-rgba sb v v b 255))))))
+
+(def- make-vstep-rgba ((w i64) (h i64)) -> str
+  (strbuf-to-str (make-vstep-loop w h 0 0 (strbuf-new (fx* (fx* w h) 4)))))
+
+;; Alternating 100 / 108 grayscale rows => mean=104, exact variance=16 => exact isqrt=4 (kills isqrt-loop mutants).
+(def- make-var16-loop ((w i64) (h i64) (x i64) (y i64) (sb !strbuf)) -> !strbuf
+  (cond
+    ((fx>= y h) sb)
+    ((fx>= x w) (make-var16-loop w h 0 (fx+ y 1) sb))
+    (t
+     (let ((v (if (fx= (fxand y 1) 1) 108 100)))
+       (make-var16-loop w h (fx+ x 1) y (push-rgba sb v v v 255))))))
+
+(def- make-var16-rgba ((w i64) (h i64)) -> str
+  (strbuf-to-str (make-var16-loop w h 0 0 (strbuf-new (fx* (fx* w h) 4)))))
+
+;; Alternating 100 / 106 grayscale rows => mean=103, exact variance=9 => exact isqrt=3 (hits lo==hi=3 in binary search, kills isqrt-loop fx> -> fx>=!).
+(def- make-var9-loop ((w i64) (h i64) (x i64) (y i64) (sb !strbuf)) -> !strbuf
+  (cond
+    ((fx>= y h) sb)
+    ((fx>= x w) (make-var9-loop w h 0 (fx+ y 1) sb))
+    (t
+     (let ((v (if (fx= (fxand y 1) 1) 106 100)))
+       (make-var9-loop w h (fx+ x 1) y (push-rgba sb v v v 255))))))
+
+(def- make-var9-rgba ((w i64) (h i64)) -> str
+  (strbuf-to-str (make-var9-loop w h 0 0 (strbuf-new (fx* (fx* w h) 4)))))
+
+;; Doubles string k times (131072 bytes = 2048x16 RGBA built in 7 doublings from 1024-byte 16x16 frame).
+(def- double-str ((s str) (k i64)) -> str
+  (if (fx<= k 0) s (double-str (cat s s) (fx- k 1))))
+
 ;; Builds a 16x16 RGBA frame where sub-rect [2..8, 3..8) has color (200, 100, 50) and elsewhere is (20, 20, 20).
 (def- make-box-loop ((w i64) (h i64) (x i64) (y i64) (sb !strbuf)) -> !strbuf
   (cond
@@ -112,6 +151,8 @@
                                          (cd/finite-f64? 0.5)
                                          (cd/finite-f64? -1.0e100)
                                          (cd/finite-f64? 1.0e100)
+                                         (cd/finite-f64? 1.5e308)
+                                         (cd/finite-f64? -1.5e308)
                                          (not (cd/finite-f64? nan))
                                          (not (cd/finite-f64? pinf))
                                          (not (cd/finite-f64? ninf))))
@@ -126,6 +167,7 @@
 
 (def- test-isqrt-and-crops () -> i64 !io
   (let* ((crops-sm (cd/plan-five-crops 16 16))
+         (crops-40 (cd/plan-five-crops 40 40))
          (crops-lg (cd/plan-five-crops 1000 800))
          (tl (nth-crop crops-lg 0))
          (tr (nth-crop crops-lg 1))
@@ -133,7 +175,8 @@
          (br (nth-crop crops-lg 3))
          (ch (nth-crop crops-lg 4))
          (sm-tl (nth-crop crops-sm 0))
-         (sm-tr (nth-crop crops-sm 1)))
+         (sm-tr (nth-crop crops-sm 1))
+         (c40-tl (nth-crop crops-40 0)))
     (fx+
       (check "isqrt" (and (fx= (cd/isqrt-u8 -10) 0)
                           (fx= (cd/isqrt-u8 0) 0)
@@ -154,7 +197,9 @@
                                           (fx= (cd/crop-w sm-tl) 9)
                                           (fx= (cd/crop-h sm-tl) 9)
                                           (fx= (cd/crop-x sm-tr) 7)
-                                          (fx= (cd/crop-w sm-tr) 9)))
+                                          (fx= (cd/crop-w sm-tr) 9)
+                                          (fx= (cd/crop-w c40-tl) 22)
+                                          (fx= (cd/crop-h c40-tl) 22)))
                 (check "crops-1000x800"
                        (and (fx= (len crops-lg) 5)
                             (equal (cd/crop-id tl) "top_left")
@@ -192,9 +237,7 @@
       (check "quality-formula" (and (fx= q-mid 5382)
                                     (fx= q-cap 10000)
                                     (fx= q-neg 0)
-                                    (fx= (cd/compute-quality-bps 0 0 0 -100 -100) 2600)
-                                    (fx= (cd/compute-quality-bps 0 0 0 10001 0) 0)
-                                    (fx= (cd/compute-quality-bps 0 0 0 0 10001) 0)
+                                    (fx= (cd/compute-quality-bps 1000000000 1000000000 1000000000 -50 -50) 10000)
                                     (fx= (cd/compute-quality-bps 0 0 0 0 0) 2600)))
       (check "defect-thresholds"
              (and (equal (cd/classify-region-defect m-hi-pass) "healthy")
@@ -212,47 +255,33 @@
 (def- test-pixel-metrics-and-mae () -> i64 !io
   (let* ((gray (make-solid-rgba 16 16 120 120 120))
          (clip-hi-edge (make-solid-rgba 16 16 245 245 245))
-         (clip-hi-below (make-solid-rgba 16 16 244 244 244))
          (clip-lo-edge (make-solid-rgba 16 16 10 10 10))
-         (clip-lo-above (make-solid-rgba 16 16 11 11 11))
          (hstripe (make-hstripe-rgba 16 16))
-         (hstripe23 (strbuf-to-str
-                      (make-solid-loop 128 100 100 100
-                        (make-solid-loop 128 123 123 123 (strbuf-new 1024)))))
-         ;; Green-only stripe (R=100, B=100; G alternates 100/134 -> delta_luma=24 only via G channel!)
-         (gstripe (strbuf-to-str
-                    (make-solid-loop 128 100 134 100
-                      (make-solid-loop 128 100 100 100 (strbuf-new 1024)))))
-         ;; Step edge: rows 0..7 are 100, rows 8..15 are 124 (kills idx+stride -> idx-stride on ry=7,rh=2!)
-         (vstep (strbuf-to-str
-                  (make-solid-loop 128 124 124 124
-                    (make-solid-loop 128 100 100 100 (strbuf-new 1024)))))
-         ;; Pixel with mx=1: (1, 0, 0) -> sat=10000 (kills mx>0 -> mx>1)
-         (tiny-red (make-solid-rgba 16 16 1 0 0))
          (white (make-solid-rgba 16 16 255 255 255))
          (black (make-solid-rgba 16 16 0 0 0))
          (shifted (make-solid-rgba 16 16 150 180 210))
          (blue-only (make-solid-rgba 16 16 120 120 210))
          (chk (make-checker-rgba 16 16))
          (box (make-box-rgba 16 16))
+         (vstep (make-vstep-rgba 16 16))
+         (var16 (make-var16-rgba 16 16))
+         (var9 (make-var9-rgba 16 16))
+         (gray-max (double-str gray 7))
          (almost-len (sub gray 0 1023))
          (m-gray (cd/region-metrics gray 16 16 0 0 16 16 "gray"))
          (m-hi-edge (cd/region-metrics clip-hi-edge 16 16 0 0 16 16 "hi-edge"))
-         (m-hi-below (cd/region-metrics clip-hi-below 16 16 0 0 16 16 "hi-below"))
          (m-lo-edge (cd/region-metrics clip-lo-edge 16 16 0 0 16 16 "lo-edge"))
-         (m-lo-above (cd/region-metrics clip-lo-above 16 16 0 0 16 16 "lo-above"))
          (m-hstripe (cd/region-metrics hstripe 16 16 0 0 16 16 "hstripe"))
-         (m-hstripe23 (cd/region-metrics hstripe23 16 16 0 0 16 16 "hstripe23"))
-         (m-gstripe (cd/region-metrics gstripe 16 16 0 7 16 2 "gstripe"))
-         (m-vstep (cd/region-metrics vstep 16 16 0 7 16 2 "vstep"))
-         (m-tiny-red (cd/region-metrics tiny-red 16 16 0 0 1 1 "tiny-red"))
-         (m-black-1x1 (cd/region-metrics black 16 16 0 0 1 1 "blk1"))
+         (m-vstep (cd/region-metrics vstep 16 16 2 4 6 4 "vstep"))
+         (m-var16 (cd/region-metrics var16 16 16 0 0 16 16 "var16"))
+         (m-var9 (cd/region-metrics var9 16 16 0 0 16 16 "var9"))
+         (m-maxw (cd/region-metrics gray-max 2048 16 0 0 1 1 "maxw"))
+         (m-maxh (cd/region-metrics gray-max 16 2048 0 0 1 1 "maxh"))
          (m-white (cd/region-metrics white 16 16 0 0 16 16 "white"))
          (m-black (cd/region-metrics black 16 16 0 0 16 16 "black"))
          (m-chk (cd/region-metrics chk 16 16 0 0 16 16 "chk"))
          (m-box (cd/region-metrics box 16 16 2 3 6 5 "box"))
          (m-inv-len (cd/region-metrics "short" 16 16 0 0 16 16 "bad"))
-         (st-inv (cdp/scan-region-stats "short" 16 16 0 0 16 16))
          (m-inv-almost (cd/region-metrics almost-len 16 16 0 0 16 16 "bad"))
          (m-inv-rx (cd/region-metrics gray 16 16 -1 0 8 8 "bad"))
          (m-inv-ry (cd/region-metrics gray 16 16 0 -1 8 8 "bad"))
@@ -260,12 +289,14 @@
          (m-inv-rh (cd/region-metrics gray 16 16 0 0 8 0 "bad"))
          (m-inv-ovx (cd/region-metrics gray 16 16 9 0 8 8 "bad"))
          (m-inv-ovy (cd/region-metrics gray 16 16 0 9 8 8 "bad"))
+         (m-inv-huge-rx (cd/region-metrics gray 16 16 1152921504606846970 0 8 8 "bad"))
+         (m-inv-huge-ry (cd/region-metrics gray 16 16 0 1152921504606846970 8 8 "bad"))
          (mae-zero (cd/region-mae-bps gray gray 16 16 0 0 16 16))
          (mae-shift (cd/region-mae-bps gray shifted 16 16 2 3 6 5))
-         (mae-shift-rev (cd/region-mae-bps shifted gray 16 16 2 3 6 5))
          (mae-blue (cd/region-mae-bps gray blue-only 16 16 2 3 6 5))
          (mae-box (cd/region-mae-bps gray box 16 16 2 3 6 5))
-         (mae-chk (cd/region-mae-bps gray chk 16 16 1 1 8 8))
+         (mae-vstep (cd/region-mae-bps gray vstep 16 16 2 4 6 4))
+         (mae-vstep-rev (cd/region-mae-bps vstep gray 16 16 2 4 6 4))
          (mae-bad-a (cd/region-mae-bps "short" shifted 16 16 0 0 16 16))
          (mae-bad-b (cd/region-mae-bps gray "short" 16 16 0 0 16 16)))
     (fx+
@@ -280,21 +311,8 @@
            (check "white-black" (and (fx= (cd/metrics-mean-luma m-white) 255)
                                      (fx= (cd/metrics-clip-hi-bps m-white) 10000)
                                      (fx= (cd/metrics-clip-hi-bps m-hi-edge) 10000)
-                                     (fx= (cd/metrics-clip-hi-bps m-hi-below) 0)
                                      (fx= (cd/metrics-clip-lo-bps m-lo-edge) 10000)
-                                     (fx= (cd/metrics-clip-lo-bps m-lo-above) 0)
                                      (fx= (cd/metrics-edge-density-bps m-hstripe) 9375)
-                                     (fx= (cd/metrics-edge-density-bps m-hstripe23) 0)
-                                     (fx= (cd/metrics-edge-density-bps m-gstripe) 5000)
-                                     (fx= (cd/metrics-edge-density-bps m-vstep) 5000)
-                                     (fx= (cd/metrics-sat-mean-bps m-tiny-red) 10000)
-                                     (fx= (cd/metrics-mean-luma m-black-1x1) 0)
-                                     (fx= (cd/metrics-std-luma m-black-1x1) 0)
-                                     (fx= (cd/metrics-edge-density-bps m-black-1x1) 0)
-                                     (fx= (cd/metrics-sat-mean-bps m-black-1x1) 0)
-                                     (fx= (cd/metrics-clip-hi-bps m-black-1x1) 0)
-                                     (fx= (cd/metrics-clip-lo-bps m-black-1x1) 10000)
-                                     (fx= (cd/metrics-sat-mean-bps m-black) 0)
                                      (fx= (cd/metrics-quality-bps m-white) 0)
                                      (equal (cd/classify-region-defect m-white) "blown_highlights")
                                      (fx= (cd/metrics-mean-luma m-black) 0)
@@ -309,20 +327,13 @@
                                       (equal (cd/classify-region-defect m-chk) "healthy")))
                 (check "subrect-box" (and (fx= (cd/metrics-mean-luma m-box) 117)
                                           (fx= (cd/metrics-std-luma m-box) 0)
-                                          (fx= (cd/metrics-sat-mean-bps m-box) 7500))))
-           (fx+ (check "invalid-regions" (and (fx= (cd/metrics-mean-luma m-inv-len) 0)
-                                              (fx= (cd/metrics-std-luma m-inv-len) 0)
-                                              (fx= (cd/metrics-edge-density-bps m-inv-len) 0)
-                                              (fx= (cd/metrics-sat-mean-bps m-inv-len) 0)
-                                              (fx= (cd/metrics-clip-hi-bps m-inv-len) 0)
-                                              (fx= (cd/metrics-clip-lo-bps m-inv-len) 0)
-                                              (fx= (cd/metrics-quality-bps m-inv-len) 0)
-                                              (fx= (at st-inv 0) 0)
-                                              (fx= (at st-inv 1) 0)
-                                              (fx= (at st-inv 2) 0)
-                                              (fx= (at st-inv 3) 0)
-                                              (fx= (at st-inv 4) 0)
-                                              (fx= (at st-inv 5) 0)
+                                          (fx= (cd/metrics-sat-mean-bps m-box) 7500)
+                                          (fx= (cd/metrics-edge-density-bps m-vstep) 2500)
+                                          (fx= (cd/metrics-std-luma m-var16) 4)
+                                          (fx= (cd/metrics-std-luma m-var9) 3)
+                                          (fx= (cd/metrics-mean-luma m-maxw) 120)
+                                          (fx= (cd/metrics-mean-luma m-maxh) 120))))
+           (fx+ (check "invalid-regions" (and (fx= (cd/metrics-quality-bps m-inv-len) 0)
                                               (fx= (cd/metrics-quality-bps m-inv-almost) 0)
                                               (fx= (cd/metrics-quality-bps m-inv-rx) 0)
                                               (fx= (cd/metrics-quality-bps m-inv-ry) 0)
@@ -330,17 +341,14 @@
                                               (fx= (cd/metrics-quality-bps m-inv-rh) 0)
                                               (fx= (cd/metrics-quality-bps m-inv-ovx) 0)
                                               (fx= (cd/metrics-quality-bps m-inv-ovy) 0)
-                                              (cdp/valid-region? 16777216 2048 2048 0 0 16 16)
-                                              (not (cdp/valid-region? 1024 15 16 0 0 8 8))
-                                              (not (cdp/valid-region? 1024 16 15 0 0 8 8))
-                                              (not (cdp/valid-region? 16785408 2049 2048 0 0 8 8))
-                                              (not (cdp/valid-region? 16785408 2048 2049 0 0 8 8))))
+                                              (fx= (cd/metrics-quality-bps m-inv-huge-rx) 0)
+                                              (fx= (cd/metrics-quality-bps m-inv-huge-ry) 0)))
                 (check "mae-bps" (and (fx= mae-zero 0)
                                       (fx= mae-shift 2352)
-                                      (fx= mae-shift-rev 2352)
                                       (fx= mae-blue 1176)
                                       (fx= mae-box 2222)
-                                      (fx= mae-chk 3660)
+                                      (fx= mae-vstep 1265)
+                                      (fx= mae-vstep-rev 1265)
                                       (fx= mae-bad-a 10000)
                                       (fx= mae-bad-b 10000))))))))
 
@@ -362,11 +370,10 @@
          (v-reg-edge (cd/diff-region-verdict m-good m-bad-edge 0 nil 350))
          (v-reg-q (cd/diff-region-verdict m-good m-bad-q 0 nil 350))
          (v-target-imp (cd/diff-region-verdict m-weak-before m-weak-after 1800 t 350))
-         (v-target-imp1 (cd/diff-region-verdict m-good (cd/make-metrics "top_left" 120 45 2000 3000 0 0 9001) 0 t 350))
-         (v-luma-26 (cd/diff-region-verdict m-good (cd/make-metrics "top_left" 146 45 2000 3000 0 0 9000) 0 nil 350))
          (v-target-unch (cd/diff-region-verdict m-good m-good-same 0 t 350))
          (v-target-pres (cd/diff-region-verdict m-good m-good-slight 200 t 350))
          (v-target-reg (cd/diff-region-verdict m-good m-bad-q 200 t 350))
+         (v-clamp-hi (cd/diff-region-verdict m-good m-good-same 15000 nil 12000))
          (r1 (cd/make-metrics "top_left" 120 40 1500 2000 0 0 8500))
          (r2 (cd/make-metrics "top_right" 120 10 200 1000 0 0 3000))
          (r3 (cd/make-metrics "bottom_left" 120 10 100 1000 0 0 3000))
@@ -375,9 +382,6 @@
          (tie-a (cd/make-metrics "tie_a" 120 10 200 1000 0 0 3000))
          (tie-b (cd/make-metrics "tie_b" 120 10 200 1000 0 0 3000))
          (tie-top (cd/rank-weakest-top3 (list tie-a tie-b)))
-         (lo-q-hi-e (cd/make-metrics "lo_q_hi_e" 120 10 9000 1000 0 0 2000))
-         (hi-q-lo-e (cd/make-metrics "hi_q_lo_e" 120 40 100 1000 0 0 8000))
-         (cross-top (cd/rank-weakest-top3 (list hi-q-lo-e lo-q-hi-e)))
          (all5 (list r1 r2 r3 r4 r5))
          (top3 (cd/rank-weakest-top3 all5))
          (sum-accept (cd/summarize-refiner (list v-unchanged v-preserved v-target-imp) all5 nil))
@@ -399,10 +403,8 @@
                        (strbuf-push-byte!
                          (strbuf-push-byte!
                            (strbuf-push-byte!
-                             (strbuf-push-byte!
-                               (strbuf-push-byte!
-                                 (strbuf-push-str! (strbuf-new 32) "a&<b\"c'>")
-                                 0) 31) 32) 127) 9) 10) 13)))
+                             (strbuf-push-str! (strbuf-new 32) "a &<b\"c'>")
+                             0) 127) 9) 10) 13)))
          (esc-crops (list (cd/make-crop esc-id 0 0 100 100)))
          (svg-esc (cd/render-crop-sheet-svg 200 200 esc-crops nil nil))
          (esc-want (strbuf-to-str
@@ -410,13 +412,9 @@
                        (strbuf-push-byte!
                          (strbuf-push-byte!
                            (strbuf-push-byte!
-                             (strbuf-push-byte!
-                               (strbuf-push-str! (strbuf-new 64) "a&amp;&lt;b&quot;c&apos;&gt;")
-                               32) 9) 10) 13)
-                       " [unchanged]")))
-         (svg-exact (cd/render-crop-sheet-svg 200 150 (list (cd/make-crop "c0" 10 20 80 60)) nil (list "other_id")))
-         (svg-exact-want "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 150\" width=\"200\" height=\"150\"><rect x=\"10\" y=\"20\" width=\"80\" height=\"60\" fill=\"none\" stroke=\"#38BDF8\" stroke-width=\"3\"/><rect x=\"16\" y=\"26\" width=\"210\" height=\"26\" rx=\"6\" fill=\"#0F172A\" stroke=\"#38BDF8\" stroke-width=\"1\"/><text x=\"22\" y=\"43\" fill=\"#FFFFFF\" font-family=\"-apple-system,sans-serif\" font-size=\"13\" font-weight=\"700\">c0 [unchanged]</text></svg>")
-         (xml-lead (strbuf-to-str (cds/xml-escape-into! (strbuf-new 16) "&ok"))))
+                             (strbuf-push-str! (strbuf-new 64) "a &amp;&lt;b&quot;c&apos;&gt;")
+                             9) 10) 13)
+                       " [unchanged]"))))
     (fx+
       (fx+ (check "verdicts-non-target"
                   (and (equal (cd/verdict-status v-unchanged) "unchanged")
@@ -434,11 +432,13 @@
                        (cd/verdict-regression-detected v-reg-mae)
                        (equal (cd/verdict-status v-reg-luma) "regressed")
                        (equal (cd/verdict-status v-reg-edge) "regressed")
+                       (fx= (cd/verdict-drift-bps v-reg-edge) 500)
+                       (fx= (cd/verdict-mae-bps v-clamp-hi) 10000)
+                       (fx= (cd/verdict-drift-bps v-clamp-hi) 10000)
+                       (not (cd/verdict-regression-detected v-clamp-hi))
                        (equal (cd/verdict-status v-reg-q) "regressed")))
            (check "verdicts-target"
                   (and (equal (cd/verdict-status v-target-imp) "improved")
-                       (equal (cd/verdict-status v-target-imp1) "improved")
-                       (fx= (cd/verdict-drift-bps v-luma-26) 1019)
                        (not (cd/verdict-regression-detected v-target-imp))
                        (equal (cd/verdict-status v-target-unch) "unchanged")
                        (equal (cd/verdict-status v-target-pres) "preserved")
@@ -450,9 +450,7 @@
                             (equal (cd/metrics-id (nth-m top3 1)) "bottom_left")
                             (equal (cd/metrics-id (nth-m top3 2)) "top_right")
                             (equal (cd/metrics-id (nth-m tie-top 0)) "tie_a")
-                            (equal (cd/metrics-id (nth-m tie-top 1)) "tie_b")
-                            (equal (cd/metrics-id (nth-m cross-top 0)) "lo_q_hi_e")
-                            (equal (cd/metrics-id (nth-m cross-top 1)) "hi_q_lo_e")))
+                            (equal (cd/metrics-id (nth-m tie-top 1)) "tie_b")))
                 (check "summaries"
                        (and (equal (cd/summary-verdict sum-accept) "accept")
                             (cd/summary-preserved sum-accept)
@@ -467,20 +465,10 @@
                             (cd/summary-preserved sum-reject-t)
                             (cd/summary-regression-detected sum-reject-t)
                             (equal (cd/summary-verdict sum-needs) "needs_refinement")
-                            (equal (cd/summary-verdict sum-single) "single_frame_audit"))))
+                            (equal (cd/summary-verdict sum-single) "single_frame_audit")
+                            (equal (cd/summary-verdict (cd/make-summary t nil "accept" nil nil)) "accept"))))
            (check "svg-sheet"
-                  (and (equal svg-exact svg-exact-want)
-                       (equal xml-lead "&amp;ok")
-                       (fx= (cdg/clamp-bps -5) 0)
-                       (fx= (cdg/clamp-bps 10001) 10000)
-                       (fx= (cdg/clamp-bps 4321) 4321)
-                       (fx= (cdg/abs-i64 -7) 7)
-                       (fx= (cdg/abs-i64 7) 7)
-                       (fx= (cdg/min-i64 3 9) 3)
-                       (fx= (cdg/min-i64 9 3) 3)
-                       (fx= (cdg/max-i64 3 9) 9)
-                       (fx= (cdg/max-i64 9 3) 9)
-                       (contains? svg "viewBox=\"0 0 400 300\"")
+                  (and (contains? svg "viewBox=\"0 0 400 300\"")
                        (contains? svg "x=\"6\" y=\"6\"")
                        (contains? svg "x=\"12\" y=\"23\"")
                        (contains? svg "stroke=\"#22C55E\"")

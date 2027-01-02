@@ -122,9 +122,57 @@ export function detectModifiedPackages(changedFiles, { includeManifest = false }
   const map = new Map();
   if (!Array.isArray(changedFiles)) return [];
 
+  const upsertCandidate = ({ name, pkgPath, infraGroup, layout, isLib, isManifest, rel }) => {
+    let entry = map.get(name);
+    if (!entry) {
+      entry = {
+        name,
+        pkgPath,
+        infraGroup,
+        layout,
+        hasLibChanges: isLib,
+        hasManifestChanges: isManifest,
+        files: [rel],
+        candidates: [
+          {
+            pkgPath,
+            infraGroup,
+            layout,
+            hasLibChanges: isLib,
+            hasManifestChanges: isManifest,
+            files: [rel],
+          },
+        ],
+      };
+      map.set(name, entry);
+      return;
+    }
+
+    entry.files.push(rel);
+    if (isLib) entry.hasLibChanges = true;
+    if (isManifest) entry.hasManifestChanges = true;
+
+    let cand = entry.candidates.find((c) => c.pkgPath === pkgPath);
+    if (!cand) {
+      cand = {
+        pkgPath,
+        infraGroup,
+        layout,
+        hasLibChanges: isLib,
+        hasManifestChanges: isManifest,
+        files: [rel],
+      };
+      entry.candidates.push(cand);
+    } else {
+      cand.files.push(rel);
+      if (isLib) cand.hasLibChanges = true;
+      if (isManifest) cand.hasManifestChanges = true;
+    }
+  };
+
   for (const raw of changedFiles) {
     if (typeof raw !== 'string') continue;
-    let rel = raw.trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
+    const rel = raw.trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
     if (!rel) continue;
     const parts = rel.split('/').filter(Boolean);
     if (parts.some((p) => p === '..' || p === '.')) continue;
@@ -134,24 +182,15 @@ export function detectModifiedPackages(changedFiles, { includeManifest = false }
       const isLib = parts[2] === 'lib' && parts.length >= 4;
       const isManifest = includeManifest && parts[2] === 'alien.sexp' && parts.length === 3;
       if (isLib || isManifest) {
-        const name = parts[1];
-        const pkgPath = `${parts[0]}/${parts[1]}`;
-        const existing = map.get(name);
-        if (existing) {
-          existing.files.push(rel);
-          if (isLib) existing.hasLibChanges = true;
-          if (isManifest) existing.hasManifestChanges = true;
-        } else {
-          map.set(name, {
-            name,
-            pkgPath,
-            infraGroup: parts[0],
-            layout: 'option-b',
-            hasLibChanges: isLib,
-            hasManifestChanges: isManifest,
-            files: [rel],
-          });
-        }
+        upsertCandidate({
+          name: parts[1],
+          pkgPath: `${parts[0]}/${parts[1]}`,
+          infraGroup: parts[0],
+          layout: 'option-b',
+          isLib,
+          isManifest,
+          rel,
+        });
       }
       continue;
     }
@@ -166,23 +205,15 @@ export function detectModifiedPackages(changedFiles, { includeManifest = false }
       const isLib = parts[1] === 'lib' && parts.length >= 3;
       const isManifest = includeManifest && parts[1] === 'alien.sexp' && parts.length === 2;
       if (isLib || isManifest) {
-        const name = parts[0];
-        const existing = map.get(name);
-        if (existing) {
-          existing.files.push(rel);
-          if (isLib) existing.hasLibChanges = true;
-          if (isManifest) existing.hasManifestChanges = true;
-        } else {
-          map.set(name, {
-            name,
-            pkgPath: name,
-            infraGroup: null,
-            layout: 'flat',
-            hasLibChanges: isLib,
-            hasManifestChanges: isManifest,
-            files: [rel],
-          });
-        }
+        upsertCandidate({
+          name: parts[0],
+          pkgPath: parts[0],
+          infraGroup: null,
+          layout: 'flat',
+          isLib,
+          isManifest,
+          rel,
+        });
       }
     }
   }
@@ -552,21 +583,37 @@ export function parseTargetVitalsRows(section3Body, { repo = 'AIKitLLC/alien-lib
   return { targets, rowErrors };
 }
 
+const INLINE_BACKTICK_PLACEHOLDER_WORD_RE = /`\s*(?:TBD|TODO|FIXME|REPLACE_ME|FILL_ME)\s*`/i;
+
 function stripInlineCode(text) {
   return text.replace(/`[^`\n]*`/g, '');
 }
 
-function findUnfilledPlaceholders(sectionNum, cleanBody) {
+function stripCellFormatting(cell) {
+  let s = String(cell ?? '').trim();
+  s = s.replace(/^`+|`+$/g, '').trim();
+  s = s.replace(/^\*\*|\*\*$/g, '').trim();
+  s = s.replace(/^`+|`+$/g, '').trim();
+  return s;
+}
+
+function findUnfilledPlaceholders(label, cleanBody) {
   const errors = [];
-  // Outside inline code, detect any angle-bracket placeholders.
+  // Catch standalone backtick-wrapped unresolved words (e.g. `TBD`, `TODO`) in prose too.
+  const backtickWord = INLINE_BACKTICK_PLACEHOLDER_WORD_RE.exec(cleanBody);
+  if (backtickWord) {
+    errors.push(`${label} contains unresolved marker: ${backtickWord[0]}`);
+  }
+
+  // Outside inline code, detect any angle-bracket placeholders and unresolved words.
   const prose = stripInlineCode(cleanBody);
   const proseAngle = PLACEHOLDER_TOKENS_RE.exec(prose);
   if (proseAngle) {
-    errors.push(`Section ${sectionNum} contains unfilled placeholder token: ${proseAngle[0]}`);
+    errors.push(`${label} contains unfilled placeholder token: ${proseAngle[0]}`);
   }
   const proseWord = PLACEHOLDER_WORDS_RE.exec(prose);
   if (proseWord) {
-    errors.push(`Section ${sectionNum} contains unresolved marker: ${proseWord[0]}`);
+    errors.push(`${label} contains unresolved marker: ${proseWord[0]}`);
   }
 
   // Inside table cells, even backtick-wrapped placeholders (`<pkg>`, `#<N>`, `TBD`) are forbidden.
@@ -575,11 +622,11 @@ function findUnfilledPlaceholders(sectionNum, cleanBody) {
     for (const cell of row) {
       const m1 = PLACEHOLDER_TOKENS_RE.exec(cell);
       if (m1) {
-        errors.push(`Section ${sectionNum} table contains unfilled placeholder: ${m1[0]}`);
+        errors.push(`${label} table contains unfilled placeholder: ${m1[0]}`);
       }
       const m2 = PLACEHOLDER_WORDS_RE.exec(cell);
       if (m2) {
-        errors.push(`Section ${sectionNum} table contains unresolved marker: ${m2[0]}`);
+        errors.push(`${label} table contains unresolved marker: ${m2[0]}`);
       }
     }
   }
@@ -588,45 +635,77 @@ function findUnfilledPlaceholders(sectionNum, cleanBody) {
 
 function validateSection4RowForPackage(pkgName, row) {
   const errors = [];
-  const joined = row.slice(1).join(' | ');
-
-  if (!/\bv?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\b/.test(joined)) {
-    errors.push(`Section 4 row for "${pkgName}" is missing a valid SemVer version (e.g. 0.1.0)`);
+  if (row.length < 5) {
+    errors.push(
+      `Section 4 row for "${pkgName}" must have at least 5 columns (Package | Version | source_sha256 | alien-pit | New Pragmas; got ${row.length})`,
+    );
+    return errors;
   }
 
-  const shaMatches = joined.match(/\b[0-9a-f]{12,64}\b/gi) || [];
-  const realSha = shaMatches.find(
-    (h) => (!/^0+$/.test(h) && /[a-f]/i.test(h)) || (h.length >= 16 && !/^0+$/.test(h)),
-  );
+  const versionCell = stripCellFormatting(row[1]);
+  const shaCell = stripCellFormatting(row[2]);
+  const pitCell = stripCellFormatting(row[3]);
+  const pragmasCell = stripCellFormatting(row[4]);
+
+  // Column 2: SemVer version
+  if (!/^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(versionCell)) {
+    errors.push(`Section 4 row for "${pkgName}" Version column "${versionCell}" is not a valid SemVer (e.g. 0.1.0)`);
+  }
+
+  // Column 3: real non-zero hex source_sha256 (12..64 hex chars, optional trailing ellipsis for prefix)
+  const shaMatch = /^([0-9a-f]{12,64})(?:\.\.\.|…)?$/i.exec(shaCell);
+  const shaHex = shaMatch ? shaMatch[1] : null;
+  const realSha = shaHex && !/^0+$/.test(shaHex) && (/[a-f]/i.test(shaHex) || shaHex.length >= 16);
   if (!realSha) {
-    errors.push(`Section 4 row for "${pkgName}" is missing a real hex source_sha256 (12..64 hex chars)`);
+    errors.push(`Section 4 row for "${pkgName}" source_sha256 column "${shaCell}" must be a real hex SHA-256 (12..64 hex chars)`);
   }
 
-  const bpsMatch = /\b(\d{1,2},?\d{3})\s*bps\b/i.exec(joined);
-  if (!bpsMatch) {
-    errors.push(`Section 4 row for "${pkgName}" is missing local alien-pit score in bps (e.g. 9885 bps)`);
+  // Column 4: alien-pit score (all bps numbers checked; must be 9000..10000), killed/total consistent with bps, and 0 unviable
+  const bpsMatches = [...pitCell.matchAll(/\b(\d+(?:,\d{3})*)\s*bps\b/gi)];
+  let parsedBps = null;
+  if (bpsMatches.length === 0) {
+    errors.push(`Section 4 row for "${pkgName}" alien-pit column is missing score in bps (e.g. 9885 bps)`);
   } else {
-    const bps = Number.parseInt(bpsMatch[1].replace(/,/g, ''), 10);
-    if (!Number.isFinite(bps) || bps < 9000 || bps > 10000) {
-      errors.push(`Section 4 row for "${pkgName}" has out-of-policy alien-pit score ${bps} bps (must be 9000..10000 bps)`);
+    for (const m of bpsMatches) {
+      const bps = Number.parseInt(m[1].replace(/,/g, ''), 10);
+      if (parsedBps === null) parsedBps = bps;
+      if (!Number.isFinite(bps) || bps < 9000 || bps > 10000) {
+        errors.push(`Section 4 row for "${pkgName}" has out-of-policy alien-pit score ${bps} bps (must be 9000..10000 bps)`);
+      }
     }
   }
 
-  const ratioMatch = /\b(\d+)\s*\/\s*(\d+)\b/.exec(joined);
+  const ratioMatch = /\b(\d+)\s*\/\s*(\d+)\b/.exec(pitCell);
   if (!ratioMatch) {
-    errors.push(`Section 4 row for "${pkgName}" is missing killed/total mutation count (e.g. 173/175)`);
+    errors.push(`Section 4 row for "${pkgName}" alien-pit column is missing killed/total mutation count (e.g. 173/175)`);
   } else {
     const killed = Number.parseInt(ratioMatch[1], 10);
     const total = Number.parseInt(ratioMatch[2], 10);
     if (total <= 0 || killed < 0 || killed > total) {
       errors.push(`Section 4 row for "${pkgName}" has invalid killed/total ratio ${killed}/${total}`);
+    } else {
+      const exactBps = (killed * 10000) / total;
+      if (Math.round(exactBps) < 9000) {
+        errors.push(
+          `Section 4 row for "${pkgName}" killed/total ${killed}/${total} (${Math.floor(exactBps)} bps) is below the 9000 bps policy floor`,
+        );
+      } else if (parsedBps !== null && Math.abs(parsedBps - exactBps) > 2) {
+        errors.push(
+          `Section 4 row for "${pkgName}" reported ${parsedBps} bps does not match killed/total ${killed}/${total} (${Math.floor(exactBps)} bps)`,
+        );
+      }
     }
   }
 
-  if (/\b[1-9]\d*\s+unviable\b/i.test(joined)) {
+  if (/\b[1-9]\d*\s+unviable\b/i.test(pitCell)) {
     errors.push(`Section 4 row for "${pkgName}" reports non-zero unviable mutants (policy requires 0 unviable)`);
-  } else if (!/\b0\s+unviable\b/i.test(joined)) {
-    errors.push(`Section 4 row for "${pkgName}" must explicitly record "0 unviable"`);
+  } else if (!/\b0\s+unviable\b/i.test(pitCell)) {
+    errors.push(`Section 4 row for "${pkgName}" alien-pit column must explicitly record "0 unviable"`);
+  }
+
+  // Column 5: New Pragmas must be 0
+  if (!/^0(?:\s+new\s+pragmas?)?$/i.test(pragmasCell)) {
+    errors.push(`Section 4 row for "${pkgName}" New Pragmas column must be 0 (got "${pragmasCell}")`);
   }
 
   return errors;
@@ -689,9 +768,15 @@ export function validatePrGovernance({
     }
   }
 
-  // 3. Unfilled placeholder scan across all present sections.
+  // 3. Unfilled placeholder scan across all required sections AND full visible PR body (catches preamble / extra ## headings).
+  const fullCleanBody = stripCommentsAndFences(prBody, { stripFences: true });
+  const sectionPlaceholderErrors = [];
   for (const [num, sec] of sections.entries()) {
-    errors.push(...findUnfilledPlaceholders(num, sec.cleanBody));
+    sectionPlaceholderErrors.push(...findUnfilledPlaceholders(`Section ${num}`, sec.cleanBody));
+  }
+  errors.push(...sectionPlaceholderErrors);
+  if (sectionPlaceholderErrors.length === 0) {
+    errors.push(...findUnfilledPlaceholders('PR body', fullCleanBody));
   }
 
   // 4. Detect modified library packages (flat + Option B).
@@ -770,7 +855,10 @@ export function validatePrGovernance({
       const rowByPkg = new Map();
       for (const row of sec4Rows) {
         const pkg = normalizePackageCell(row[0]);
-        if (pkg && !rowByPkg.has(pkg)) {
+        if (!pkg) continue;
+        if (rowByPkg.has(pkg)) {
+          errors.push(`Section 4 contains duplicate row for package "${pkg}"`);
+        } else {
           rowByPkg.set(pkg, row);
         }
       }
@@ -829,8 +917,8 @@ export function getChangedFilesFromGit({ repoDir = DEFAULT_REPO_ROOT, baseRef, h
     throw new Error('getChangedFilesFromGit requires baseRef');
   }
   const attempts = [
-    ['diff', '--name-only', `${baseRef}...${headRef}`],
-    ['diff', '--name-only', baseRef, headRef],
+    ['-c', 'core.quotePath=false', 'diff', '--name-only', `${baseRef}...${headRef}`],
+    ['-c', 'core.quotePath=false', 'diff', '--name-only', baseRef, headRef],
   ];
   let lastErr = null;
   for (const args of attempts) {
@@ -854,7 +942,7 @@ export function getChangedFilesFromGit({ repoDir = DEFAULT_REPO_ROOT, baseRef, h
       cwd: repoDir,
       stdio: ['ignore', 'ignore', 'ignore'],
     });
-    const out = execFileSync('git', ['diff', '--name-only', 'HEAD^1', 'HEAD'], {
+    const out = execFileSync('git', ['-c', 'core.quotePath=false', 'diff', '--name-only', 'HEAD^1', 'HEAD'], {
       cwd: repoDir,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],

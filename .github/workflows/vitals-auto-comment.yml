@@ -45,16 +45,31 @@ jobs:
           fi
           /usr/bin/time --version || true
 
-      - name: Install Alien v0.1.1 (SHA-256 verified per registry/alien_abi.json)
+      - name: Install Alien v0.1.1 (SHA-256 verified & URL-pinned)
         run: |
           set -eu
+          PINNED_ASSET="alien-linux-x86_64.tar.gz"
+          PINNED_SHA256="b76fddab3d6837abab616ff439effa132d50f35a35235f6725388c7c8da68b39"
+          PINNED_URL="https://github.com/alienlang/alien/releases/download/v0.1.1/alien-linux-x86_64.tar.gz"
           ASSET="$(node -e 'console.log(JSON.parse(require("fs").readFileSync("registry/alien_abi.json","utf8")).ciPin.asset)')"
           EXPECTED="$(node -e 'console.log(JSON.parse(require("fs").readFileSync("registry/alien_abi.json","utf8")).ciPin.sha256)')"
           URL="$(node -e 'console.log(JSON.parse(require("fs").readFileSync("registry/alien_abi.json","utf8")).ciPin.releaseUrl)')"
+          case "$ASSET" in
+            */*|*..*) echo "Invalid asset name: $ASSET" >&2; exit 1 ;;
+          esac
+          case "$URL" in
+            https://github.com/alienlang/alien/releases/download/*) ;;
+            *) echo "Untrusted Alien release URL: $URL" >&2; exit 1 ;;
+          esac
+          if [ "$ASSET" != "$PINNED_ASSET" ] || [ "$EXPECTED" != "$PINNED_SHA256" ] || [ "$URL" != "$PINNED_URL" ]; then
+            echo "registry/alien_abi.json ciPin mismatch with workflow pin" >&2
+            exit 1
+          fi
           WORK="$(mktemp -d)"
-          curl -fsSL -o "$WORK/$ASSET" "$URL"
-          printf '%s  %s\n' "$EXPECTED" "$WORK/$ASSET" | sha256sum -c -
-          tar -xzf "$WORK/$ASSET" -C "$WORK"
+          trap 'rm -rf "$WORK"' EXIT
+          curl -fsSL -o "$WORK/$PINNED_ASSET" "$PINNED_URL"
+          printf '%s  %s\n' "$PINNED_SHA256" "$WORK/$PINNED_ASSET" | sha256sum -c -
+          tar -xzf "$WORK/$PINNED_ASSET" -C "$WORK"
           rm -rf "$HOME/.alien"
           cp -a "$WORK/alien" "$HOME/.alien"
           "$HOME/.alien/bin/alien" --version

@@ -366,4 +366,104 @@ test('rejects out-of-order sections and missing linked issue reference', () => {
   assert.ok(resOrder.errors.some((e) => /in order 1\.\.6/.test(e)));
 });
 
+test('P1-1: detectModifiedPackages preserves both flat and Option B candidates on migration rename', () => {
+  const pkgs = detectModifiedPackages(
+    ['redact/lib/redact.aln', 'security-governance/redact/lib/redact.aln'],
+    { includeManifest: true },
+  );
+  assert.equal(pkgs.length, 1);
+  assert.equal(pkgs[0].name, 'redact');
+  assert.deepEqual(
+    pkgs[0].candidates.map((c) => ({ pkgPath: c.pkgPath, layout: c.layout })),
+    [
+      { pkgPath: 'redact', layout: 'flat' },
+      { pkgPath: 'security-governance/redact', layout: 'option-b' },
+    ],
+  );
+});
+
+test('P1-2: Section 4 enforces per-column PIT/SHA/Pragmas, bps==killed/total math, and rejects duplicates', () => {
+  // Cross-column spoofing: 0 bps in alien-pit + 9500 bps in Speed Note + 99 New Pragmas
+  const spoofedBps = makeValidLibraryPrBody({
+    pitCell: '0 bps (0/175, 0 unviable)',
+  })
+    .replace('| `0` | 12.1 ms suite, 5.2 MiB RSS, GC-64K PASS |', '| `99` | scaling ratio 9500 bps |');
+  const resSpoof = validatePrGovernance({
+    prBody: spoofedBps,
+    changedFiles: ['coreprinciples/lib/coreprinciples.aln'],
+  });
+  assert.equal(resSpoof.ok, false);
+  assert.ok(resSpoof.errors.some((e) => /out-of-policy alien-pit score 0 bps/.test(e)));
+  assert.ok(resSpoof.errors.some((e) => /New Pragmas column must be 0/.test(e)));
+
+  // Math inconsistency: 9885 bps claimed with 1/175 killed (actually 57 bps)
+  const mathLie = makeValidLibraryPrBody({
+    pitCell: '9885 bps (1/175, 0 unviable)',
+  });
+  const resMath = validatePrGovernance({
+    prBody: mathLie,
+    changedFiles: ['coreprinciples/lib/coreprinciples.aln'],
+  });
+  assert.equal(resMath.ok, false);
+  assert.ok(resMath.errors.some((e) => /below the 9000 bps policy floor/.test(e)));
+
+  // Math mismatch within >=9000 range: 9999 bps claimed with 91/100 killed (9100 bps)
+  const mathDrift = makeValidLibraryPrBody({
+    pitCell: '9999 bps (91/100, 0 unviable)',
+  });
+  const resDrift = validatePrGovernance({
+    prBody: mathDrift,
+    changedFiles: ['coreprinciples/lib/coreprinciples.aln'],
+  });
+  assert.equal(resDrift.ok, false);
+  assert.ok(resDrift.errors.some((e) => /does not match killed\/total/.test(e)));
+
+  // Cross-column SHA spoofing: "none" in source_sha256 + hex in Speed Note
+  const shaSpoof = makeValidLibraryPrBody({ sha: 'none' }).replace(
+    '12.1 ms suite, 5.2 MiB RSS, GC-64K PASS',
+    'deadbeefcafe1234',
+  );
+  const resSha = validatePrGovernance({
+    prBody: shaSpoof,
+    changedFiles: ['coreprinciples/lib/coreprinciples.aln'],
+  });
+  assert.equal(resSha.ok, false);
+  assert.ok(resSha.errors.some((e) => /source_sha256 column/.test(e)));
+
+  // Non-zero New Pragmas
+  const nonZeroPragmas = makeValidLibraryPrBody().replace('| `0` | 12.1 ms', '| `5` | 12.1 ms');
+  const resPragmas = validatePrGovernance({
+    prBody: nonZeroPragmas,
+    changedFiles: ['coreprinciples/lib/coreprinciples.aln'],
+  });
+  assert.equal(resPragmas.ok, false);
+  assert.ok(resPragmas.errors.some((e) => /New Pragmas column must be 0/.test(e)));
+
+  // Duplicate package row in Section 4
+  const dupRow = makeValidLibraryPrBody({
+    extraSec4: '| `coreprinciples` | `0.1.1` | `98e4e84539881bae` | `9885 bps (173/175, 0 unviable)` | `0` | dup | gap |',
+  });
+  const resDup = validatePrGovernance({
+    prBody: dupRow,
+    changedFiles: ['coreprinciples/lib/coreprinciples.aln'],
+  });
+  assert.equal(resDup.ok, false);
+  assert.ok(resDup.errors.some((e) => /Section 4 contains duplicate row/.test(e)));
+});
+
+test('P2-7: rejects backtick-wrapped TBD in prose and placeholders under extra ## Notes headings', () => {
+  const backtickTbd = makeValidNonLibraryPrBody().replace(
+    'None — 0 P0/P1 findings.',
+    '`TBD` pending review.',
+  );
+  const res1 = validatePrGovernance({ prBody: backtickTbd, changedFiles: ['README.md'] });
+  assert.equal(res1.ok, false);
+  assert.ok(res1.errors.some((e) => /unresolved marker: `TBD`/i.test(e)));
+
+  const extraSection = `${makeValidNonLibraryPrBody()}\n## Extra Notes\nTODO fill in details later\n`;
+  const res2 = validatePrGovernance({ prBody: extraSection, changedFiles: ['README.md'] });
+  assert.equal(res2.ok, false);
+  assert.ok(res2.errors.some((e) => /unresolved marker: TODO/i.test(e)));
+});
+
 console.log(`[PASS] check_pr_governance.test.mjs (${passed} tests passed)`);

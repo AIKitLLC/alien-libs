@@ -7,18 +7,20 @@
  */
 
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { findHostPathLeaks } from './check_pr_governance.mjs';
+import { findHostPathLeaks, getChangedFilesFromGit } from './check_pr_governance.mjs';
 import {
   buildVitalsMarker,
   computePackagePinMetadata,
   createGitHubClient,
   executePostCiVitals,
   formatPackageIssueComment,
+  getPushChangedFiles,
   isForkPullRequest,
   isMatchingVitalsIssue,
   resolveTargetVitalsIssue,
@@ -211,8 +213,10 @@ await test('isForkPullRequest accurately distinguishes same-repo PR, fork PR, de
   assert.equal(isForkPullRequest('push', {}, 'AIKitLLC/alien-libs'), false);
 });
 
-await test('isMatchingVitalsIssue rejects PRs and unrelated issues', () => {
+await test('isMatchingVitalsIssue anchors to [Vitals][<pkg>] prefix and rejects PRs, mid-title, and unrelated issues', () => {
   assert.equal(isMatchingVitalsIssue({ number: 26, title: '[Vitals][coreprinciples] Per-Version Ledger' }, 'coreprinciples'), true);
+  assert.equal(isMatchingVitalsIssue({ number: 26, title: '  [Vitals][coreprinciples] Per-Version Ledger' }, 'coreprinciples'), true);
+  assert.equal(isMatchingVitalsIssue({ number: 55, title: 'Bug: [Vitals][coreprinciples] comment failed to update' }, 'coreprinciples'), false);
   assert.equal(isMatchingVitalsIssue({ number: 26, title: '[Vitals][coreprinciples] PR', pull_request: {} }, 'coreprinciples'), false);
   assert.equal(isMatchingVitalsIssue({ number: 24, title: 'Architecture: Categorize 24 libs' }, 'coreprinciples'), false);
   assert.equal(isMatchingVitalsIssue({ number: 27, title: '[Vitals][cropdiff] Per-Version Ledger' }, 'coreprinciples'), false);
@@ -504,6 +508,203 @@ await test('createGitHubClient rejects cross-origin pagination prefix spoofing (
     }),
   });
   await assert.rejects(() => client.listOpenIssues(), /cross-origin pagination/);
+});
+
+await test('P1-1: executePostCiVitals resolves live Option B path on flat -> Option B migration PR', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vitals-move-test-'));
+  try {
+    const newDir = path.join(tmp, 'security-governance', 'redact');
+    fs.mkdirSync(path.join(newDir, 'lib'), { recursive: true });
+    fs.writeFileSync(path.join(newDir, 'alien.sexp'), '(alien-package (format 1) (name alien-redact) (version "0.1.1") (caps none))\n');
+    fs.writeFileSync(path.join(newDir, 'lib', 'redact.aln'), '(def f () -> i64 7)\n');
+
+    const gh = makeFakeGhClient({
+      issues: [{ number: 34, title: '[Vitals][redact] Per-Version Ledger', state: 'open' }],
+    });
+
+    // Old flat path sorts BEFORE new Option B path; old path is deleted on disk!
+    const res = await executePostCiVitals({
+      repoDir: tmp,
+      repo: 'AIKitLLC/alien-libs',
+      eventName: 'pull_request',
+      event: {
+        pull_request: {
+          number: 48,
+          body: '## 3. Target Vitals Issue(s)\n| Package | Target |\n|---|---|\n| `redact` | `#34` |\n',
+          head: { sha: '1111aaaa2222bbbb3333cccc4444dddd5555eeee', repo: { full_name: 'AIKitLLC/alien-libs' } },
+        },
+      },
+      changedFiles: ['redact/lib/redact.aln', 'security-governance/redact/lib/redact.aln'],
+      benchReport: makeFakeBenchReport('redact', { passedVerdict: true, withScaling: false }),
+      ghClient: gh,
+    });
+
+    assert.equal(res.ok, true, `Unexpected errors: ${res.errors.join('; ')}`);
+    assert.equal(res.skipped, false);
+    assert.equal(res.entries.length, 1);
+    assert.equal(res.entries[0].pin.pkgPath, 'security-governance/redact');
+    assert.equal(res.entries[0].upsertResult.action, 'created');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+await test('P1-3: executePostCiVitals prefers PR head.sha over synthetic GITHUB_SHA on pull_request', async () => {
+  const gh = makeFakeGhClient({
+    issues: [{ number: 26, title: '[Vitals][coreprinciples] Per-Version Ledger', state: 'open' }],
+  });
+  const mergeSha = 'deadbeef00000000000000000000000000000000';
+  const headSha = 'cafebabe11112222333344445555666677778888';
+
+  const res = await executePostCiVitals({
+    repoDir: REPO_ROOT,
+    repo: 'AIKitLLC/alien-libs',
+    eventName: 'pull_request',
+    event: {
+      pull_request: {
+        number: 60,
+        body: '## 3. Target Vitals Issue(s)\n| Package | Target |\n|---|---|\n| `coreprinciples` | `#26` |\n',
+        head: { sha: headSha, repo: { full_name: 'AIKitLLC/alien-libs' } },
+      },
+    },
+    changedFiles: ['coreprinciples/lib/coreprinciples.aln'],
+    envSha: mergeSha,
+    benchReport: makeFakeBenchReport('coreprinciples', { passedVerdict: true, withScaling: false }),
+    ghClient: gh,
+  });
+
+  assert.equal(res.ok, true);
+  assert.ok(res.entries[0].commentBody.includes(`/commit/${headSha}`), 'Must link PR head.sha, not merge SHA');
+  assert.equal(res.entries[0].commentBody.includes(mergeSha), false, 'Must NOT leak synthetic GITHUB_SHA');
+  assert.ok(res.summaryBody.includes(headSha.slice(0, 12)));
+});
+
+await test('P1-4: rejects closed explicit issue, follows multi-page pagination, and fails closed on pagination cap', async () => {
+  const ghClosed = makeFakeGhClient({
+    issues: [{ number: 26, title: '[Vitals][coreprinciples] Ledger', state: 'closed' }],
+  });
+  const closedRes = await resolveTargetVitalsIssue({
+    pkgName: 'coreprinciples',
+    targetSpec: { mode: 'issue', issueNumber: 26 },
+    ghClient: ghClosed,
+    openIssuesCache: { items: null },
+  });
+  assert.equal(closedRes.ok, false);
+  assert.match(closedRes.error, /not open/i);
+
+  // Multi-page pagination (3 pages -> all items collected)
+  const pages = [
+    [{ id: 1, user: { login: 'someone' }, body: 'p1' }],
+    [{ id: 2, user: { login: 'someone' }, body: 'p2' }],
+    [{ id: 3, user: { login: 'github-actions[bot]' }, body: '<!-- vitals-ci:v1 scope=pr-50 pkg=redact -->' }],
+  ];
+  const multiClient = createGitHubClient({
+    repo: 'AIKitLLC/alien-libs',
+    token: 'tok',
+    apiBaseUrl: 'https://api.github.com',
+    fetchImpl: async (url) => {
+      const m = /[?&]page=(\d+)/.exec(url);
+      const p = m ? Number.parseInt(m[1], 10) : 1;
+      const nextHeader = p < 3
+        ? { link: `<https://api.github.com/repos/AIKitLLC/alien-libs/issues/34/comments?per_page=100&page=${p + 1}>; rel="next"` }
+        : {};
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers(nextHeader),
+        text: async () => JSON.stringify(pages[p - 1]),
+      };
+    },
+  });
+  const allComments = await multiClient.listIssueComments(34, 5);
+  assert.equal(allComments.length, 3);
+  assert.equal(allComments[2].id, 3);
+
+  // Truncation beyond maxPages MUST throw fail-closed
+  await assert.rejects(() => multiClient.listIssueComments(34, 2), /pagination exceeded safety limit/);
+});
+
+await test('P1-5 & P2-8: --skip-bench renders SKIPPED (not FAIL), GC-64K perfguard fail surfaces FAIL, and bad Section 3 row errors fail closed', async () => {
+  const resSkip = await executePostCiVitals({
+    repoDir: REPO_ROOT,
+    repo: 'AIKitLLC/alien-libs',
+    eventName: 'pull_request',
+    event: {},
+    changedFiles: ['coreprinciples/lib/coreprinciples.aln'],
+    dryRun: true,
+    skipBench: true,
+  });
+  assert.equal(resSkip.ok, true);
+  assert.ok(resSkip.summaryBody.includes('**SKIPPED**'));
+  assert.equal(resSkip.summaryBody.includes('**FAIL**'), false);
+  assert.ok(resSkip.entries[0].commentBody.includes('SKIPPED (--skip-bench)'));
+  assert.ok(resSkip.entries[0].commentBody.includes(resSkip.entries[0].pin.manifestSha256));
+  assert.ok(resSkip.entries[0].commentBody.includes(resSkip.entries[0].pin.pinSpec));
+
+  // GC-64K perfguard_verdict.passed === false must display FAIL even if gc64k.ok === true
+  const badGcBench = makeFakeBenchReport('coreprinciples', { passedVerdict: true, withScaling: false });
+  badGcBench.packages[0].gc64k.perfguard_verdict = { passed: false, code: 'rss-exceeded' };
+  const resBadGc = await executePostCiVitals({
+    repoDir: REPO_ROOT,
+    repo: 'AIKitLLC/alien-libs',
+    eventName: 'pull_request',
+    event: {},
+    changedFiles: ['coreprinciples/lib/coreprinciples.aln'],
+    dryRun: true,
+    benchReport: badGcBench,
+  });
+  assert.equal(resBadGc.ok, false);
+  assert.ok(resBadGc.summaryBody.includes('FAIL ('));
+  assert.ok(resBadGc.entries[0].commentBody.includes('**FAIL**'));
+
+  // Malformed / cross-repo Section 3 entry fails closed instead of silently falling back to AUTO
+  const resBadSec3 = await executePostCiVitals({
+    repoDir: REPO_ROOT,
+    repo: 'AIKitLLC/alien-libs',
+    eventName: 'pull_request',
+    event: {
+      pull_request: {
+        number: 99,
+        body: '## 3. Target Vitals Issue(s)\n| Package | Target |\n|---|---|\n| `coreprinciples` | `https://github.com/evil/repo/issues/26` |\n',
+        head: { sha: 'a'.repeat(40), repo: { full_name: 'AIKitLLC/alien-libs' } },
+      },
+    },
+    changedFiles: ['coreprinciples/lib/coreprinciples.aln'],
+    dryRun: true,
+    benchReport: makeFakeBenchReport('coreprinciples', { passedVerdict: true, withScaling: false }),
+  });
+  assert.equal(resBadSec3.ok, false);
+  assert.ok(resBadSec3.errors.some((e) => /cross-repository/i.test(e)));
+});
+
+await test('P2-6 & P2-8: git -c core.quotePath=false handles non-ASCII filenames & root commits, and computePackagePinMetadata rejects traversal', () => {
+  assert.throws(
+    () => computePackagePinMetadata(REPO_ROOT, { name: 'evil', pkgPath: '../outside', infraGroup: null }),
+    /outside repository root/,
+  );
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vitals-git-root-'));
+  try {
+    execFileSync('git', ['init', '-b', 'main'], { cwd: tmp });
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: tmp });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: tmp });
+    fs.mkdirSync(path.join(tmp, 'coreprinciples', 'lib'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, 'coreprinciples', 'lib', 'café.aln'), '(def x () -> i64 1)\n');
+    execFileSync('git', ['add', '.'], { cwd: tmp });
+    execFileSync('git', ['commit', '-m', 'root'], { cwd: tmp });
+    const rootSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: tmp, encoding: 'utf8' }).trim();
+
+    const rootFiles = getPushChangedFiles(tmp, '0000000000000000000000000000000000000000', rootSha);
+    assert.ok(rootFiles.some((f) => f.startsWith('coreprinciples/lib/')), `Expected root commit file, got: ${JSON.stringify(rootFiles)}`);
+
+    fs.writeFileSync(path.join(tmp, 'coreprinciples', 'lib', 'café.aln'), '(def x () -> i64 2)\n');
+    execFileSync('git', ['add', '.'], { cwd: tmp });
+    execFileSync('git', ['commit', '-m', 'second'], { cwd: tmp });
+    const diffFiles = getChangedFilesFromGit({ repoDir: tmp, baseRef: rootSha, headRef: 'HEAD' });
+    assert.ok(diffFiles.some((f) => f.startsWith('coreprinciples/lib/') && !f.startsWith('"')), `Expected unquoted UTF-8 path, got: ${JSON.stringify(diffFiles)}`);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 console.log(`[PASS] post_ci_vitals.test.mjs (${passed} tests passed)`);

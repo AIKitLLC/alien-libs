@@ -85,12 +85,16 @@ function listAlnFilesSorted(dir, baseDir = dir) {
 
 /**
  * Computes immutable `source_sha256`, `manifest_sha256`, and `pin_spec` for a package directory.
- * Bit-exact with `vitals/vitals_cli.aln`:
+ * Bit-exact with the `alien-libvitals` hashing convention:
  *   - 1 `.aln` file under `lib/`: direct SHA-256 of file bytes
  *   - >1 `.aln` files under `lib/`: SHA-256 of sorted files joined by single `\n` (0x0a)
  */
 export function computePackagePinMetadata(repoDir, pkgInfo) {
-  const pkgDir = path.join(repoDir, pkgInfo.pkgPath);
+  const resolvedRepo = path.resolve(repoDir);
+  const pkgDir = path.resolve(resolvedRepo, pkgInfo.pkgPath);
+  if (pkgDir !== resolvedRepo && !pkgDir.startsWith(`${resolvedRepo}${path.sep}`)) {
+    throw new Error(`Refusing package path outside repository root: ${pkgInfo.pkgPath}`);
+  }
   const manifestPath = path.join(pkgDir, 'alien.sexp');
   if (!fs.existsSync(manifestPath)) {
     return null;
@@ -187,6 +191,7 @@ export function formatPackageIssueComment({
   benchScaling = null,
   envInfo,
   context,
+  skipBench = false,
 }) {
   const marker = buildVitalsMarker({ scope, pkg: pin.folder });
   const shortSha = (context.sha || 'unknown').slice(0, 12);
@@ -199,17 +204,20 @@ export function formatPackageIssueComment({
   const rssKib = benchPkg ? bytesToKiB(benchPkg.max_rss_bytes) : null;
   const gcRssKib = benchPkg?.gc64k ? bytesToKiB(benchPkg.gc64k.max_rss_bytes) : null;
   const footKib = benchPkg?.peak_footprint_bytes ? bytesToKiB(benchPkg.peak_footprint_bytes) : null;
-  const binBytes = benchPkg?.binary_bytes_total ?? null;
-  const verdictPass = benchPkg ? Boolean(benchPkg.verdict?.passed && (!scaling || scaling.passed)) : false;
-  const verdictCode = !benchPkg
-    ? 'not-measured'
-    : (!benchPkg.verdict?.passed ? benchPkg.verdict?.code : (scaling && !scaling.passed ? scaling.code : 'PASS'));
+  const binBytes = typeof benchPkg?.binary_bytes_total === 'number' ? benchPkg.binary_bytes_total : null;
+  const gc64kPassed = Boolean(benchPkg?.gc64k?.ok && benchPkg?.gc64k?.perfguard_verdict?.passed !== false);
+  const verdictPass = benchPkg ? Boolean(benchPkg.verdict?.passed && gc64kPassed && (!scaling || scaling.passed)) : false;
+  const verdictLabel = skipBench && !benchPkg
+    ? 'SKIPPED (--skip-bench)'
+    : (verdictPass
+      ? 'PASS'
+      : `FAIL (${!benchPkg ? 'not-measured' : (!benchPkg.verdict?.passed ? benchPkg.verdict?.code : (!gc64kPassed ? 'gc64k-failed' : scaling.code))})`);
 
   const speedNsCell = scaling && scaling.nsPerUnit2 !== null
     ? `**${scaling.nsPerUnit2} ns/op** (${scaling.unit} at N=${scaling.sizes[2]}; suite median ${fmtNum(benchPkg?.wall_median_ms)} ms)`
     : (benchPkg
       ? `N/A (no microbench probe; native \`-O2\` test-suite wall: **${fmtNum(benchPkg.wall_median_ms)} ms** med, ${fmtNum(benchPkg.wall_min_ms)} ms min, ${fmtNum(benchPkg.wall_p95_ms)} ms p95)`
-      : 'not measured');
+      : (skipBench ? 'SKIPPED (`--skip-bench`)' : 'not measured'));
 
   const scalingCell = scaling
     ? `\`${scaling.sizes.join(' / ')}\` -> RSS \`${scaling.rssKib.join(' / ')} KiB\`, growth \`${scaling.observedGrowth}\` (expected \`${scaling.expectedGrowth}\`)${scaling.scalingRatioBps !== null ? `, time ratio **\`${scaling.scalingRatioBps} bps\`**` : ''} (${scaling.passed ? 'PASS' : `FAIL: ${scaling.code}`})`
@@ -220,7 +228,7 @@ export function formatPackageIssueComment({
     : 'n/a';
 
   const gcCell = benchPkg?.gc64k
-    ? `**${benchPkg.gc64k.ok ? 'PASS' : 'FAIL'}** (${gcRssKib !== null ? `${gcRssKib.toLocaleString('en-US')} KiB` : 'n/a'}, wall ${fmtNum(benchPkg.gc64k.wall_ms_total)} ms)`
+    ? `**${gc64kPassed ? 'PASS' : 'FAIL'}** (${gcRssKib !== null ? `${gcRssKib.toLocaleString('en-US')} KiB` : 'n/a'}, wall ${fmtNum(benchPkg.gc64k.wall_ms_total)} ms)`
     : 'n/a';
 
   const binCell = binBytes !== null && binBytes > 0
@@ -233,7 +241,7 @@ export function formatPackageIssueComment({
     '',
     `- **Source:** ${prUrl ? `[PR #${context.prNumber}](${prUrl})` : `\`push\` to \`${context.refName || 'main'}\``} · **Commit:** ${commitUrl ? `[\`${shortSha}\`](${commitUrl})` : `\`${shortSha}\``}${runUrl ? ` · **CI Run:** [Actions #${context.runId}](${runUrl})` : ''}`,
     `- **Environment:** \`${envInfo.platform}/${envInfo.arch}\` · **Compiler:** \`${envInfo.alienVersion}\` (native \`-O2 --strict-types\`) · **RSS Tool:** \`${envInfo.rssTool}\``,
-    `- **Overall CI Vitals Verdict:** **${verdictPass ? 'PASS' : `FAIL (${verdictCode})`}**`,
+    `- **Overall CI Vitals Verdict:** **${verdictLabel}**`,
     '',
     '| Vital Category | Measured CI Value | Budget / Gate |',
     '|---|---|---|',
@@ -278,6 +286,7 @@ export function formatPrSummaryComment({
   envInfo,
   context,
   forkReadOnly = false,
+  skipBench = false,
 }) {
   const marker = buildVitalsMarker({ scope, isSummary: true });
   const shortSha = (context.sha || 'unknown').slice(0, 12);
@@ -301,18 +310,23 @@ export function formatPrSummaryComment({
 
   for (const e of entries) {
     const rssKib = e.benchPkg ? bytesToKiB(e.benchPkg.max_rss_bytes) : null;
+    const gc64kPassed = Boolean(e.benchPkg?.gc64k?.ok && e.benchPkg?.gc64k?.perfguard_verdict?.passed !== false);
     const gcCell = e.benchPkg?.gc64k
-      ? `${e.benchPkg.gc64k.ok ? 'PASS' : 'FAIL'} (${bytesToKiB(e.benchPkg.gc64k.max_rss_bytes) ?? 'n/a'} KiB)`
+      ? `${gc64kPassed ? 'PASS' : 'FAIL'} (${bytesToKiB(e.benchPkg.gc64k.max_rss_bytes) ?? 'n/a'} KiB)`
       : 'n/a';
     const sc = extractScalingSummary(e.benchScaling);
     const scCell = sc
       ? `${sc.observedGrowth}${sc.scalingRatioBps !== null ? ` (${sc.scalingRatioBps} bps)` : ''}`
       : 'N/A';
     const shaShort = e.pin.sourceSha256 ? `\`${e.pin.sourceSha256.slice(0, 12)}...\`` : 'n/a';
+    const binStr = typeof e.benchPkg?.binary_bytes_total === 'number'
+      ? e.benchPkg.binary_bytes_total.toLocaleString('en-US')
+      : 'n/a';
     const issueCell = e.issueStatus;
-    const pass = e.benchPkg ? Boolean(e.benchPkg.verdict?.passed && (!sc || sc.passed)) : false;
+    const pass = e.benchPkg ? Boolean(e.benchPkg.verdict?.passed && gc64kPassed && (!sc || sc.passed)) : false;
+    const verdictCell = skipBench && !e.benchPkg ? '**SKIPPED**' : `**${pass ? 'PASS' : 'FAIL'}**`;
     lines.push(
-      `| \`${e.pin.folder}\` | \`${e.pin.version}\` | ${e.benchPkg ? fmtNum(e.benchPkg.wall_median_ms) : 'n/a'} | ${rssKib !== null ? rssKib.toLocaleString('en-US') : 'n/a'} | ${gcCell} | ${scCell} | ${e.benchPkg ? e.benchPkg.binary_bytes_total.toLocaleString('en-US') : 'n/a'} | ${shaShort} | ${issueCell} | **${pass ? 'PASS' : 'FAIL'}** |`,
+      `| \`${e.pin.folder}\` | \`${e.pin.version}\` | ${e.benchPkg ? fmtNum(e.benchPkg.wall_median_ms) : 'n/a'} | ${rssKib !== null ? rssKib.toLocaleString('en-US') : 'n/a'} | ${gcCell} | ${scCell} | ${binStr} | ${shaShort} | ${issueCell} | ${verdictCell} |`,
     );
   }
 
@@ -403,7 +417,7 @@ export function createGitHubClient({
     return { data, headers: res.headers };
   }
 
-  async function listPaginated(initialUrl, maxPages = 10) {
+  async function listPaginated(initialUrl, maxPages = 50) {
     const items = [];
     let url = initialUrl;
     for (let page = 0; page < maxPages && url; page += 1) {
@@ -424,6 +438,11 @@ export function createGitHubClient({
       }
       url = nextUrl;
     }
+    if (url) {
+      throw new Error(
+        `GitHub API pagination exceeded safety limit (${maxPages} pages) for ${new URL(initialUrl).pathname}; refusing to truncate results`,
+      );
+    }
     return items;
   }
 
@@ -432,10 +451,10 @@ export function createGitHubClient({
       const { data } = await requestJson(`${base}/repos/${repo}/issues/${issueNumber}`);
       return data;
     },
-    async listOpenIssues(maxPages = 5) {
+    async listOpenIssues(maxPages = 50) {
       return listPaginated(`${base}/repos/${repo}/issues?state=open&per_page=100`, maxPages);
     },
-    async listIssueComments(issueNumber, maxPages = 10) {
+    async listIssueComments(issueNumber, maxPages = 50) {
       return listPaginated(`${base}/repos/${repo}/issues/${issueNumber}/comments?per_page=100`, maxPages);
     },
     async createIssueComment(issueNumber, body) {
@@ -460,14 +479,14 @@ export function createGitHubClient({
  */
 export function isMatchingVitalsIssue(issue, pkgName) {
   if (!issue || issue.pull_request) return false;
-  const title = String(issue.title || '');
+  const title = String(issue.title || '').trim();
   const exactTag = `[vitals][${pkgName.toLowerCase()}]`;
-  return title.toLowerCase().includes(exactTag);
+  return title.toLowerCase().startsWith(exactTag);
 }
 
 /**
  * Resolves the target `[Vitals][<pkg>]` issue number for a package.
- * - Explicit `#<N>`: validates issue exists, is not a PR, and title matches `[Vitals][<pkg>]`.
+ * - Explicit `#<N>`: validates issue exists, is open, is not a PR, and title starts with `[Vitals][<pkg>]`.
  * - `AUTO`: searches cached open issues for `[Vitals][<pkg>]`, picking lowest issue number on tie.
  */
 export async function resolveTargetVitalsIssue({
@@ -485,6 +504,13 @@ export async function resolveTargetVitalsIssue({
         ok: false,
         issueNumber: targetSpec.issueNumber,
         error: `Target #${targetSpec.issueNumber} could not be fetched (${err.status ? `HTTP ${err.status}` : err.message})`,
+      };
+    }
+    if (issue.state && issue.state !== 'open') {
+      return {
+        ok: false,
+        issueNumber: targetSpec.issueNumber,
+        error: `Target #${targetSpec.issueNumber} is not open (state="${issue.state}")`,
       };
     }
     if (!isMatchingVitalsIssue(issue, pkgName)) {
@@ -751,7 +777,9 @@ export async function executePostCiVitals({
   eventName = 'pull_request',
   event = {},
   changedFiles = [],
+  explicitSha = '',
   sha = '',
+  envSha = '',
   runId = '',
   serverUrl = 'https://github.com',
   token = '',
@@ -768,9 +796,24 @@ export async function executePostCiVitals({
   const deletedPackages = [];
 
   for (const p of modifiedAll) {
-    const pin = computePackagePinMetadata(repoDir, p);
-    if (pin) {
-      existingPackages.push({ info: p, pin });
+    const candidates = Array.isArray(p.candidates) && p.candidates.length > 0 ? p.candidates : [p];
+    let matched = null;
+    for (const cand of candidates) {
+      const candidateInfo = {
+        ...p,
+        pkgPath: cand.pkgPath,
+        infraGroup: cand.infraGroup,
+        layout: cand.layout,
+        files: cand.files,
+      };
+      const pin = computePackagePinMetadata(repoDir, candidateInfo);
+      if (pin) {
+        matched = { info: candidateInfo, pin };
+        break;
+      }
+    }
+    if (matched) {
+      existingPackages.push(matched);
     } else {
       deletedPackages.push(p);
     }
@@ -787,19 +830,28 @@ export async function executePostCiVitals({
   const prNumber = eventName === 'pull_request' ? (event?.pull_request?.number ?? null) : null;
   const prBody = eventName === 'pull_request' ? (event?.pull_request?.body ?? '') : '';
   const refName = event?.ref ? String(event.ref).replace(/^refs\/heads\//, '') : 'main';
-  const effectiveSha = sha || event?.pull_request?.head?.sha || event?.after || '';
+  // On pull_request, prefer explicit CLI --sha, then PR head.sha (NOT GitHub's ephemeral synthetic merge GITHUB_SHA).
+  const effectiveSha = eventName === 'pull_request'
+    ? (explicitSha || event?.pull_request?.head?.sha || sha || envSha || '')
+    : (explicitSha || event?.after || sha || envSha || '');
   const shortSha = effectiveSha ? effectiveSha.slice(0, 12) : 'unknown';
   const scope = prNumber ? `pr-${prNumber}` : `main-${shortSha}`;
   const forkReadOnly = isForkPullRequest(eventName, event, repo);
   const canWrite = !dryRun && Boolean(token || ghClient) && (eventName === 'push' || (eventName === 'pull_request' && !forkReadOnly));
 
-  // Parse explicit Section 3 targets when running on a PR
+  const errors = [];
+
+  // Parse explicit Section 3 targets when running on a PR (surface malformed/cross-repo row errors fail-closed)
   let prTargets = new Map();
   if (eventName === 'pull_request' && prBody) {
     const { sections } = parsePrSections(prBody);
     const sec3 = sections.get(3);
     if (sec3) {
-      prTargets = parseTargetVitalsRows(sec3.cleanBody, { repo }).targets;
+      const parsed = parseTargetVitalsRows(sec3.cleanBody, { repo });
+      prTargets = parsed.targets;
+      if (parsed.rowErrors.length > 0) {
+        errors.push(...parsed.rowErrors);
+      }
     }
   }
 
@@ -835,7 +887,6 @@ export async function executePostCiVitals({
   const client = ghClient || (canWrite ? createGitHubClient({ repo, token }) : null);
   const openIssuesCache = { items: null };
   const entries = [];
-  const errors = [];
 
   for (const { pin } of existingPackages) {
     const benchPkg = pkgBenchByName.get(pin.folder) || null;
@@ -847,6 +898,7 @@ export async function executePostCiVitals({
       benchScaling,
       envInfo,
       context,
+      skipBench,
     });
 
     const targetSpec = prTargets.get(pin.folder) || { mode: 'auto', issueNumber: null };
@@ -891,7 +943,8 @@ export async function executePostCiVitals({
 
     if (!skipBench) {
       const sc = extractScalingSummary(benchScaling);
-      if (!benchPkg || !benchPkg.verdict?.passed || (sc && !sc.passed)) {
+      const gc64kPassed = Boolean(benchPkg?.gc64k?.ok && benchPkg?.gc64k?.perfguard_verdict?.passed !== false);
+      if (!benchPkg || !benchPkg.verdict?.passed || !gc64kPassed || (sc && !sc.passed)) {
         errors.push(`Benchmark gate failed for package "${pin.folder}" (${benchPkg?.verdict?.code || 'missing-measurement'})`);
       }
     }
@@ -914,6 +967,7 @@ export async function executePostCiVitals({
     envInfo,
     context,
     forkReadOnly,
+    skipBench,
   });
 
   let prCommentResult = null;
@@ -949,12 +1003,16 @@ export async function executePostCiVitals({
   };
 }
 
-function getPushChangedFiles(repoDir, beforeSha, afterSha) {
+export function getPushChangedFiles(repoDir, beforeSha, afterSha) {
   if (!beforeSha || beforeSha === ZERO_SHA) {
-    const out = execFileSync('git', ['diff-tree', '--no-commit-id', '--name-only', '-r', afterSha || 'HEAD'], {
-      cwd: repoDir,
-      encoding: 'utf8',
-    });
+    const out = execFileSync(
+      'git',
+      ['-c', 'core.quotePath=false', 'diff-tree', '--root', '-m', '--first-parent', '--no-commit-id', '--name-only', '-r', afterSha || 'HEAD'],
+      {
+        cwd: repoDir,
+        encoding: 'utf8',
+      },
+    );
     return out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   }
   return getChangedFilesFromGit({ repoDir, baseRef: beforeSha, headRef: afterSha || 'HEAD' });
@@ -965,7 +1023,8 @@ function parseCliArgs(argv) {
     eventPath: process.env.GITHUB_EVENT_PATH || null,
     eventName: process.env.GITHUB_EVENT_NAME || 'pull_request',
     repo: process.env.GITHUB_REPOSITORY || 'AIKitLLC/alien-libs',
-    sha: process.env.GITHUB_SHA || '',
+    explicitSha: '',
+    envSha: process.env.GITHUB_SHA || '',
     runId: process.env.GITHUB_RUN_ID || '',
     serverUrl: process.env.GITHUB_SERVER_URL || 'https://github.com',
     token: process.env.GITHUB_TOKEN || '',
@@ -988,7 +1047,7 @@ function parseCliArgs(argv) {
     if (a === '--event-path') opts.eventPath = next();
     else if (a === '--event-name') opts.eventName = next();
     else if (a === '--repo') opts.repo = next();
-    else if (a === '--sha') opts.sha = next();
+    else if (a === '--sha') opts.explicitSha = next();
     else if (a === '--run-id') opts.runId = next();
     else if (a === '--repo-dir') opts.repoDir = path.resolve(next());
     else if (a === '--changed-files') opts.changedFiles = next().split(/[,\n]/).map((s) => s.trim()).filter(Boolean);
@@ -1031,7 +1090,7 @@ async function runCli() {
         headRef: event.pull_request.head?.sha || 'HEAD',
       });
     } else if (opts.eventName === 'push') {
-      changedFiles = getPushChangedFiles(opts.repoDir, event.before, event.after || opts.sha || 'HEAD');
+      changedFiles = getPushChangedFiles(opts.repoDir, event.before, event.after || opts.explicitSha || opts.envSha || 'HEAD');
     } else {
       throw new Error('Must provide --changed-files or a valid GitHub Actions --event-path');
     }
@@ -1044,7 +1103,8 @@ async function runCli() {
     eventName: opts.eventName,
     event,
     changedFiles,
-    sha: opts.sha,
+    explicitSha: opts.explicitSha,
+    envSha: opts.envSha,
     runId: opts.runId,
     serverUrl: opts.serverUrl,
     token: opts.token,
@@ -1061,6 +1121,12 @@ async function runCli() {
   }
 
   console.log(res.summaryBody);
+  if (opts.dryRun || opts.skipBench) {
+    for (const entry of res.entries) {
+      console.log('---');
+      console.log(entry.commentBody);
+    }
+  }
   if (!res.ok) {
     console.error(`[FAIL] post_ci_vitals failed with ${res.errors.length} error(s):`);
     for (const err of res.errors) {

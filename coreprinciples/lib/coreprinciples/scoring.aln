@@ -1,0 +1,76 @@
+;;; lib/coreprinciples/scoring.aln -- Decision Doctrine (Score = I * C / E) & 3-Layer Filter
+;;; Zero-import pure leaf (--caps none --strict-types).
+
+(module coreprinciples.scoring
+  (export CP-BAND-SECURITY CP-BAND-P0 CP-BAND-P1 CP-BAND-P2 CP-BAND-P3 CP-BAND-INVALID
+          CP-ROLE-AGENT CP-ROLE-MEMBER CP-ROLE-ADMIN CP-ROLE-OWNER
+          cp-score-x100 cp-priority-band cp-compare-priority
+          cp-can-edit-principles? cp-context-allowed?)
+
+  ;; Priority bands (lower number = higher urgency; -1 = invalid inputs).
+  (def CP-BAND-SECURITY () -> i64 0)
+  (def CP-BAND-P0 () -> i64 1)
+  (def CP-BAND-P1 () -> i64 2)
+  (def CP-BAND-P2 () -> i64 3)
+  (def CP-BAND-P3 () -> i64 4)
+  (def CP-BAND-INVALID () -> i64 -1)
+
+  ;; Filter Layer 1 roles (Owner Anchor).
+  (def CP-ROLE-AGENT () -> i64 0)
+  (def CP-ROLE-MEMBER () -> i64 1)
+  (def CP-ROLE-ADMIN () -> i64 2)
+  (def CP-ROLE-OWNER () -> i64 3)
+
+  (def- valid-scale? ((x i64)) -> bool (and (fx>= x 1) (fx<= x 5)))
+
+  (def- valid-ice? ((impact i64) (confidence i64) (effort i64)) -> bool
+    (and (valid-scale? impact) (valid-scale? confidence) (valid-scale? effort)))
+
+  ;; Exact floor(impact * confidence * 100 / effort), or -1 if any factor is outside 1..5.
+  (def cp-score-x100 ((impact i64) (confidence i64) (effort i64)) -> i64
+    (if (valid-ice? impact confidence effort)
+      (fx/ (fx* (fx* impact confidence) 100) effort)
+      -1))
+
+  ;; Priority band: Security always first (0) when inputs are valid; else P0 >= 10.00, P1 >= 5.00, P2 >= 2.00, P3 < 2.00.
+  (def cp-priority-band ((impact i64) (confidence i64) (effort i64) (is-security bool)) -> i64
+    (let ((sc (cp-score-x100 impact confidence effort)))
+      (cond
+        ((fx= sc -1) (CP-BAND-INVALID))
+        (is-security (CP-BAND-SECURITY))
+        ((fx>= sc 1000) (CP-BAND-P0))
+        ((fx>= sc 500) (CP-BAND-P1))
+        ((fx>= sc 200) (CP-BAND-P2))
+        (t (CP-BAND-P3)))))
+
+  ;; Compare two decision items: returns 1 if item 1 outranks item 2, -1 if item 2 outranks item 1,
+  ;; 0 if equal, -2 if either item has invalid 1..5 inputs.
+  ;; Uses exact cross-multiplication (i1 * c1 * e2 vs i2 * c2 * e1) so rational ties never truncate.
+  ;; Note: when i1*c1*e2 == i2*c2*e1 with i1 == i2 >= 1 and c1 == c2 >= 1, e1 == e2 follows identically.
+  (def cp-compare-priority ((i1 i64) (c1 i64) (e1 i64) (s1 bool)
+                            (i2 i64) (c2 i64) (e2 i64) (s2 bool)) -> i64
+    (cond
+      ((or (not (valid-ice? i1 c1 e1)) (not (valid-ice? i2 c2 e2))) -2)
+      ((and s1 (not s2)) 1)
+      ((and s2 (not s1)) -1)
+      (t
+        (let ((lhs (fx* (fx* i1 c1) e2))
+              (rhs (fx* (fx* i2 c2) e1)))
+          (cond
+            ((fx> lhs rhs) 1)
+            ((fx< lhs rhs) -1)
+            ((fx> i1 i2) 1)
+            ((fx< i1 i2) -1)
+            ((fx> c1 c2) 1)
+            ((fx< c1 c2) -1)
+            (t 0))))))
+
+  ;; Only Owner (3) or Admin (2) via web UI may edit Core Principles; agents and members are read-only.
+  (def cp-can-edit-principles? ((role i64) (is-web-ui bool)) -> bool
+    (and is-web-ui (or (fx= role (CP-ROLE-OWNER)) (fx= role (CP-ROLE-ADMIN)))))
+
+  ;; Enforces positive tenant IDs, exact org isolation, and Tier-1 immutability (no system override).
+  (def cp-context-allowed? ((caller-org i64) (target-org i64) (requests-system-override bool)) -> bool
+    (and (fx> caller-org 0)
+         (fx= caller-org target-org)
+         (not requests-system-override))))

@@ -1,6 +1,9 @@
-;;; alien/lib/crop_diff.aln -- Pure-Alien 5-Crop Diagnostic Refiner Sheet & Region-Preserving Diff Leaf
-;;; Zero I/O, zero external binaries, --caps none --strict-types clean.
-;;; Designed for standalone reuse (AIKitLLC/alien-libs/cropdiff) and Blind Critic (#30) prompt-free handoff.
+;;; lib/cropdiff.aln -- Pure-Alien 5-Crop Diagnostic Refiner Sheet & Region-Preserving Diff Leaf
+;;; Pure (--caps none --strict-types). Composed from 3 zero-import leaves:
+;;;   - cropdiff.guards : Bounds, DoS caps, NaN/Inf guards, exact integer math
+;;;   - cropdiff.pixels : Stride-incremental RGBA pixel metrics, MAE & quality scorer
+;;;   - cropdiff.svg    : Bulk-slice XML escaper & zero-concat SVG overlay emitter
+
 (module cropdiff
   (export max-frame-side min-frame-side max-payload-bytes
           valid-dims? valid-payload-bytes? valid-threshold-bps?
@@ -21,30 +24,21 @@
           region-metrics region-mae-bps diff-region-verdict
           rank-weakest-top3 summarize-refiner render-crop-sheet-svg)
 
-  ;; ---- DoS & Bounds Guards ----
+  (import cropdiff.guards :as g)
+  (import cropdiff.pixels :as px)
+  (import cropdiff.svg :as svg)
 
-  (def max-frame-side () -> i64 2048)
-  (def min-frame-side () -> i64 16)
-  (def max-payload-bytes () -> i64 8388608)
+  ;; ---- Re-exported Guards & Math ----
 
-  (def valid-dims? ((w i64) (h i64)) -> bool
-    (and (fx>= w 16) (fx<= w 2048) (fx>= h 16) (fx<= h 2048)))
-
-  (def valid-payload-bytes? ((bytes i64)) -> bool
-    (and (fx> bytes 0) (fx<= bytes 8388608)))
-
-  (def valid-threshold-bps? ((bps i64)) -> bool
-    (and (fx>= bps 0) (fx<= bps 10000)))
-
-  ;; Rejects IEEE-754 NaN, +Inf, and -Inf cleanly in pure arithmetic.
-  (def finite-f64? ((x f64)) -> bool
-    (and (f64= x x) (f64< x 1.0e308) (f64> x -1.0e308)))
-
-  ;; Converts normalized [0.0..1.0] f64 into [0..10000] bps; returns fallback on NaN/Inf/out-of-range.
-  (def safe-f64-to-bps ((x f64) (fallback i64)) -> i64
-    (if (and (finite-f64? x) (not (f64< x 0.0)) (not (f64> x 1.0)))
-      (f64->int (f64+ (f64* x 10000.0) 0.5))
-      fallback))
+  (def max-frame-side () -> i64 (g/max-frame-side))
+  (def min-frame-side () -> i64 (g/min-frame-side))
+  (def max-payload-bytes () -> i64 (g/max-payload-bytes))
+  (def valid-dims? ((w i64) (h i64)) -> bool (g/valid-dims? w h))
+  (def valid-payload-bytes? ((bytes i64)) -> bool (g/valid-payload-bytes? bytes))
+  (def valid-threshold-bps? ((bps i64)) -> bool (g/valid-threshold-bps? bps))
+  (def finite-f64? ((x f64)) -> bool (g/finite-f64? x))
+  (def safe-f64-to-bps ((x f64) (fallback i64)) -> i64 (g/safe-f64-to-bps x fallback))
+  (def isqrt-u8 ((n i64)) -> i64 (g/isqrt-u8 n))
 
   ;; ---- Structs ----
 
@@ -83,52 +77,21 @@
     (regressed-ids (list str))
     (weakest-top3 (list str)))
 
-  ;; ---- Integer Math Helpers ----
-
-  (def- abs-i64 ((x i64)) -> i64
-    (if (fx< x 0) (fx- 0 x) x))
-
-  (def- min-i64 ((a i64) (b i64)) -> i64
-    (if (fx< a b) a b))
-
-  (def- max-i64 ((a i64) (b i64)) -> i64
-    (if (fx> a b) a b))
-
-  (def- clamp-bps ((v i64)) -> i64
-    (cond ((fx< v 0) 0)
-          ((fx> v 10000) 10000)
-          (t v)))
-
-  ;; Exact floor integer square root for variance in [0..65025], returning [0..255].
-  (def- isqrt-loop ((n i64) (lo i64) (hi i64) (ans i64)) -> i64
-    (if (fx> lo hi)
-      ans
-      (let* ((mid (fx/ (fx+ lo hi) 2))
-             (sq (fx* mid mid)))
-        (if (fx<= sq n)
-          (isqrt-loop n (fx+ mid 1) hi mid)
-          (isqrt-loop n lo (fx- mid 1) ans)))))
-
-  (def isqrt-u8 ((n i64)) -> i64
-    (cond ((fx<= n 0) 0)
-          ((fx>= n 65025) 255)
-          (t (isqrt-loop n 1 255 1))))
-
   ;; ---- 5-Crop Diagnostic ROI Planner ----
 
   ;; Generates 5 deterministic diagnostic crops clamped to [0..w, 0..h]:
   ;; 4 quadrants with 5% overlap + 1 center hero (50% x 50%).
   (def plan-five-crops ((w i64) (h i64)) -> (list Crop)
-    (if (not (valid-dims? w h))
+    (if (not (g/valid-dims? w h))
       nil
       (let* ((hw (fx/ w 2))
              (hh (fx/ h 2))
-             (ox (max-i64 1 (fx/ (fx* w 5) 100)))
-             (oy (max-i64 1 (fx/ (fx* h 5) 100)))
-             (tl-w (min-i64 w (fx+ hw ox)))
-             (tl-h (min-i64 h (fx+ hh oy)))
-             (tr-x (max-i64 0 (fx- hw ox)))
-             (bl-y (max-i64 0 (fx- hh oy)))
+             (ox (g/max-i64 1 (fx/ (fx* w 5) 100)))
+             (oy (g/max-i64 1 (fx/ (fx* h 5) 100)))
+             (tl-w (fx+ hw ox))
+             (tl-h (fx+ hh oy))
+             (tr-x (fx- hw ox))
+             (bl-y (fx- hh oy))
              (cx (fx/ w 4))
              (cy (fx/ h 4)))
         (list
@@ -142,13 +105,7 @@
 
   (def compute-quality-bps ((std-luma i64) (edge-bps i64) (sat-bps i64)
                             (clip-hi-bps i64) (clip-lo-bps i64)) -> i64
-    (let* ((contrast-score (min-i64 3200 (fx* (max-i64 0 std-luma) 64)))
-           (edge-score (min-i64 3200 (fx/ (fx* (max-i64 0 edge-bps) 8) 5)))
-           (clip-pen (fx+ (fx/ (fx* (clamp-bps clip-hi-bps) 26) 100)
-                          (fx/ (fx* (clamp-bps clip-lo-bps) 26) 100)))
-           (exposure-score (max-i64 0 (fx- 2600 clip-pen)))
-           (color-score (min-i64 1000 (fx/ (max-i64 0 sat-bps) 4))))
-      (clamp-bps (fx+ (fx+ contrast-score edge-score) (fx+ exposure-score color-score)))))
+    (px/compute-quality-bps std-luma edge-bps sat-bps clip-hi-bps clip-lo-bps))
 
   (def classify-region-defect ((m Metrics)) -> str
     (cond
@@ -160,118 +117,36 @@
       ((fx< (metrics-std-luma m) 18) "low_contrast")
       (t "healthy")))
 
-  ;; ---- Pixel-Level Region Metrics (RGBA packed bytes) ----
-
-  (def- rgba-luma ((rgba str) (idx i64)) -> i64
-    (let ((r (fxand (byte rgba idx) 255))
-          (g (fxand (byte rgba (fx+ idx 1)) 255))
-          (b (fxand (byte rgba (fx+ idx 2)) 255)))
-      (fx/ (fx+ (fx* r 2126) (fx+ (fx* g 7152) (fx* b 722))) 10000)))
-
-  (def- rgba-sat-bps ((rgba str) (idx i64)) -> i64
-    (let* ((r (fxand (byte rgba idx) 255))
-           (g (fxand (byte rgba (fx+ idx 1)) 255))
-           (b (fxand (byte rgba (fx+ idx 2)) 255))
-           (mx (max-i64 r (max-i64 g b)))
-           (mn (min-i64 r (min-i64 g b))))
-      (if (fx> mx 0)
-        (fx/ (fx* (fx- mx mn) 10000) mx)
-        0)))
-
-  (def- scan-region-loop ((rgba str) (w i64) (rx i64) (rx-end i64) (ry-end i64)
-                          (x i64) (y i64)
-                          (sum-l i64) (sum-sq i64) (sum-sat i64)
-                          (edges i64) (hi-cnt i64) (lo-cnt i64)) -> (tuple i64 i64 i64 i64 i64 i64)
-    (cond
-      ((fx>= y ry-end) (vec sum-l sum-sq sum-sat edges hi-cnt lo-cnt))
-      ((fx>= x rx-end)
-       (scan-region-loop rgba w rx rx-end ry-end rx (fx+ y 1) sum-l sum-sq sum-sat edges hi-cnt lo-cnt))
-      (t
-       (let* ((idx (fx* (fx+ (fx* y w) x) 4))
-              (lum (rgba-luma rgba idx))
-              (sat (rgba-sat-bps rgba idx))
-              (gx (if (fx< (fx+ x 1) rx-end)
-                    (abs-i64 (fx- (rgba-luma rgba (fx+ idx 4)) lum))
-                    0))
-              (gy (if (fx< (fx+ y 1) ry-end)
-                    (abs-i64 (fx- (rgba-luma rgba (fx+ idx (fx* w 4))) lum))
-                    0))
-              (is-edge (if (fx>= (fx+ gx gy) 24) 1 0))
-              (is-hi (if (fx>= lum 245) 1 0))
-              (is-lo (if (fx<= lum 10) 1 0)))
-         (scan-region-loop rgba w rx rx-end ry-end (fx+ x 1) y
-                           (fx+ sum-l lum)
-                           (fx+ sum-sq (fx* lum lum))
-                           (fx+ sum-sat sat)
-                           (fx+ edges is-edge)
-                           (fx+ hi-cnt is-hi)
-                           (fx+ lo-cnt is-lo))))))
-
-  (def- valid-region? ((rgba-len i64) (w i64) (h i64) (rx i64) (ry i64) (rw i64) (rh i64)) -> bool
-    (and (valid-dims? w h)
-         (fx>= rgba-len (fx* (fx* w h) 4))
-         (fx>= rx 0) (fx>= ry 0)
-         (fx> rw 0) (fx> rh 0)
-         (fx<= (fx+ rx rw) w)
-         (fx<= (fx+ ry rh) h)))
+  ;; ---- Pixel-Level Region Metrics & MAE ----
 
   (def region-metrics ((rgba str) (w i64) (h i64) (rx i64) (ry i64) (rw i64) (rh i64) (id str)) -> Metrics
-    (if (not (valid-region? (len rgba) w h rx ry rw rh))
+    (if (not (px/valid-region? (len rgba) w h rx ry rw rh))
       (make-metrics id 0 0 0 0 0 0 0)
-      (let* ((n (fx* rw rh))
-             (acc (scan-region-loop rgba w rx (fx+ rx rw) (fx+ ry rh) rx ry 0 0 0 0 0 0))
-             (sum-l (at acc 0))
-             (sum-sq (at acc 1))
-             (sum-sat (at acc 2))
-             (edges (at acc 3))
-             (hi-cnt (at acc 4))
-             (lo-cnt (at acc 5))
-             (mean-l (fx/ sum-l n))
-             (var-raw (fx- (fx/ sum-sq n) (fx* mean-l mean-l)))
-             (std-l (isqrt-u8 (max-i64 0 var-raw)))
-             (edge-bps (fx/ (fx* edges 10000) n))
-             (sat-bps (fx/ sum-sat n))
-             (clip-hi-bps (fx/ (fx* hi-cnt 10000) n))
-             (clip-lo-bps (fx/ (fx* lo-cnt 10000) n))
-             (q-bps (compute-quality-bps std-l edge-bps sat-bps clip-hi-bps clip-lo-bps)))
+      (let* ((st (px/scan-region-stats rgba w h rx ry rw rh))
+             (mean-l (at st 0))
+             (std-l (g/isqrt-u8 (at st 1)))
+             (edge-bps (at st 2))
+             (sat-bps (at st 3))
+             (clip-hi-bps (at st 4))
+             (clip-lo-bps (at st 5))
+             (q-bps (px/compute-quality-bps std-l edge-bps sat-bps clip-hi-bps clip-lo-bps)))
         (make-metrics id mean-l std-l edge-bps sat-bps clip-hi-bps clip-lo-bps q-bps))))
-
-  ;; ---- Per-Region Before/After Pixel MAE (bps) ----
-
-  (def- mae-loop ((a str) (b str) (w i64) (rx i64) (rx-end i64) (ry-end i64)
-                  (x i64) (y i64) (sum-diff i64)) -> i64
-    (cond
-      ((fx>= y ry-end) sum-diff)
-      ((fx>= x rx-end)
-       (mae-loop a b w rx rx-end ry-end rx (fx+ y 1) sum-diff))
-      (t
-       (let* ((idx (fx* (fx+ (fx* y w) x) 4))
-              (dr (abs-i64 (fx- (fxand (byte a idx) 255) (fxand (byte b idx) 255))))
-              (dg (abs-i64 (fx- (fxand (byte a (fx+ idx 1)) 255) (fxand (byte b (fx+ idx 1)) 255))))
-              (db (abs-i64 (fx- (fxand (byte a (fx+ idx 2)) 255) (fxand (byte b (fx+ idx 2)) 255)))))
-         (mae-loop a b w rx rx-end ry-end (fx+ x 1) y (fx+ sum-diff (fx+ dr (fx+ dg db))))))))
 
   (def region-mae-bps ((before-rgba str) (after-rgba str) (w i64) (h i64)
                        (rx i64) (ry i64) (rw i64) (rh i64)) -> i64
-    (if (not (and (valid-region? (len before-rgba) w h rx ry rw rh)
-                  (valid-region? (len after-rgba) w h rx ry rw rh)))
-      10000
-      (let* ((n (fx* rw rh))
-             (sum-diff (mae-loop before-rgba after-rgba w rx (fx+ rx rw) (fx+ ry rh) rx ry 0))
-             (denom (fx* (fx* n 3) 255)))
-        (clamp-bps (fx/ (fx* sum-diff 10000) denom)))))
+    (px/region-mae-bps before-rgba after-rgba w h rx ry rw rh))
 
   ;; ---- Region-Preserving Diff Verdict ----
 
   (def diff-region-verdict ((before-m Metrics) (after-m Metrics)
                             (mae-bps i64) (is-target bool) (max-regression-bps i64)) -> Verdict
-    (let* ((max-reg (clamp-bps max-regression-bps))
-           (c-mae (clamp-bps mae-bps))
+    (let* ((max-reg (g/clamp-bps max-regression-bps))
+           (c-mae (g/clamp-bps mae-bps))
            (luma-delta (fx- (metrics-mean-luma after-m) (metrics-mean-luma before-m)))
            (edge-delta (fx- (metrics-edge-density-bps after-m) (metrics-edge-density-bps before-m)))
            (q-delta (fx- (metrics-quality-bps after-m) (metrics-quality-bps before-m)))
-           (abs-luma-bps (fx/ (fx* (abs-i64 luma-delta) 10000) 255))
-           (drift-bps (clamp-bps (max-i64 c-mae (max-i64 abs-luma-bps (fx/ (abs-i64 edge-delta) 2)))))
+           (abs-luma-bps (fx/ (fx* (g/abs-i64 luma-delta) 10000) 255))
+           (drift-bps (g/clamp-bps (g/max-i64 c-mae (g/max-i64 abs-luma-bps (fx/ (g/abs-i64 edge-delta) 2)))))
            (unchanged (and (fx= c-mae 0) (fx= luma-delta 0) (fx= edge-delta 0)))
            (neg-max-reg (fx- 0 max-reg))
            (regressed (if is-target
@@ -362,24 +237,6 @@
 
   ;; ---- Deterministic Diagnostic SVG Contact Sheet Overlay ----
 
-  (def- xml-esc-loop ((s str) (i i64) (n i64) (sb !strbuf)) -> !strbuf
-    (if (fx>= i n)
-      sb
-      (let ((b (fxand (byte s i) 255)))
-        (cond
-          ((fx= b 38) (xml-esc-loop s (fx+ i 1) n (strbuf-push-str! sb "&amp;")))
-          ((fx= b 60) (xml-esc-loop s (fx+ i 1) n (strbuf-push-str! sb "&lt;")))
-          ((fx= b 62) (xml-esc-loop s (fx+ i 1) n (strbuf-push-str! sb "&gt;")))
-          ((fx= b 34) (xml-esc-loop s (fx+ i 1) n (strbuf-push-str! sb "&quot;")))
-          ((fx= b 39) (xml-esc-loop s (fx+ i 1) n (strbuf-push-str! sb "&apos;")))
-          ((or (fx= b 127)
-               (and (fx< b 32) (not (or (fx= b 9) (fx= b 10) (fx= b 13)))))
-           (xml-esc-loop s (fx+ i 1) n sb))
-          (t (xml-esc-loop s (fx+ i 1) n (strbuf-push-byte! sb b)))))))
-
-  (def- xml-esc ((s str)) -> str
-    (strbuf-to-str (xml-esc-loop s 0 (len s) (strbuf-new (fx+ (len s) 16)))))
-
   (def- str-in-list? ((x str) (xs (list str))) -> bool
     (cond
       ((null xs) nil)
@@ -392,13 +249,6 @@
       ((equal id (verdict-id (car vs))) (verdict-status (car vs)))
       (t (find-verdict id (cdr vs)))))
 
-  (def- verdict-stroke ((v str) (is-weak bool)) -> str
-    (cond
-      ((equal v "regressed") "#EF4444")
-      ((equal v "improved") "#22C55E")
-      (is-weak "#F59E0B")
-      (t "#38BDF8")))
-
   (def- render-crops-svg-loop ((crops (list Crop)) (vs (list Verdict))
                                (weakest (list str)) (sb !strbuf)) -> !strbuf
     (if (null crops)
@@ -407,23 +257,13 @@
              (cid (crop-id c))
              (v (find-verdict cid vs))
              (wk (str-in-list? cid weakest))
-             (stroke (verdict-stroke v wk))
-             (label (xml-esc (cat cid " [" v "]")))
-             (frag (cat "<rect x=\"" (str (crop-x c)) "\" y=\"" (str (crop-y c))
-                        "\" width=\"" (str (crop-w c)) "\" height=\"" (str (crop-h c))
-                        "\" fill=\"none\" stroke=\"" stroke "\" stroke-width=\"3\"/>"
-                        "<rect x=\"" (str (fx+ (crop-x c) 6)) "\" y=\"" (str (fx+ (crop-y c) 6))
-                        "\" width=\"210\" height=\"26\" rx=\"6\" fill=\"#0F172A\" stroke=\"" stroke "\" stroke-width=\"1\"/>"
-                        "<text x=\"" (str (fx+ (crop-x c) 12)) "\" y=\"" (str (fx+ (crop-y c) 23))
-                        "\" fill=\"#FFFFFF\" font-family=\"-apple-system,sans-serif\" font-size=\"13\" font-weight=\"700\">"
-                        label "</text>")))
-        (render-crops-svg-loop (cdr crops) vs weakest (strbuf-push-str! sb frag)))))
+             (stroke (svg/verdict-stroke v wk)))
+        (render-crops-svg-loop
+          (cdr crops) vs weakest
+          (svg/push-crop-box! sb cid (crop-x c) (crop-y c) (crop-w c) (crop-h c) v stroke)))))
 
   (def render-crop-sheet-svg ((w i64) (h i64) (crops (list Crop))
                               (vs (list Verdict)) (weakest (list str))) -> str
-    (let ((head (cat "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 "
-                     (str w) " " (str h) "\" width=\"" (str w) "\" height=\"" (str h) "\">")))
-      (strbuf-to-str
-        (strbuf-push-str!
-          (render-crops-svg-loop crops vs weakest (strbuf-push-str! (strbuf-new 1024) head))
-          "</svg>")))))
+    (let* (((sb0 !strbuf) (svg/push-svg-header! (strbuf-new (g/max-i64 w h)) w h))
+           ((sb1 !strbuf) (render-crops-svg-loop crops vs weakest sb0)))
+      (strbuf-to-str (strbuf-push-str! sb1 "</svg>")))))

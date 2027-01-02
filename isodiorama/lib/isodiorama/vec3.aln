@@ -1,0 +1,81 @@
+;;; lib/isodiorama/vec3.aln -- NaN/Inf-safe scalar & 3D vector math primitives
+;;; Zero-import pure leaf (--caps none --strict-types).
+
+(module isodiorama.vec3
+  (export V3
+          fabs fmin fmax f64le f64ge
+          is-finite-f64 safe-f64 safe-clamp safe-f64->i64 lerp
+          v3 vx vy vz vadd vsub vmul vdot vcross vnorm lerp-v3)
+
+  (type V3 (tuple f64 f64 f64))
+
+  (def fabs ((x f64)) -> f64
+    (if (f64< x 0.0) (f64- 0.0 x) x))
+
+  (def fmin ((a f64) (b f64)) -> f64
+    (if (f64< a b) a b))
+
+  (def fmax ((a f64) (b f64)) -> f64
+    (if (f64> a b) a b))
+
+  (def f64le ((a f64) (b f64)) -> bool
+    (or (f64< a b) (f64= a b)))
+
+  (def f64ge ((a f64) (b f64)) -> bool
+    (or (f64> a b) (f64= a b)))
+
+  (def is-finite-f64 ((x f64)) -> bool
+    (and (f64= x x) (f64le (fabs x) 1000000000.0)))
+
+  (def safe-f64 ((x f64) (fallback f64)) -> f64
+    (if (is-finite-f64 x) x fallback))
+
+  (def safe-clamp ((x f64) (lo f64) (hi f64)) -> f64
+    (if (is-finite-f64 x)
+      (fmin hi (fmax lo x))
+      lo))
+
+  (def safe-f64->i64 ((x f64) (lo i64) (hi i64)) -> i64
+    (if (not (is-finite-f64 x))
+      lo
+      (let* ((cx (fmin (f64 hi) (fmax (f64 lo) x)))
+             (iv (f64->int cx)))
+        (if (fixnump iv) (fx+ iv 0) lo))))
+
+  (def lerp ((a f64) (b f64) (t0 f64)) -> f64
+    (f64+ a (f64* (f64- b a) t0)))
+
+  (def v3 ((x f64) (y f64) (z f64)) -> V3
+    (vec x y z))
+
+  (def vx ((a V3)) -> f64 (at a 0))
+  (def vy ((a V3)) -> f64 (at a 1))
+  (def vz ((a V3)) -> f64 (at a 2))
+
+  (def vadd ((a V3) (b V3)) -> V3
+    (v3 (f64+ (vx a) (vx b)) (f64+ (vy a) (vy b)) (f64+ (vz a) (vz b))))
+
+  (def vsub ((a V3) (b V3)) -> V3
+    (v3 (f64- (vx a) (vx b)) (f64- (vy a) (vy b)) (f64- (vz a) (vz b))))
+
+  (def vmul ((a V3) (s f64)) -> V3
+    (v3 (f64* (vx a) s) (f64* (vy a) s) (f64* (vz a) s)))
+
+  (def vdot ((a V3) (b V3)) -> f64
+    (f64+ (f64* (vx a) (vx b)) (f64+ (f64* (vy a) (vy b)) (f64* (vz a) (vz b)))))
+
+  (def vcross ((a V3) (b V3)) -> V3
+    (v3 (f64- (f64* (vy a) (vz b)) (f64* (vz a) (vy b)))
+        (f64- (f64* (vz a) (vx b)) (f64* (vx a) (vz b)))
+        (f64- (f64* (vx a) (vy b)) (f64* (vy a) (vx b)))))
+
+  (def vnorm ((a V3)) -> V3
+    (let ((l (f64sqrt (vdot a a))))
+      (if (f64> l 0.000001)
+        (vmul a (f64/ 1.0 l))
+        (v3 0.0 0.0 1.0))))
+
+  (def lerp-v3 ((a V3) (b V3) (t0 f64)) -> V3
+    (v3 (lerp (vx a) (vx b) t0)
+        (lerp (vy a) (vy b) t0)
+        (lerp (vz a) (vz b) t0))))

@@ -9,7 +9,9 @@ own.
 | [`coreprinciples/`](coreprinciples/) | `alien-coreprinciples` | Core Principles v1.0 (`#8033`) SKY/WHY gate, `I*C/E` math, and `studio://principles/core` MCP envelope |
 | [`cropdiff/`](cropdiff/) | `alien-cropdiff` | Deterministic 5-crop diagnostic refiner & region-preserving visual diff kernel |
 | [`easing/`](easing/) | `alien-easing` | Deterministic Q16 fixed-point animation easing and interpolation |
+| [`edge_kernels_abi/`](edge_kernels_abi/) | `alien-edge_kernels_abi` | Single-source Edge WASM flat-ABI wire codec, DoS validators & chained FNV-1a receipt proof leaf |
 | [`fbank/`](fbank/) | `alien-fbank` | Kaldi/Whisper log-mel filterbanks, real FFT/STFT, resampler and VAD DSP |
+| [`fixedarena/`](fixedarena/) | `alien-fixedarena` | Zero-allocation bounded generation-tagged slab/arena & ring allocator with UAF/double-free rejection |
 | [`flowmatch/`](flowmatch/) | `alien-flowmatch` | Flow-matching schedule for few-step image models |
 | [`gaussian/`](gaussian/) | `alien-gaussian` | Repeatable Box-Muller Gaussian noise from a seed (`xoshiro128++`) |
 | [`hybridbridge/`](hybridbridge/) | `alien-hybridbridge` | Fail-closed external-asset SHA-256, MIME-magic, SSRF & leak verifier |
@@ -17,11 +19,14 @@ own.
 | [`membudget/`](membudget/) | `alien-membudget` | Will a model fit in memory, and how fast can it run at best |
 | [`pitcore/`](pitcore/) | `alien-pitcore` | PITest-style S-expression mutation testing engine core |
 | [`pose14/`](pose14/) | `alien-pose14` | Physics-constrained 14-bone procedural pose & analytic 2-bone IK solver |
+| [`quality_daemon/`](quality_daemon/) | `alien-quality_daemon` | Quality sub-daemon router, hard DoS bounds & constant-time chained SHA-256 receipt verifier leaf |
 | [`quant/`](quant/) | `alien-quant` | Weight quantization kernels (`Q4_0`/`Q4_K`, `Q8_0`, `NF4`/`NF4-DQ`) |
+| [`receiptproof/`](receiptproof/) | `alien-receiptproof` | Tamper-evident chained SHA-256/FNV receipt verifier & Core Principles v1.0 (`#8033`) SKY provenance envelope |
 | [`redact/`](redact/) | `alien-redact` | Masks credentials and personal data in free text |
 | [`regcheck/`](regcheck/) | `alien-regcheck` | Deterministic Pure-Alien leaf registry & compiler ABI compatibility validator |
 | [`rope/`](rope/) | `alien-rope` | Rotary position tables for text and pictures |
 | [`safetensors/`](safetensors/) | `alien-safetensors` | SafeTensors index reader, float decoder and writer |
+| [`sdfaccel/`](sdfaccel/) | `alien-sdfaccel` | BVH/AABB spatial pruning, Keinert adaptive SDF sphere-tracing & FNV-1a frame receipt leaf |
 | [`springpolicy/`](springpolicy/) | `alien-springpolicy` | Tiny byte-budget 16-keyframe choreography & damped spring-damper physics compiler |
 | [`statbench/`](statbench/) | `alien-statbench` | Quantiles, paired bootstrap CI and sign-flip permutation p-values |
 | [`statemachine/`](statemachine/) | `alien-statemachine` | Rive-inspired deterministic reactive state machine & tiny byte-budget policy evaluator |
@@ -59,9 +64,13 @@ which had no release when this was written.
 Tags name the package: `<folder>-v<version>`, for example `redact-v0.1.1`. A published tag never moves. The older tag
 `v0.1.0` is `alien-redact` 0.1.0 from before this repository held several packages, with the package at the root.
 
+## C-ABI Export Contract (`cabi/`)
+
+See [`cabi/README.md`](cabi/README.md) for the standalone C99 header contract (`cabi/aikit_alien_leaves.h`) and deterministic layout/size/alignment verifier (`make -C cabi test`) covering core Pure-Alien leaf libraries for C, Swift/macOS, and WASM host bindings.
+
 ## Cross-ADE MCP & Skills Kit
 
-See [`ade/README.md`](ade/README.md) for drop-in MCP server configs (**Antigravity, Claude Code, Codex, Gemini CLI, Cursor**), the zero-dependency stdio MCP bridge (`ade/mcp/server.mjs`) exposing `studio://principles/core` and Pure-Alien leaves, progressive-disclosure `SKILL.md` modules, and 1-command verification (`node ade/smoke-test.mjs`).
+See [`ade/README.md`](ade/README.md) for drop-in MCP server configs (**Antigravity, Claude Code, Codex, Gemini CLI, Cursor**), the **zero-compiler-install prebuilt 0-import WASM** stdio MCP bridge (`ade/mcp/server.mjs` + `ade/wasm/aikit_ade_kernels.wasm`) exposing `studio://principles/core`, `studio://registry/index`, and Pure-Alien leaves, progressive-disclosure `SKILL.md` modules, and 1-command verification (`node ade/smoke-test.mjs`).
 
 ## Test
 

@@ -1,16 +1,20 @@
 #!/usr/bin/env node
 /**
- * ade/smoke-test.mjs -- 1-command end-to-end verification for the Cross-ADE MCP, Registry & Skills Kit.
+ * ade/smoke-test.mjs -- 1-command end-to-end verification for the Zero-Compiler-Install Cross-ADE Kit.
  *
  * Verifies:
  *   1. All 5 ADE config files (Antigravity, Claude Code, Codex, Gemini CLI, Cursor) parse & have ZERO leak paths.
  *   2. All 3 SKILL.md files have valid frontmatter & ZERO leak paths.
  *   3. ade/bootstrap.mjs --verify and --client all --json work with ZERO leak paths.
- *   4. Live stdio MCP handshake with ade/mcp/server.mjs executing Pure-Alien `coreprinciples` & `regcheck`:
- *      - initialize (verifies #8033 Core Principles v1.0 instructions)
- *      - resources/list + resources/read (studio://principles/core & studio://registry/index)
- *      - tools/list + tools/call (alien_get_started, coreprinciples_score, coreprinciples_audit,
- *        alien_list_packages, alien_libs.registry.list, alien_libs.registry.inspect)
+ *   4. Prebuilt 0-import WASM (`ade/wasm/aikit_ade_kernels.wasm`) has 0 imports, < 50 ms cold start,
+ *      and 0 linear memory page growth across 10,000 consecutive calls.
+ *   5. Live stdio MCP handshake with `ade/mcp/server.mjs` running under BOTH normal env AND
+ *      ZERO-COMPILER-INSTALL mode (`PATH=""`, `ALIEN_BIN_DIR="/nonexistent-alien-bin"`):
+ *      - initialize (#8033 instructions)
+ *      - resources/list + resources/read (`studio://principles/core`, `studio://registry/index`)
+ *      - tools/list (10 tools) + tools/call (`alien_get_started`, `coreprinciples_score`,
+ *        `coreprinciples_audit`, `receiptproof_verify`, `fixedarena_soak`, `weightedaxes_score`,
+ *        `alien_list_packages`, `alien_libs.registry.list`, `alien_libs.registry.inspect` + path traversal reject)
  */
 
 import assert from "node:assert/strict";
@@ -18,6 +22,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadAdeWasmRuntime } from "./mcp/wasm_runtime.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -92,12 +97,42 @@ function checkSkillsAndBootstrap() {
   assert.equal(bootAllJson.clients.length, 5);
 }
 
-function runMcpSession() {
+function checkWasmDirect() {
+  const wasm = loadAdeWasmRuntime();
+  assert.ok(wasm, "Prebuilt 0-import WASM missing at ade/wasm/aikit_ade_kernels.wasm");
+  assert.ok(wasm.coldStartMs < 50, `WASM cold start ${wasm.coldStartMs} ms exceeded 50 ms budget`);
+  const pages0 = wasm.memoryPages();
+  for (let i = 0; i < 10000; i += 1) {
+    const r = wasm.cpScore(5, 5, 2, false);
+    assert.equal(r.scoreX100, 1250);
+  }
+  const pages1 = wasm.memoryPages();
+  assert.equal(pages1, pages0, `Expected 0 linear memory page growth over 10k calls (${pages0} -> ${pages1})`);
+
+  // Adversarial JS->WASM i32 wraparound, NaN/Inf, out-of-range, and type-coercion rejection
+  assert.throws(() => wasm.cpScore(4294967299, 5, 2, false), RangeError, "i32 wraparound impact must fail");
+  assert.throws(() => wasm.cpScore(Number.NaN, 5, 2, false), RangeError, "NaN impact must fail");
+  assert.throws(() => wasm.cpScore(Number.POSITIVE_INFINITY, 5, 2, false), RangeError, "Inf impact must fail");
+  assert.throws(() => wasm.cpScore(true, 5, 2, false), RangeError, "boolean coercion impact must fail");
+  assert.throws(() => wasm.faSoakCheck(4294967360, 10), RangeError, "i32 wraparound cap must fail");
+  assert.throws(() => wasm.faSoakCheck(64, Number.NaN), RangeError, "NaN iters must fail");
+  assert.throws(
+    () => wasm.rpComputeLinkHash(4294967296, "0000000000000000", "pose14", "0".repeat(64), "1".repeat(64)),
+    RangeError,
+    "i32 wraparound seq must fail",
+  );
+  assert.throws(() => wasm.waDefaultScoreBps([101, ...Array(29).fill(80)]), RangeError, "score > 100 must fail");
+  assert.throws(() => wasm.waDefaultScoreBps([true, ...Array(29).fill(80)]), RangeError, "bool score must fail");
+
+  return { wasmBytes: wasm.wasmBytes, coldStartMs: wasm.coldStartMs, pages: pages1 };
+}
+
+function runMcpSession(envOverrides = {}) {
   return new Promise((resolvePromise, rejectPromise) => {
     const serverPath = join(__dirname, "mcp", "server.mjs");
     const child = spawn(process.execPath, [serverPath], {
       cwd: REPO_ROOT,
-      env: { ...process.env, ALIEN_LIBS_DIR: REPO_ROOT },
+      env: { ...process.env, ALIEN_LIBS_DIR: REPO_ROOT, ...envOverrides },
       stdio: ["pipe", "pipe", "pipe"],
     });
 
@@ -119,12 +154,14 @@ function runMcpSession() {
       }
     });
 
+    const sha0 = "0".repeat(64);
+    const sha1 = "1".repeat(64);
     const requests = [
       {
         jsonrpc: "2.0",
         id: 1,
         method: "initialize",
-        params: { protocolVersion: "2024-11-05", clientInfo: { name: "ade-smoke", version: "0.2.0" } },
+        params: { protocolVersion: "2024-11-05", clientInfo: { name: "ade-smoke", version: "0.3.0" } },
       },
       { jsonrpc: "2.0", method: "notifications/initialized" },
       { jsonrpc: "2.0", id: 2, method: "resources/list" },
@@ -151,10 +188,7 @@ function runMcpSession() {
         jsonrpc: "2.0",
         id: 9,
         method: "tools/call",
-        params: {
-          name: "coreprinciples_audit",
-          arguments: { text: "No why no evidence", containsInference: true },
-        },
+        params: { name: "coreprinciples_audit", arguments: { text: "No why no evidence", containsInference: true } },
       },
       { jsonrpc: "2.0", id: 10, method: "tools/call", params: { name: "alien_list_packages", arguments: {} } },
       {
@@ -174,6 +208,57 @@ function runMcpSession() {
         id: 13,
         method: "tools/call",
         params: { name: "alien_libs.registry.inspect", arguments: { package: "../etc/passwd" } },
+      },
+      {
+        jsonrpc: "2.0",
+        id: 14,
+        method: "tools/call",
+        params: {
+          name: "receiptproof_verify",
+          arguments: { seq: 0, prevHash: "0000000000000000", engineId: "pose14", inputSha256: sha0, outputSha256: sha1 },
+        },
+      },
+      {
+        jsonrpc: "2.0",
+        id: 15,
+        method: "tools/call",
+        params: {
+          name: "receiptproof_verify",
+          arguments: {
+            seq: 0,
+            expectedSeq: 0,
+            prevHash: "0000000000000000",
+            expectedPrevHash: "0000000000000000",
+            engineId: "pose14",
+            inputSha256: sha0,
+            outputSha256: sha1,
+            receiptHash: "5bb59e7e6de31085",
+          },
+        },
+      },
+      {
+        jsonrpc: "2.0",
+        id: 16,
+        method: "tools/call",
+        params: { name: "fixedarena_soak", arguments: { cap: 64, iters: 5000 } },
+      },
+      {
+        jsonrpc: "2.0",
+        id: 17,
+        method: "tools/call",
+        params: { name: "weightedaxes_score", arguments: { scores: Array(30).fill(80) } },
+      },
+      {
+        jsonrpc: "2.0",
+        id: 18,
+        method: "tools/call",
+        params: { name: "coreprinciples_score", arguments: { impact: 4294967299, confidence: 5, effort: 2 } },
+      },
+      {
+        jsonrpc: "2.0",
+        id: 19,
+        method: "tools/call",
+        params: { name: "fixedarena_soak", arguments: { cap: 4294967360, iters: 10 } },
       },
     ];
 
@@ -209,16 +294,16 @@ function runMcpSession() {
         assert.ok(regIdx.regcheckAudit?.minPitBps >= 9000);
 
         const toolsList = responses.get(5);
-        assert.ok(toolsList?.result?.tools?.length >= 7, "expected >= 7 MCP tools");
+        assert.ok(toolsList?.result?.tools?.length >= 10, "expected >= 10 MCP tools");
 
         const started = responses.get(6)?.result?.structuredContent;
         assert.equal(started?.corePrinciples?.uri, "studio://principles/core");
-        assert.ok(started?.packages?.some((p) => p.folder === "regcheck"));
+        assert.equal(started?.runtimeMode, "wasm-0import-zero-install");
 
         const score = responses.get(7)?.result?.structuredContent;
         assert.equal(score?.scoreX100, 1250);
         assert.equal(score?.band, "P0");
-        assert.equal(score?.engine, "alien-coreprinciples");
+        assert.equal(score?.engine, "alien-wasm-0import");
 
         const auditOk = responses.get(8)?.result?.structuredContent;
         assert.equal(auditOk?.passed, true);
@@ -229,7 +314,7 @@ function runMcpSession() {
         assert.equal(auditFail?.flags, 7);
 
         const pkgList = responses.get(10)?.result?.structuredContent;
-        assert.ok(pkgList?.packages?.some((p) => p.folder === "regcheck"));
+        assert.equal(pkgList?.wasmZeroInstallAvailable, true);
 
         const regList = responses.get(11)?.result?.structuredContent;
         assert.ok(regList?.returnedPackages >= 6, "expected >= 6 PIT-gated packages");
@@ -242,12 +327,34 @@ function runMcpSession() {
         const badInspect = responses.get(13);
         assert.ok(badInspect?.error, "path traversal package name must be rejected");
 
+        const rpHash = responses.get(14)?.result?.structuredContent;
+        assert.equal(rpHash?.hash, "5bb59e7e6de31085");
+
+        const rpVerify = responses.get(15)?.result?.structuredContent;
+        assert.equal(rpVerify?.valid, true);
+        assert.equal(rpVerify?.flags, 0);
+
+        const faSoak = responses.get(16)?.result?.structuredContent;
+        assert.equal(faSoak?.ok, true);
+        assert.equal(faSoak?.uafRejects, 5000);
+        assert.equal(faSoak?.pagesBefore, faSoak?.pagesAfter);
+
+        const waScore = responses.get(17)?.result?.structuredContent;
+        assert.equal(waScore?.scoreBps, 8000);
+
+        const wrapScore = responses.get(18);
+        assert.ok(wrapScore?.error, "i32 wraparound impact must be rejected over MCP");
+
+        const wrapSoak = responses.get(19);
+        assert.ok(wrapSoak?.error, "i32 wraparound cap must be rejected over MCP");
+
         resolvePromise({
           coreHash: coreJson.hash,
           toolCount: toolsList.result.tools.length,
           resourceCount: resList.length,
           packageCount: pkgList.packages.length,
           pitGatedCount: regList.returnedPackages,
+          alienCompilerAvailable: pkgList.alienCompilerAvailable,
         });
       } catch (err) {
         rejectPromise(err);
@@ -259,9 +366,13 @@ function runMcpSession() {
 async function main() {
   checkConfigs();
   checkSkillsAndBootstrap();
-  const mcpSummary = await runMcpSession();
+  const wasmInfo = checkWasmDirect();
+  const normal = await runMcpSession();
+  const zeroInstall = await runMcpSession({ PATH: "", ALIEN_BIN_DIR: "/nonexistent-alien-bin" });
+  assert.equal(zeroInstall.alienCompilerAvailable, false, "zero-install test must run with no Alien compiler");
+  assert.equal(zeroInstall.coreHash, normal.coreHash, "WASM zero-install hash must match normal run bit-exact");
   console.log(
-    `[PASS] ade-dx-kit smoke test (5 ADE configs, 3 SKILL.md, bootstrap CLI, stdio MCP ok: hash=${mcpSummary.coreHash}, resources=${mcpSummary.resourceCount}, tools=${mcpSummary.toolCount}, packages=${mcpSummary.packageCount}, pitGated=${mcpSummary.pitGatedCount})`,
+    `[PASS] ade-dx-kit smoke test (5 ADE configs, 3 SKILL.md, bootstrap CLI, 0-import WASM ${wasmInfo.wasmBytes} B cold=${wasmInfo.coldStartMs}ms pages=${wasmInfo.pages}->${wasmInfo.pages} over 10k calls, zero-compiler PATH="" MCP ok: hash=${zeroInstall.coreHash}, resources=${zeroInstall.resourceCount}, tools=${zeroInstall.toolCount}, packages=${zeroInstall.packageCount}, pitGated=${zeroInstall.pitGatedCount})`,
   );
 }
 

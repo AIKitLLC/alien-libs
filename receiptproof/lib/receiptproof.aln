@@ -1,0 +1,231 @@
+;;; lib/receiptproof.aln -- Chained Tamper-Evident Receipt Verifier & SKY Provenance Envelope (--caps none)
+;;;
+;;; Standalone zero-import pure-Alien leaf (--caps none --strict-types).
+;;; Implements deterministic chained receipt hashing, tamper/reorder/fork detection,
+;;; canonical SHA-256/engine provenance guards, and RFC 8259 JSON SKY envelopes (#8033).
+
+(module receiptproof
+  (export RP-GENESIS-HASH RP-MAX-PAYLOAD-BYTES RP-MAX-CHAIN-LEN
+          RP-OK RP-FAIL-SEQ RP-FAIL-PREV-LINK RP-FAIL-DIGEST
+          RP-FAIL-PROVENANCE RP-FAIL-BOUNDS
+          ReceiptLink make-ReceiptLink
+          ReceiptLink-seq ReceiptLink-prev-hash ReceiptLink-engine-id
+          ReceiptLink-input-sha256 ReceiptLink-output-sha256 ReceiptLink-receipt-hash
+          ChainAudit make-ChainAudit
+          ChainAudit-valid ChainAudit-flags ChainAudit-link-count
+          ChainAudit-verified-count ChainAudit-first-bad-seq ChainAudit-head-hash
+          rp-fnv64-hex rp-valid-hex-len? rp-valid-sha256? rp-valid-engine-id?
+          rp-const-eq-hex? rp-compute-link-hash rp-make-signed-link
+          rp-verify-link rp-verify-chain rp-json-escape rp-build-sky-envelope)
+
+  ;; ---- Policy & Failure Bitmask Constants ----
+
+  (def RP-GENESIS-HASH () -> str "0000000000000000")
+  (def RP-MAX-PAYLOAD-BYTES () -> i64 65536)
+  (def RP-MAX-CHAIN-LEN () -> i64 256)
+
+  (def RP-OK () -> i64 0)
+  (def RP-FAIL-SEQ () -> i64 1)
+  (def RP-FAIL-PREV-LINK () -> i64 2)
+  (def RP-FAIL-DIGEST () -> i64 4)
+  (def RP-FAIL-PROVENANCE () -> i64 8)
+  (def RP-FAIL-BOUNDS () -> i64 16)
+
+  ;; ---- Data Structures ----
+
+  (struct ReceiptLink
+    (seq i64)
+    (prev-hash str)
+    (engine-id str)
+    (input-sha256 str)
+    (output-sha256 str)
+    (receipt-hash str))
+
+  (struct ChainAudit
+    (valid bool)
+    (flags i64)
+    (link-count i64)
+    (verified-count i64)
+    (first-bad-seq i64)
+    (head-hash str))
+
+  ;; ---- Dual-Lane 64-Bit FNV-1a Deterministic Digest ----
+
+  (def- fnv32-step ((h i64) (b i64)) -> i64
+    (fxand (fx* (fxxor h (fxand b 255)) 16777619) 4294967295))
+
+  (def- lane1 ((s str) (i i64) (n i64) (h i64)) -> i64
+    (if (fx>= i n) h (lane1 s (fx+ i 1) n (fnv32-step h (byte s i)))))
+
+  (def- lane2 ((s str) (i i64) (n i64) (h i64)) -> i64
+    (if (fx>= i n)
+      h
+      (lane2 s (fx+ i 1) n (fnv32-step h (fxxor (byte s i) (fxand (fx+ i 29) 255))))))
+
+  (def- push-nibble ((sb !strbuf) (nib i64)) -> !strbuf
+    (strbuf-push-slice! sb "0123456789abcdef" nib (fx+ nib 1)))
+
+  (def- push-u32-hex ((sb !strbuf) (v i64) (shift i64)) -> !strbuf
+    (if (fx< shift 0)
+      sb
+      (push-u32-hex (push-nibble sb (fxand (fxshr v shift) 15)) v (fx- shift 4))))
+
+  (def rp-fnv64-hex ((s str)) -> str
+    (let* ((n (len s))
+           (h1 (lane1 s 0 n 2166136261))
+           (h2 (lane2 s 0 n (fnv32-step 33554467 n)))
+           ((sb0 !strbuf) (strbuf-new 16))
+           ((sb1 !strbuf) (push-u32-hex sb0 h1 28))
+           ((sb2 !strbuf) (push-u32-hex sb1 h2 28)))
+      (strbuf-to-str sb2)))
+
+  ;; ---- Validators & Constant-Scan Hex Equality ----
+
+  (def- digit? ((b i64)) -> bool (and (fx>= b 48) (fx<= b 57)))
+  (def- lower-alpha? ((b i64)) -> bool (and (fx>= b 97) (fx<= b 122)))
+  (def- hex-lower? ((b i64)) -> bool (or (digit? b) (and (fx>= b 97) (fx<= b 102))))
+
+  (def- hex-loop ((s str) (i i64) (n i64)) -> bool
+    (cond
+      ((fx>= i n) t)
+      ((hex-lower? (byte s i)) (hex-loop s (fx+ i 1) n))
+      (t nil)))
+
+  (def rp-valid-hex-len? ((s str) (expected-len i64)) -> bool
+    (and (fx> expected-len 0) (fx= (len s) expected-len) (hex-loop s 0 expected-len)))
+
+  (def rp-valid-sha256? ((s str)) -> bool
+    (rp-valid-hex-len? s 64))
+
+  (def- engine-rest? ((b i64)) -> bool
+    (or (lower-alpha? b) (digit? b) (fx= b 45) (fx= b 95) (fx= b 46)))
+
+  (def- engine-rest-loop ((s str) (i i64) (n i64)) -> bool
+    (cond
+      ((fx>= i n) t)
+      ((engine-rest? (byte s i)) (engine-rest-loop s (fx+ i 1) n))
+      (t nil)))
+
+  (def rp-valid-engine-id? ((s str)) -> bool
+    (let ((n (len s)))
+      (and (fx>= n 1)
+           (fx<= n 32)
+           (lower-alpha? (byte s 0))
+           (engine-rest-loop s 1 n))))
+
+  (def- xor-eq-loop ((a str) (b str) (i i64) (n i64) (acc i64)) -> i64
+    (if (fx>= i n)
+      acc
+      (xor-eq-loop a b (fx+ i 1) n (fxor acc (fxxor (byte a i) (byte b i))))))
+
+  ;; Full-length non-short-circuiting comparison of two valid lowercase hex digests.
+  (def rp-const-eq-hex? ((a str) (b str)) -> bool
+    (let ((na (len a))
+          (nb (len b)))
+      (and (fx> na 0)
+           (fx= na nb)
+           (hex-loop a 0 na)
+           (hex-loop b 0 nb)
+           (fx= (xor-eq-loop a b 0 na 0) 0))))
+
+  ;; ---- Chained Receipt Hashing & Tamper Verification ----
+
+  (def rp-compute-link-hash ((seq i64) (prev-hash str) (engine-id str)
+                             (input-sha256 str) (output-sha256 str)) -> str
+    (rp-fnv64-hex (cat "RP1|" (str seq) "|" prev-hash "|" engine-id "|" input-sha256 "|" output-sha256)))
+
+  (def rp-make-signed-link ((seq i64) (prev-hash str) (engine-id str)
+                            (input-sha256 str) (output-sha256 str)) -> ReceiptLink
+    (make-ReceiptLink
+      seq
+      prev-hash
+      engine-id
+      input-sha256
+      output-sha256
+      (rp-compute-link-hash seq prev-hash engine-id input-sha256 output-sha256)))
+
+  (def rp-verify-link ((link ReceiptLink) (expected-seq i64) (expected-prev str)) -> i64
+    (let* ((seq (ReceiptLink-seq link))
+           (prev (ReceiptLink-prev-hash link))
+           (eng (ReceiptLink-engine-id link))
+           (in-sha (ReceiptLink-input-sha256 link))
+           (out-sha (ReceiptLink-output-sha256 link))
+           (got-h (ReceiptLink-receipt-hash link))
+           (want-h (rp-compute-link-hash seq prev eng in-sha out-sha))
+           (f0 (if (and (fx>= expected-seq 0) (fx= seq expected-seq)) 0 (RP-FAIL-SEQ)))
+           (f1 (if (and (rp-valid-hex-len? expected-prev 16) (rp-const-eq-hex? prev expected-prev))
+                 f0
+                 (fxor f0 (RP-FAIL-PREV-LINK))))
+           (f2 (if (rp-const-eq-hex? got-h want-h) f1 (fxor f1 (RP-FAIL-DIGEST))))
+           (f3 (if (and (rp-valid-engine-id? eng) (rp-valid-sha256? in-sha) (rp-valid-sha256? out-sha))
+                 f2
+                 (fxor f2 (RP-FAIL-PROVENANCE)))))
+      f3))
+
+  (def- chain-loop ((links (list ReceiptLink)) (exp-seq i64) (exp-prev str)
+                    (v-cnt i64) (first-bad i64) (flags i64)) -> ChainAudit
+    (cond
+      ((fx> exp-seq (RP-MAX-CHAIN-LEN))
+       (make-ChainAudit nil (fxor flags (RP-FAIL-BOUNDS)) exp-seq v-cnt
+                        (if (fx< first-bad 0) exp-seq first-bad) exp-prev))
+      ((null links)
+       (if (fx= exp-seq 0)
+         (make-ChainAudit nil (RP-FAIL-BOUNDS) 0 0 0 exp-prev)
+         (make-ChainAudit (fx= flags 0) flags exp-seq v-cnt first-bad exp-prev)))
+      (t
+       (let* ((lk (car links))
+              (lf (rp-verify-link lk exp-seq exp-prev))
+              (nf (fxor flags lf))
+              (nv (if (fx= lf 0) (fx+ v-cnt 1) v-cnt))
+              (nbad (if (and (fx< first-bad 0) (not (fx= lf 0))) exp-seq first-bad))
+              (next-prev (if (fx= lf 0) (ReceiptLink-receipt-hash lk) exp-prev)))
+         (chain-loop (cdr links) (fx+ exp-seq 1) next-prev nv nbad nf)))))
+
+  (def rp-verify-chain ((links (list ReceiptLink)) (genesis-hash str)) -> ChainAudit
+    (if (not (rp-valid-hex-len? genesis-hash 16))
+      (make-ChainAudit nil (RP-FAIL-PREV-LINK) 0 0 0 genesis-hash)
+      (chain-loop links 0 genesis-hash 0 -1 0)))
+
+  ;; ---- Deterministic RFC 8259 JSON Escaping & SKY Provenance Envelope ----
+
+  (def- push-json-byte ((sb !strbuf) (s str) (i i64) (b i64)) -> !strbuf
+    (cond
+      ((fx= b 34) (strbuf-push-str! sb "\\\""))
+      ((fx= b 92) (strbuf-push-str! sb "\\\\"))
+      ((fx= b 10) (strbuf-push-str! sb "\\n"))
+      ((fx= b 13) (strbuf-push-str! sb "\\r"))
+      ((fx= b 9) (strbuf-push-str! sb "\\t"))
+      ((fx< b 32)
+       (let* (((s1 !strbuf) (strbuf-push-str! sb "\\u00"))
+              ((s2 !strbuf) (push-nibble s1 (fxand (fxshr b 4) 15))))
+         (push-nibble s2 (fxand b 15))))
+      (t (strbuf-push-slice! sb s i (fx+ i 1)))))
+
+  (def- json-esc-loop ((s str) (i i64) (n i64) (sb !strbuf)) -> str
+    (if (fx>= i n)
+      (strbuf-to-str sb)
+      (json-esc-loop s (fx+ i 1) n (push-json-byte sb s i (byte s i)))))
+
+  (def rp-json-escape ((s str)) -> str
+    (json-esc-loop s 0 (len s) (strbuf-new (fx+ (len s) 16))))
+
+  (def rp-build-sky-envelope ((audit ChainAudit) (anchor-ref str)) -> str
+    (if (fx> (len anchor-ref) (RP-MAX-PAYLOAD-BYTES))
+      "{\"error\":\"anchor_oversize\",\"maxBytes\":65536}"
+      (let* (((sb0 !strbuf) (strbuf-new 256))
+             ((sb1 !strbuf) (strbuf-push-str! sb0 "{\"schema\":\"aikit.sky.receipt.v1\",\"anchorRef\":\""))
+             ((sb2 !strbuf) (strbuf-push-str! sb1 (rp-json-escape anchor-ref)))
+             ((sb3 !strbuf) (strbuf-push-str! sb2 "\",\"valid\":"))
+             ((sb4 !strbuf) (strbuf-push-str! sb3 (if (ChainAudit-valid audit) "true" "false")))
+             ((sb5 !strbuf) (strbuf-push-str! sb4 ",\"flags\":"))
+             ((sb6 !strbuf) (strbuf-push-str! sb5 (str (ChainAudit-flags audit))))
+             ((sb7 !strbuf) (strbuf-push-str! sb6 ",\"linkCount\":"))
+             ((sb8 !strbuf) (strbuf-push-str! sb7 (str (ChainAudit-link-count audit))))
+             ((sb9 !strbuf) (strbuf-push-str! sb8 ",\"verifiedCount\":"))
+             ((sb10 !strbuf) (strbuf-push-str! sb9 (str (ChainAudit-verified-count audit))))
+             ((sb11 !strbuf) (strbuf-push-str! sb10 ",\"firstBadSeq\":"))
+             ((sb12 !strbuf) (strbuf-push-str! sb11 (str (ChainAudit-first-bad-seq audit))))
+             ((sb13 !strbuf) (strbuf-push-str! sb12 ",\"headHash\":\""))
+             ((sb14 !strbuf) (strbuf-push-str! sb13 (rp-json-escape (ChainAudit-head-hash audit))))
+             ((sb15 !strbuf) (strbuf-push-str! sb14 "\"}")))
+        (strbuf-to-str sb15)))))

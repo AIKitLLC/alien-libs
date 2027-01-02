@@ -1,0 +1,276 @@
+;;; alien/lib/sdfaccel/sdfaccel.aln -- Pure-Alien (--caps none) BVH/AABB & Adaptive SDF Accelerator
+;;; Zero external imports, zero FFI, deterministic IEEE-754 + integer/u32 frame receipts.
+;;; Enforces hard DoS caps:
+;;;   max_render_width <= 640, max_render_height <= 480,
+;;;   max_accel_prims <= 256, max_accel_steps <= 64, NaN/Inf guarded.
+
+(module sdfaccel
+  (export AABB
+          RayInterval
+          TileRect
+          RelaxStep
+          max-render-width
+          max-render-height
+          max-accel-prims
+          max-accel-steps
+          relax-omega-bps
+          fnv-offset-basis
+          fnv-prime
+          is-finite-f64
+          safe-f64
+          validate-render-bounds
+          clamp-tile-rect
+          tile-rect-area
+          make-aabb
+          aabb-min-x
+          aabb-min-y
+          aabb-min-z
+          aabb-max-x
+          aabb-max-y
+          aabb-max-z
+          prim-aabb
+          aabb-merge
+          aabb-expand
+          aabb-list-bounds
+          aabb-split-axis
+          aabb-center-axis
+          aabb-point-lower-bound
+          ray-aabb-interval
+          adaptive-march-step
+          fnv1a-u32-step
+          fnv1a-u32-i64
+          fnv1a-u32-bytes
+          compute-frame-receipt-u32
+          chain-receipt-u32)
+
+  ;; -------------------- Types --------------------
+  ;; AABB: (min-x, min-y, min-z, max-x, max-y, max-z)
+  (type AABB (tuple f64 f64 f64 f64 f64 f64))
+  ;; RayInterval: (hit?, t-enter, t-exit)
+  (type RayInterval (tuple bool f64 f64))
+  ;; TileRect: clamped half-open pixel bounds (x0, y0, x1, y1)
+  (type TileRect (tuple i64 i64 i64 i64))
+  ;; RelaxStep: (next-t, next-prev-sd, rollback?)
+  (type RelaxStep (tuple f64 f64 bool))
+
+  ;; -------------------- Hard DoS & Protocol Constants --------------------
+  (def max-render-width () -> i64 640)
+  (def max-render-height () -> i64 480)
+  (def max-accel-prims () -> i64 256)
+  (def max-accel-steps () -> i64 64)
+  (def relax-omega-bps () -> i64 14500)
+  (def fnv-offset-basis () -> i64 2166136261)
+  (def fnv-prime () -> i64 16777619)
+
+  ;; -------------------- Scalar & NaN/Inf Guards --------------------
+  (def- fmin ((a f64) (b f64)) -> f64 (if (f64< a b) a b))
+  (def- fmax ((a f64) (b f64)) -> f64 (if (f64> a b) a b))
+  (def- fabs ((x f64)) -> f64 (if (f64< x 0.0) (f64- 0.0 x) x))
+
+  (def is-finite-f64 ((x f64)) -> bool
+    (and (f64= x x) (f64< (fabs x) 1.0e300)))
+
+  (def safe-f64 ((x f64) (fallback f64)) -> f64
+    (if (is-finite-f64 x) x fallback))
+
+  ;; -------------------- Bounds & Dirty-Tile Validation --------------------
+  ;; Error codes:
+  ;;   0 = OK
+  ;;  -1 = invalid render width/height (must be 1..640 x 1..480)
+  ;;  -2 = invalid max-steps (must be 1..64)
+  (def validate-render-bounds ((w i64) (h i64) (max-steps i64)) -> i64
+    (cond
+      ((or (fx<= w 0) (fx> w 640) (fx<= h 0) (fx> h 480)) -1)
+      ((or (fx< max-steps 1) (fx> max-steps 64)) -2)
+      (t 0)))
+
+  (def- clamp-i64 ((v i64) (lo i64) (hi i64)) -> i64
+    (cond
+      ((fx< v lo) lo)
+      ((fx> v hi) hi)
+      (t v)))
+
+  (def clamp-tile-rect ((x0 i64) (y0 i64) (x1 i64) (y1 i64) (w i64) (h i64)) -> TileRect
+    (if (or (fx<= w 0) (fx<= h 0))
+      (vec 0 0 0 0)
+      (let* ((cx0 (clamp-i64 x0 0 w))
+             (cy0 (clamp-i64 y0 0 h))
+             (cx1 (clamp-i64 x1 cx0 w))
+             (cy1 (clamp-i64 y1 cy0 h)))
+        (vec cx0 cy0 cx1 cy1))))
+
+  (def tile-rect-area ((r TileRect)) -> i64
+    (fx* (fx- (at r 2) (at r 0)) (fx- (at r 3) (at r 1))))
+
+  ;; -------------------- AABB Construction & BVH Helpers --------------------
+  (def make-aabb ((x0 f64) (y0 f64) (z0 f64) (x1 f64) (y1 f64) (z1 f64)) -> AABB
+    (vec x0 y0 z0 x1 y1 z1))
+
+  (def aabb-min-x ((b AABB)) -> f64 (at b 0))
+  (def aabb-min-y ((b AABB)) -> f64 (at b 1))
+  (def aabb-min-z ((b AABB)) -> f64 (at b 2))
+  (def aabb-max-x ((b AABB)) -> f64 (at b 3))
+  (def aabb-max-y ((b AABB)) -> f64 (at b 4))
+  (def aabb-max-z ((b AABB)) -> f64 (at b 5))
+
+  ;; kind: 0=sphere(r=dx), 1=box(half=dx,dy,dz), 2=cyl(r=dx,hh=dy), 3=torus(R=dx,r=dy)
+  (def prim-aabb ((kind i64) (cx f64) (cy f64) (cz f64)
+                  (dx f64) (dy f64) (dz f64) (pad f64)) -> AABB
+    (let ((p (fmax 0.0 (safe-f64 pad 0.0)))
+          (scx (safe-f64 cx 0.0))
+          (scy (safe-f64 cy 0.0))
+          (scz (safe-f64 cz 0.0))
+          (sdx (fmax 0.0 (safe-f64 dx 0.0)))
+          (sdy (fmax 0.0 (safe-f64 dy 0.0)))
+          (sdz (fmax 0.0 (safe-f64 dz 0.0))))
+      (cond
+        ((fx= kind 0)
+         (let ((r (f64+ sdx p)))
+           (make-aabb (f64- scx r) (f64- scy r) (f64- scz r)
+                      (f64+ scx r) (f64+ scy r) (f64+ scz r))))
+        ((fx= kind 1)
+         (let ((hx (f64+ sdx p))
+               (hy (f64+ sdy p))
+               (hz (f64+ sdz p)))
+           (make-aabb (f64- scx hx) (f64- scy hy) (f64- scz hz)
+                      (f64+ scx hx) (f64+ scy hy) (f64+ scz hz))))
+        ((fx= kind 2)
+         (let ((r (f64+ sdx p))
+               (hh (f64+ sdy p)))
+           (make-aabb (f64- scx r) (f64- scy r) (f64- scz hh)
+                      (f64+ scx r) (f64+ scy r) (f64+ scz hh))))
+        (t
+         (let ((rr (f64+ (f64+ sdx sdy) p))
+               (rt (f64+ sdy p)))
+           (make-aabb (f64- scx rr) (f64- scy rr) (f64- scz rt)
+                      (f64+ scx rr) (f64+ scy rr) (f64+ scz rt)))))))
+
+  (def aabb-merge ((a AABB) (b AABB)) -> AABB
+    (make-aabb (fmin (at a 0) (at b 0))
+               (fmin (at a 1) (at b 1))
+               (fmin (at a 2) (at b 2))
+               (fmax (at a 3) (at b 3))
+               (fmax (at a 4) (at b 4))
+               (fmax (at a 5) (at b 5))))
+
+  (def aabb-expand ((b AABB) (hx f64) (hy f64) (hz f64)) -> AABB
+    (let ((ex (fmax 0.0 (safe-f64 hx 0.0)))
+          (ey (fmax 0.0 (safe-f64 hy 0.0)))
+          (ez (fmax 0.0 (safe-f64 hz 0.0))))
+      (make-aabb (f64- (at b 0) ex) (f64- (at b 1) ey) (f64- (at b 2) ez)
+                 (f64+ (at b 3) ex) (f64+ (at b 4) ey) (f64+ (at b 5) ez))))
+
+  (def- aabb-list-loop ((xs (list AABB)) (acc AABB)) -> AABB
+    (if (null xs)
+      acc
+      (aabb-list-loop (cdr xs) (aabb-merge acc (car xs)))))
+
+  (def aabb-list-bounds ((boxes (list AABB))) -> (? AABB)
+    (if (null boxes)
+      nil
+      (aabb-list-loop (cdr boxes) (car boxes))))
+
+  ;; Longest extent axis: 0=X, 1=Y, 2=Z
+  (def aabb-split-axis ((b AABB)) -> i64
+    (let ((ex (f64- (at b 3) (at b 0)))
+          (ey (f64- (at b 4) (at b 1)))
+          (ez (f64- (at b 5) (at b 2))))
+      (cond
+        ((and (not (f64< ex ey)) (not (f64< ex ez))) 0)
+        ((not (f64< ey ez)) 1)
+        (t 2))))
+
+  (def aabb-center-axis ((b AABB) (axis i64)) -> f64
+    (cond
+      ((fx= axis 0) (f64* (f64+ (at b 0) (at b 3)) 0.5))
+      ((fx= axis 1) (f64* (f64+ (at b 1) (at b 4)) 0.5))
+      (t            (f64* (f64+ (at b 2) (at b 5)) 0.5))))
+
+  ;; Zero-sqrt L_inf lower bound from point (px, py, pz) to AABB b.
+  ;; Always <= Euclidean distance <= true SDF, so if >= best-d, primitive can be skipped safely.
+  (def aabb-point-lower-bound ((px f64) (py f64) (pz f64) (b AABB)) -> f64
+    (let ((dx (fmax (f64- (at b 0) px) (f64- px (at b 3))))
+          (dy (fmax (f64- (at b 1) py) (f64- py (at b 4))))
+          (dz (f64- (at b 2) pz))
+          (dz2 (f64- pz (at b 5))))
+      (fmax 0.0 (fmax dx (fmax dy (fmax dz dz2))))))
+
+  ;; -------------------- Slab Ray-AABB Intersection --------------------
+  (def- slab-axis ((ro f64) (rd f64) (bmin f64) (bmax f64) (tlo f64) (thi f64)) -> RayInterval
+    (if (f64< (fabs rd) 1.0e-9)
+      (if (or (f64< ro bmin) (f64> ro bmax))
+        (vec nil 0.0 0.0)
+        (vec t tlo thi))
+      (let* ((inv (f64/ 1.0 rd))
+             (t1 (f64* (f64- bmin ro) inv))
+             (t2 (f64* (f64- bmax ro) inv))
+             (nlo (fmax tlo (fmin t1 t2)))
+             (nhi (fmin thi (fmax t1 t2))))
+        (if (f64> nlo nhi)
+          (vec nil 0.0 0.0)
+          (vec t nlo nhi)))))
+
+  (def ray-aabb-interval ((rox f64) (roy f64) (roz f64)
+                          (rdx f64) (rdy f64) (rdz f64)
+                          (b AABB) (t-min f64) (t-max f64)) -> RayInterval
+    (if (or (not (is-finite-f64 rox)) (not (is-finite-f64 roy)) (not (is-finite-f64 roz))
+            (not (is-finite-f64 rdx)) (not (is-finite-f64 rdy)) (not (is-finite-f64 rdz))
+            (not (is-finite-f64 t-min)) (not (is-finite-f64 t-max))
+            (f64> t-min t-max))
+      (vec nil 0.0 0.0)
+      (let ((ix (slab-axis rox rdx (at b 0) (at b 3) t-min t-max)))
+        (if (not (at ix 0))
+          ix
+          (let ((iy (slab-axis roy rdy (at b 1) (at b 4) (at ix 1) (at ix 2))))
+            (if (not (at iy 0))
+              iy
+              (slab-axis roz rdz (at b 2) (at b 5) (at iy 1) (at iy 2))))))))
+
+  ;; -------------------- Enhanced Sphere Tracing Adaptive Over-Relaxation --------------------
+  ;; Keinert et al. (2014): if prev-step > 0 and sd + prev-sd < prev-step,
+  ;; the previous relaxed step overshot an unbounding sphere; roll back cleanly to t0 - prev-step + prev-sd.
+  (def adaptive-march-step ((t0 f64) (sd f64) (prev-sd f64) (prev-step f64)
+                            (omega f64) (min-step f64)) -> RelaxStep
+    (let ((w (fmin 1.8 (fmax 1.0 (safe-f64 omega 1.0))))
+          (ms (fmax 0.001 (safe-f64 min-step 0.02))))
+      (if (and (f64> prev-step 0.0) (f64< (f64+ sd prev-sd) prev-step))
+        (vec (f64+ (f64- t0 prev-step) prev-sd) 0.0 t)
+        (let ((step (fmax ms (f64* sd w))))
+          (vec (f64+ t0 step) sd nil)))))
+
+  ;; -------------------- Deterministic FNV-1a 32-bit Frame Receipts --------------------
+  (def fnv1a-u32-step ((h i64) (b i64)) -> i64
+    (fxand (fx* (fxxor h (fxand b 255)) 16777619) 4294967295))
+
+  (def fnv1a-u32-i64 ((h i64) (v i64)) -> i64
+    (let* ((h1 (fnv1a-u32-step h v))
+           (h2 (fnv1a-u32-step h1 (fxshr v 8)))
+           (h3 (fnv1a-u32-step h2 (fxshr v 16))))
+      (fnv1a-u32-step h3 (fxshr v 24))))
+
+  (def- fnv1a-bytes-loop ((s str) (i i64) (n i64) (h i64)) -> i64
+    (if (fx>= i n)
+      h
+      (fnv1a-bytes-loop s (fx+ i 1) n (fnv1a-u32-step h (byte s i)))))
+
+  (def fnv1a-u32-bytes ((h i64) (buf str)) -> i64
+    (fnv1a-bytes-loop buf 0 (len buf) h))
+
+  (def compute-frame-receipt-u32 ((w i64) (h i64) (prim-count i64)
+                                  (x0 i64) (y0 i64) (x1 i64) (y1 i64)
+                                  (rgba str)) -> i64
+    (let* ((h0 (fnv1a-u32-bytes (fnv-offset-basis) "SDFR1"))
+           (h1 (fnv1a-u32-i64 h0 w))
+           (h2 (fnv1a-u32-i64 h1 h))
+           (h3 (fnv1a-u32-i64 h2 prim-count))
+           (h4 (fnv1a-u32-i64 h3 x0))
+           (h5 (fnv1a-u32-i64 h4 y0))
+           (h6 (fnv1a-u32-i64 h5 x1))
+           (h7 (fnv1a-u32-i64 h6 y1)))
+      (fnv1a-u32-bytes h7 rgba)))
+
+  (def chain-receipt-u32 ((prev-receipt i64) (frame-receipt i64) (tick-seq i64)) -> i64
+    (let* ((h0 (fnv1a-u32-bytes (fnv-offset-basis) "SDFC1"))
+           (h1 (fnv1a-u32-i64 h0 prev-receipt))
+           (h2 (fnv1a-u32-i64 h1 frame-receipt)))
+      (fnv1a-u32-i64 h2 tick-seq))))

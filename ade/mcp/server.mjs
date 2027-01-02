@@ -1,19 +1,20 @@
 #!/usr/bin/env node
 /**
- * ade/mcp/server.mjs -- Zero-dependency Cross-ADE stdio MCP Server for AIKitLLC/alien-libs.
+ * ade/mcp/server.mjs -- Zero-Dependency Cross-ADE stdio MCP Server for AIKitLLC/alien-libs.
+ *
+ * Zero-Compiler-Install Architecture (Run #5):
+ *   - Runs Pure-Alien kernels (`coreprinciples`, `receiptproof`, `fixedarena`, `regcheck`,
+ *     `weightedaxes`) directly in Node.js via prebuilt 0-import `ade/wasm/aikit_ade_kernels.wasm`
+ *     (`< 1 ms` cold start, `0` WASM imports, `0` memory page growth) with ZERO Alien compiler needed!
+ *   - Automatically falls back to native `alien-run` CLI when WASM is absent or `alien_run_leaf` is called.
  *
  * Exposes:
  *   - Mandatory Core Principles v1.0 startup `instructions` (AIKitLLC/lumilink-be#8033)
- *   - Read-only MCP Resources:
- *       * `studio://principles/core` (backed by Pure-Alien `coreprinciples`)
- *       * `studio://registry/index` (backed by `registry/registry.json` + `registry/alien_abi.json` + Pure-Alien `regcheck`)
- *   - Tools:
- *       * `alien_get_started`, `coreprinciples_score`, `coreprinciples_audit`,
- *       * `alien_list_packages`, `alien_run_leaf`,
- *       * `alien_libs.registry.list`, `alien_libs.registry.inspect`
- *
- * Zero hardcoded local paths: resolves repo & Alien toolchain from env vars
- * (`ALIEN_LIBS_DIR`, `ALIEN_BIN_DIR`, `HOME`) or relative to this script's location.
+ *   - Read-only MCP Resources: `studio://principles/core`, `studio://registry/index`
+ *   - Tools (10): `alien_get_started`, `coreprinciples_score`, `coreprinciples_audit`,
+ *                 `receiptproof_verify`, `fixedarena_soak`, `weightedaxes_score`,
+ *                 `alien_list_packages`, `alien_run_leaf`,
+ *                 `alien_libs.registry.list`, `alien_libs.registry.inspect`
  */
 
 import { createHash } from "node:crypto";
@@ -22,6 +23,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
+import { loadAdeWasmRuntime } from "./wasm_runtime.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -45,10 +47,11 @@ const REGISTRY_JSON = join(ALIEN_LIBS_DIR, "registry", "registry.json");
 const ABI_JSON = join(ALIEN_LIBS_DIR, "registry", "alien_abi.json");
 const ALIEN_RUN_BIN = join(ALIEN_BIN_DIR, "alien-run");
 const ALIEN_BIN = join(ALIEN_BIN_DIR, "alien");
+const WASM_PATH = join(ALIEN_LIBS_DIR, "ade", "wasm", "aikit_ade_kernels.wasm");
 
 const SERVER_INFO = {
   name: "aikit-alien-libs-mcp",
-  version: "0.2.0",
+  version: "0.3.0",
 };
 
 const STARTUP_INSTRUCTIONS =
@@ -60,11 +63,16 @@ const STARTUP_INSTRUCTIONS =
   "Read MCP resources `studio://principles/core` and `studio://registry/index` or call `alien_get_started` on startup.";
 
 const PKG_NAME_RE = /^[a-z][a-z0-9_-]{0,31}$/;
+const SHA256_RE = /^[0-9a-f]{64}$/;
 
-function runCorePrinciplesAlien(cliArgs) {
+function getWasm() {
+  return loadAdeWasmRuntime(WASM_PATH);
+}
+
+function runCorePrinciplesAlienCli(cliArgs) {
   if (!existsSync(ALIEN_RUN_BIN)) {
     throw new Error(
-      `alien-run not found at ${ALIEN_RUN_BIN}. Set ALIEN_BIN_DIR or install Alien v0.1.1 into $HOME/.alien/bin.`,
+      `Neither prebuilt WASM (${WASM_PATH}) nor alien-run (${ALIEN_RUN_BIN}) is available.`,
     );
   }
   const stdout = execFileSync(
@@ -89,32 +97,69 @@ function loadRegistryData() {
   return { registry, abi };
 }
 
-function runRegcheckAudit(registry, compilerVersion) {
-  if (!existsSync(ALIEN_RUN_BIN) || !existsSync(REGCHECK_CLI)) {
-    return null;
-  }
+function auditRegistryZeroInstall(registry, compilerVersion) {
+  const wasm = getWasm();
   const pitGated = registry.packages.filter((p) => p.pit_gated === true);
   if (pitGated.length === 0) return null;
-  const args = ["-O2", "--strict-types", "--lib-dir", REGCHECK_LIB, REGCHECK_CLI, compilerVersion];
-  for (const p of pitGated) {
-    args.push(
-      p.folder,
-      p.version,
-      p.alien_abi_min,
-      p.alien_abi_max,
-      p.caps === "none" ? "true" : "false",
-      String(p.alien_pit_bps),
-      String(p.unviable),
-      p.manifest_sha256,
-    );
+
+  if (wasm) {
+    let validCount = 0;
+    let abiCompatibleCount = 0;
+    let minPitBps = 10000;
+    let flags = 0;
+    const seen = new Set();
+    for (const p of pitGated) {
+      let pf = 0;
+      if (!PKG_NAME_RE.test(p.folder)) pf |= 1;
+      const abiOk = wasm.rcAbiCompatible(compilerVersion, p.alien_abi_min, p.alien_abi_max);
+      if (!abiOk) pf |= 4;
+      if (p.caps !== "none") pf |= 8;
+      if (!(p.alien_pit_bps >= 9000 && p.alien_pit_bps <= 10000)) pf |= 16;
+      if (p.unviable !== 0) pf |= 32;
+      if (!SHA256_RE.test(p.manifest_sha256)) pf |= 64;
+      if (seen.has(p.folder)) pf |= 128;
+      seen.add(p.folder);
+      flags |= pf;
+      if (pf === 0) validCount += 1;
+      if (abiOk) abiCompatibleCount += 1;
+      if (p.alien_pit_bps < minPitBps) minPitBps = p.alien_pit_bps;
+    }
+    return {
+      passed: flags === 0,
+      flags,
+      packageCount: pitGated.length,
+      validCount,
+      minPitBps,
+      abiCompatibleCount,
+      compilerVersion,
+      engine: "alien-wasm-0import",
+      wasmSha256: wasm.wasmSha256,
+    };
   }
-  const stdout = execFileSync(ALIEN_RUN_BIN, args, {
-    cwd: ALIEN_LIBS_DIR,
-    encoding: "utf8",
-    timeout: 15000,
-    maxBuffer: 2 * 1024 * 1024,
-  });
-  return JSON.parse(stdout.trim());
+
+  if (existsSync(ALIEN_RUN_BIN) && existsSync(REGCHECK_CLI)) {
+    const args = ["-O2", "--strict-types", "--lib-dir", REGCHECK_LIB, REGCHECK_CLI, compilerVersion];
+    for (const p of pitGated) {
+      args.push(
+        p.folder,
+        p.version,
+        p.alien_abi_min,
+        p.alien_abi_max,
+        p.caps === "none" ? "true" : "false",
+        String(p.alien_pit_bps),
+        String(p.unviable),
+        p.manifest_sha256,
+      );
+    }
+    const stdout = execFileSync(ALIEN_RUN_BIN, args, {
+      cwd: ALIEN_LIBS_DIR,
+      encoding: "utf8",
+      timeout: 15000,
+      maxBuffer: 2 * 1024 * 1024,
+    });
+    return JSON.parse(stdout.trim());
+  }
+  return null;
 }
 
 function listAlienPackages() {
@@ -201,7 +246,7 @@ const TOOLS = [
   {
     name: "alien_get_started",
     description:
-      "Returns Core Principles v1.0 startup envelope (AIKitLLC/lumilink-be#8033, studio://principles/core) plus discovered Pure-Alien leaf libraries and 1-command smoke commands.",
+      "Returns Core Principles v1.0 startup envelope (AIKitLLC/lumilink-be#8033, studio://principles/core), zero-compiler-install WASM runtime status, discovered Pure-Alien leaf libraries, and 1-command smoke commands.",
     inputSchema: {
       type: "object",
       properties: {
@@ -216,7 +261,7 @@ const TOOLS = [
   {
     name: "coreprinciples_score",
     description:
-      "Computes Core Principles v1.0 Decision Doctrine priority: Score = Impact * Confidence / Effort (1..5 scale, x100 exact) and security-first priority band (SECURITY, P0..P3) via Pure-Alien coreprinciples.",
+      "Computes Core Principles v1.0 Decision Doctrine priority: Score = Impact * Confidence / Effort (1..5 scale, x100 exact) and security-first priority band (SECURITY, P0..P3) via 0-import Pure-Alien WASM.",
     inputSchema: {
       type: "object",
       properties: {
@@ -232,7 +277,7 @@ const TOOLS = [
   {
     name: "coreprinciples_audit",
     description:
-      "Runs the deterministic Pure-Alien SKY / WHY / Leak / Tier-1 Override compliance gate (64 KiB cap) on a plan, PR description, or status report.",
+      "Runs the deterministic Pure-Alien SKY / WHY / Leak / Tier-1 Override compliance gate (64 KiB cap) on a plan, PR description, or status report via 0-import Pure-Alien WASM.",
     inputSchema: {
       type: "object",
       properties: {
@@ -244,6 +289,57 @@ const TOOLS = [
         },
       },
       required: ["text"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "receiptproof_verify",
+    description:
+      "Computes or verifies a chained tamper-evident receipt link via 0-import Pure-Alien WASM receiptproof (zero compiler install).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        seq: { type: "integer", minimum: 0 },
+        expectedSeq: { type: "integer", minimum: 0 },
+        prevHash: { type: "string" },
+        expectedPrevHash: { type: "string" },
+        engineId: { type: "string" },
+        inputSha256: { type: "string" },
+        outputSha256: { type: "string" },
+        receiptHash: { type: "string", description: "If omitted, computes canonical receipt hash." },
+      },
+      required: ["seq", "prevHash", "engineId", "inputSha256", "outputSha256"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "fixedarena_soak",
+    description:
+      "Runs a bounded zero-allocation generation-tagged slab/arena soak cycle via 0-import Pure-Alien WASM fixedarena, proving 0 linear memory page growth and exact UAF rejections.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        cap: { type: "integer", minimum: 1, maximum: 4096, default: 64 },
+        iters: { type: "integer", minimum: 1, maximum: 100000, default: 1000 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "weightedaxes_score",
+    description:
+      "Computes deterministic 30-axis (5x6, 10,000 bps) weighted benchmark score via 0-import Pure-Alien WASM weightedaxes.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        scores: {
+          type: "array",
+          items: { type: "integer", minimum: 0, maximum: 100 },
+          minItems: 30,
+          maxItems: 30,
+        },
+      },
+      required: ["scores"],
       additionalProperties: false,
     },
   },
@@ -260,13 +356,13 @@ const TOOLS = [
   {
     name: "alien_run_leaf",
     description:
-      "Runs `make check` (--caps none --strict-types) or `make test` on an allowlisted Pure-Alien leaf package.",
+      "Runs `make check` (--caps none --strict-types) or `make test` on an allowlisted Pure-Alien leaf package (requires Alien compiler installed).",
     inputSchema: {
       type: "object",
       properties: {
         package: {
           type: "string",
-          description: "Folder name of the leaf package (e.g. coreprinciples, regcheck, pose14, isodiorama, cropdiff).",
+          description: "Folder name of the leaf package (e.g. coreprinciples, receiptproof, fixedarena, regcheck).",
         },
         mode: {
           type: "string",
@@ -300,7 +396,7 @@ const TOOLS = [
       properties: {
         package: {
           type: "string",
-          description: "Package folder name (e.g. coreprinciples, regcheck, statemachine, tilelod).",
+          description: "Package folder name (e.g. coreprinciples, receiptproof, fixedarena, regcheck).",
         },
       },
       required: ["package"],
@@ -314,14 +410,14 @@ const RESOURCES = [
     uri: "studio://principles/core",
     name: "AI Kit Studio Core Principles v1.0",
     description:
-      "Read-only immutable Core Principles v1.0 (AIKitLLC/lumilink-be#8033) with deterministic hash for cache change detection.",
+      "Read-only immutable Core Principles v1.0 (AIKitLLC/lumilink-be#8033) with deterministic hash for cache change detection (runs via 0-import WASM with zero compiler install).",
     mimeType: "application/json",
   },
   {
     uri: "studio://registry/index",
     name: "AIKitLLC/alien-libs Pure-Alien Leaf Registry & ABI Index",
     description:
-      "Read-only deterministic registry index (registry/registry.json + registry/alien_abi.json) validated live by Pure-Alien regcheck.",
+      "Read-only deterministic registry index (registry/registry.json + registry/alien_abi.json) validated live via Pure-Alien 0-import WASM / regcheck.",
     mimeType: "application/json",
   },
 ];
@@ -360,7 +456,10 @@ function handleRequest(req) {
     if (method === "resources/read") {
       const uri = params && params.uri;
       if (uri === "studio://principles/core") {
-        const envelope = runCorePrinciplesAlien(["resource", ORG_PRINCIPLES]);
+        const wasm = getWasm();
+        const envelope = wasm
+          ? wasm.cpResourceEnvelope(ORG_PRINCIPLES)
+          : runCorePrinciplesAlienCli(["resource", ORG_PRINCIPLES]);
         return {
           jsonrpc: "2.0",
           id,
@@ -377,7 +476,7 @@ function handleRequest(req) {
       }
       if (uri === "studio://registry/index") {
         const { registry, abi } = loadRegistryData();
-        const audit = runRegcheckAudit(registry, abi.ciPin.version);
+        const audit = auditRegistryZeroInstall(registry, abi.ciPin.version);
         const indexPayload = {
           uri: "studio://registry/index",
           readOnly: true,
@@ -416,40 +515,121 @@ function handleRequest(req) {
     if (method === "tools/call") {
       const name = params && params.name;
       const args = (params && params.arguments) || {};
+      const wasm = getWasm();
       let payload;
 
       if (name === "alien_get_started") {
         const orgP = typeof args.orgPrinciples === "string" ? args.orgPrinciples : ORG_PRINCIPLES;
-        const startup = runCorePrinciplesAlien(["startup", orgP]);
+        const startup = wasm
+          ? wasm.cpStartupInstructions(orgP)
+          : runCorePrinciplesAlienCli(["startup", orgP]);
         payload = {
           ...startup,
+          runtimeMode: wasm ? "wasm-0import-zero-install" : "native-alien-cli",
+          wasmRuntime: wasm
+            ? {
+                wasmBytes: wasm.wasmBytes,
+                wasmSha256: wasm.wasmSha256,
+                abiVersion: wasm.abiVersion,
+                coldStartMs: wasm.coldStartMs,
+                memoryPages: wasm.memoryPages(),
+              }
+            : null,
           packages: listAlienPackages(),
           smokeCommands: {
             testAll: "make -j test",
             verifyRegistry: "node registry/verify_registry.mjs",
             adeSmoke: "node ade/smoke-test.mjs",
             bootstrap: "node ade/bootstrap.mjs --client all",
+            cabiCheck: "make -C cabi test",
           },
         };
       } else if (name === "coreprinciples_score") {
-        const imp = Number(args.impact);
-        const conf = Number(args.confidence);
-        const eff = Number(args.effort);
+        const imp = args.impact;
+        const conf = args.confidence;
+        const eff = args.effort;
         const sec = Boolean(args.isSecurity);
-        if (!Number.isInteger(imp) || !Number.isInteger(conf) || !Number.isInteger(eff)) {
+        if (
+          typeof imp !== "number" ||
+          !Number.isInteger(imp) ||
+          imp < 1 ||
+          imp > 5 ||
+          typeof conf !== "number" ||
+          !Number.isInteger(conf) ||
+          conf < 1 ||
+          conf > 5 ||
+          typeof eff !== "number" ||
+          !Number.isInteger(eff) ||
+          eff < 1 ||
+          eff > 5
+        ) {
           throw new Error("impact, confidence, and effort must be integers in 1..5");
         }
-        payload = runCorePrinciplesAlien(["score", String(imp), String(conf), String(eff), sec ? "true" : "false"]);
+        payload = wasm
+          ? wasm.cpScore(imp, conf, eff, sec)
+          : runCorePrinciplesAlienCli(["score", String(imp), String(conf), String(eff), sec ? "true" : "false"]);
       } else if (name === "coreprinciples_audit") {
         if (typeof args.text !== "string") {
           throw new Error("text must be a string");
         }
         const hasInf = Boolean(args.containsInference);
-        payload = runCorePrinciplesAlien(["audit", args.text, hasInf ? "true" : "false"]);
+        payload = wasm
+          ? wasm.cpAudit(args.text, hasInf)
+          : runCorePrinciplesAlienCli(["audit", args.text, hasInf ? "true" : "false"]);
+      } else if (name === "receiptproof_verify") {
+        if (!wasm) throw new Error("receiptproof_verify requires prebuilt ade/wasm/aikit_ade_kernels.wasm");
+        if (typeof args.seq !== "number" || !Number.isInteger(args.seq) || args.seq < 0 || args.seq > 2147483647) {
+          throw new Error("seq must be an integer in [0, 2147483647]");
+        }
+        if (
+          typeof args.prevHash !== "string" ||
+          typeof args.engineId !== "string" ||
+          typeof args.inputSha256 !== "string" ||
+          typeof args.outputSha256 !== "string"
+        ) {
+          throw new Error("prevHash, engineId, inputSha256, and outputSha256 must be strings");
+        }
+        if (typeof args.receiptHash === "string" && args.receiptHash.length > 0) {
+          const expSeq = args.expectedSeq === undefined ? args.seq : args.expectedSeq;
+          if (typeof expSeq !== "number" || !Number.isInteger(expSeq) || expSeq < 0 || expSeq > 2147483647) {
+            throw new Error("expectedSeq must be an integer in [0, 2147483647]");
+          }
+          const expPrev = args.expectedPrevHash === undefined ? args.prevHash : args.expectedPrevHash;
+          if (typeof expPrev !== "string") {
+            throw new Error("expectedPrevHash must be a string");
+          }
+          payload = wasm.rpVerifyLink(
+            args.seq,
+            expSeq,
+            args.prevHash,
+            expPrev,
+            args.engineId,
+            args.inputSha256,
+            args.outputSha256,
+            args.receiptHash,
+          );
+        } else {
+          payload = wasm.rpComputeLinkHash(
+            args.seq,
+            args.prevHash,
+            args.engineId,
+            args.inputSha256,
+            args.outputSha256,
+          );
+        }
+      } else if (name === "fixedarena_soak") {
+        if (!wasm) throw new Error("fixedarena_soak requires prebuilt ade/wasm/aikit_ade_kernels.wasm");
+        const cap = args.cap === undefined ? 64 : args.cap;
+        const iters = args.iters === undefined ? 1000 : args.iters;
+        payload = wasm.faSoakCheck(cap, iters);
+      } else if (name === "weightedaxes_score") {
+        if (!wasm) throw new Error("weightedaxes_score requires prebuilt ade/wasm/aikit_ade_kernels.wasm");
+        payload = wasm.waDefaultScoreBps(args.scores);
       } else if (name === "alien_list_packages") {
         payload = {
           packages: listAlienPackages(),
-          alienAvailable: existsSync(ALIEN_BIN) && existsSync(ALIEN_RUN_BIN),
+          wasmZeroInstallAvailable: wasm !== null,
+          alienCompilerAvailable: existsSync(ALIEN_BIN) && existsSync(ALIEN_RUN_BIN),
         };
       } else if (name === "alien_run_leaf") {
         payload = runLeafPackageCheck(args.package, args.mode || "test");

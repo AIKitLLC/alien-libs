@@ -32,8 +32,11 @@ jobs:
           cp -a "$WORK/alien" "$HOME/.alien"
           "$HOME/.alien/bin/alien" --version
 
+      - name: Verify C-ABI Export Contract (C99 strict)
+        run: make -C cabi test && make -C cabi clean
+
       - name: Verify Pure-Alien Registry & ABI Compatibility (zero Python)
         run: node registry/verify_registry.mjs
 
-      - name: Run Cross-ADE MCP & Skills Smoke Test
+      - name: Run Cross-ADE MCP & Skills Smoke Test (incl. Zero-Compiler WASM)
         run: node ade/smoke-test.mjs

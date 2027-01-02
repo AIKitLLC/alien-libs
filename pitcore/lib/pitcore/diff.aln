@@ -1,0 +1,827 @@
+;;; lib/pitcore/diff.aln -- Unified diff parser, zero-dep JSON scanner/escaper, baseline/history/coverage JSON, and report diff.
+;;; Strictly --caps none --strict-types (zero stdlib or external package imports).
+
+(module pitcore.diff
+  (import pitcore.types :as ty)
+  (export
+    pit-parse-unified-diff pit-parse-baseline-json json-quote fmt-bps
+    md-clean-cell push-json-quoted push-str-i64 pit-mutant-cache-key
+    pit-parse-history-json pit-history-lookup pit-history-to-json pit-parse-coverage-json
+    pit-coverage-to-json pit-select-tests-for-mutant pit-coverage-summary str-arr-json
+    pit-history-prune pit-diff-reports-json)
+
+  ;; Requires exact match OR `/` path boundary (`bar_foo.aln` NEVER matches `foo.aln`!).
+  (def- path-matches-suffix? ((p str) (sfx str)) -> bool
+    (let ((pn (len p))
+          (sn (len sfx)))
+      (cond
+        ((fx= sn 0) t)
+        ((fx< pn sn) nil)
+        ((or (fx= pn sn)
+             (fx= (byte sfx 0) 47)
+             (fx= (byte p (fx- pn (fx+ sn 1))) 47))
+         (ty/bytes-match-at? p (fx- pn sn) sfx 0 sn))
+        (t nil))))
+
+  ;; Parses an unsigned decimal integer bounded to Alien signed 61-bit fixnum MAX
+  ;; (1152921504606846975); returns (-1 . i) on overflow.
+  (def- diff-parse-uint ((s str) (i i64) (en i64) (acc i64) (seen bool)) -> (pair i64 i64)
+    (if (fx>= i en)
+      (cons (if seen acc -1) i)
+      (let ((c (byte s i)))
+        (if (and (fx>= c 48) (fx<= c 57))
+          (let ((d (fx- c 48)))
+            (if (or (fx> acc 115292150460684697)
+                    (and (fx= acc 115292150460684697) (fx> d 5)))
+              (cons -1 i)
+              (diff-parse-uint s (fx+ i 1) en (fx+ (fx* acc 10) d) t)))
+          (cons (if seen acc -1) i)))))
+
+  ;; Unescapes optional git double-quoted path `"b/my dir/a.aln"` -> `b/my dir/a.aln`.
+  (def- unescape-git-quoted-loop ((s str) (i i64) (en i64) (sb !strbuf)) -> str
+    (if (fx>= i en)
+      (strbuf-to-str sb)
+      (let ((c (byte s i)))
+        (if (and (fx= c 92) (fx< (fx+ i 1) en))
+          (let* ((c2 (byte s (fx+ i 1)))
+                 (out-b (cond
+                          ((fx= c2 110) 10)
+                          ((fx= c2 116) 9)
+                          ((fx= c2 114) 13)
+                          (t c2))))
+            (unescape-git-quoted-loop s (fx+ i 2) en (strbuf-push-byte! sb out-b)))
+          (unescape-git-quoted-loop s (fx+ i 1) en (strbuf-push-byte! sb c))))))
+
+  (def- diff-unquote-path ((p str)) -> str
+    (let ((n (len p)))
+      (if (and (fx>= n 2) (fx= (byte p 0) 34) (fx= (byte p (fx- n 1)) 34))
+        (let (((sb !strbuf) (strbuf-new n)))
+          (unescape-git-quoted-loop p 1 (fx- n 1) sb))
+        p)))
+
+  (def- diff-strip-prefix ((p str)) -> str
+    (let ((n (len p)))
+      (cond
+        ((and (fx>= n 2) (fx= (byte p 0) 98) (fx= (byte p 1) 47)) (sub p 2 n))
+        ((and (fx>= n 2) (fx= (byte p 0) 97) (fx= (byte p 1) 47)) (sub p 2 n))
+        (t p))))
+
+  (def- diff-strip-tab ((s str)) -> str
+    (let ((tpos (ty/find-byte-in s 9 0 (len s))))
+      (if (fx= tpos -1) s (sub s 0 tpos))))
+
+  ;; Parses `start[,count]` after `-` or `+`, returning `(start . count)` (count defaults to 1).
+  (def- diff-parse-range ((line str) (pos i64) (n i64)) -> (pair i64 i64)
+    (let* ((sp (diff-parse-uint line pos n 0 nil))
+           (st (car sp))
+           (after (cdr sp)))
+      (cond
+        ((fx= st -1) (cons -1 0))
+        ((and (fx< after n) (fx= (byte line after) 44))
+         (cons st (car (diff-parse-uint line (fx+ after 1) n 0 nil))))
+        (t (cons st 1)))))
+
+  ;; Counts leading `@` characters in a hunk header (`@@` -> 2, `@@@` -> 3).
+  (def- count-leading-at ((s str) (i i64) (n i64)) -> i64
+    (if (and (fx< i n) (fx= (byte s i) 64))
+      (count-leading-at s (fx+ i 1) n)
+      i))
+
+  ;; Parses `@@ -a[,b] +c[,d] @@` or `@@@ -a[,b] -e[,f] +c[,d] @@@` directly on `s[st..en)` (zero-alloc).
+  ;; Returns `(vec file_match new_start old_rem new_rem comb_cols)`.
+  (def- diff-parse-hunk-header ((s str) (st i64) (en i64) (file-match bool)) -> (tuple bool i64 i64 i64 i64)
+    (let ((ats-end (count-leading-at s st en)))
+      (if (or (fx= ats-end en) (not (fx= (byte s ats-end) 32)))
+        (vec file-match 0 0 0 1)
+        (let ((comb-cols (fx- (fx- ats-end st) 1))
+              (plus-pos (ty/find-byte-in s 43 ats-end en)))
+          (if (fx= plus-pos -1)
+            (vec file-match 0 0 0 1)
+            (let* ((new-r (diff-parse-range s (fx+ plus-pos 1) en))
+                   (minus-pos (ty/find-byte-in s 45 ats-end plus-pos))
+                   (old-rem (if (and (fx= comb-cols 1) (not (fx= minus-pos -1)))
+                              (cdr (diff-parse-range s (fx+ minus-pos 1) en))
+                              0)))
+              (vec file-match (car new-r) old-rem (cdr new-r) comb-cols)))))))
+
+  ;; Classifies prefix of a combined-diff hunk line (first `cols` bytes of `s[st..clean-en)`):
+  ;; 1 = contains '+' (added in merge), 2 = all spaces (context), 3 = deleted/other.
+  (def- comb-prefix-kind ((s str) (st i64) (k i64) (cols i64) (clean-en i64) (all-sp bool)) -> i64
+    (cond
+      ((fx>= k cols) (if all-sp 2 3))
+      ((fx>= (fx+ st k) clean-en) (if all-sp 2 3))
+      (t
+       (let ((c (byte s (fx+ st k))))
+         (cond
+           ((fx= c 43) 1)
+           ((fx= c 32) (comb-prefix-kind s st (fx+ k 1) cols clean-en all-sp))
+           ((fx= c 45) (comb-prefix-kind s st (fx+ k 1) cols clean-en nil))
+           (t 0))))))
+
+  (def- parse-diff-header-state ((s str) (i i64) (clean-en i64) (target-sfx str)
+                                 (file-match bool)) -> (tuple bool i64 i64 i64 i64)
+    (cond
+      ;; Hunk header `@@ ... @@` or combined merge hunk `@@@ ... @@@` (hottest header path)
+      ((ty/str-starts-at? s i clean-en "@@")
+       (diff-parse-hunk-header s i clean-en file-match))
+      ;; New file diff header resets hunk state
+      ((ty/str-starts-at? s i clean-en "diff --git ")
+       (vec nil 0 0 0 1))
+      ;; Target new-file header: `+++ b/path/to/file.aln` or `+++ "b/my dir/a.aln"`
+      ((ty/str-starts-at? s i clean-en "+++ ")
+       (let* ((raw-p (ty/trim-str (diff-strip-tab (sub s (fx+ i 4) clean-en))))
+              (unq (diff-unquote-path raw-p))
+              (p (diff-strip-prefix unq))
+              (matched (and (not (equal raw-p "/dev/null"))
+                            (path-matches-suffix? p target-sfx))))
+         (vec matched 0 0 0 1)))
+      (t
+       (vec file-match 0 0 0 1))))
+
+  (def- parse-diff-loop ((s str) (i i64) (n i64) (target-sfx str)
+                         (file-match bool) (new-ln i64)
+                         (old-rem i64) (new-rem i64) (comb-cols i64)
+                         (acc (pvec i64))) -> (pvec i64)
+    (if (fx= i n)
+      acc
+      (let* ((nl (ty/find-byte-in s 10 i n))
+             (en (if (fx= nl -1) n nl))
+             (clean-en (if (and (not (fx= en i)) (fx= (byte s (fx- en 1)) 13)) (fx- en 1) en))
+             (next-i (if (fx= nl -1) n (fx+ nl 1)))
+             (ln-len (fx- clean-en i)))
+        (if (or (fx> old-rem 0) (fx> new-rem 0))
+          (cond
+            ((fx= comb-cols 1)
+             ;; Standard 2-way unified diff hunk body (zero line substring allocation)
+             (cond
+               ;; Added line `+...` (including `+++ `!) while new_rem > 0
+               ((and (fx> new-rem 0) (not (fx= ln-len 0)) (fx= (byte s i) 43))
+                (let ((acc2 (if (and (fx> new-ln 0) file-match)
+                              (pvec-push acc new-ln)
+                              acc)))
+                  (parse-diff-loop s next-i n target-sfx file-match
+                                   (fx+ new-ln 1) old-rem (fx- new-rem 1) 1 acc2)))
+               ;; Deleted line `-...` (including `--- `!) while old_rem > 0
+               ((and (fx> old-rem 0) (not (fx= ln-len 0)) (fx= (byte s i) 45))
+                (parse-diff-loop s next-i n target-sfx file-match
+                                 new-ln (fx- old-rem 1) new-rem 1 acc))
+               ;; Context line ` ...` or empty line
+               ((or (fx= ln-len 0) (fx= (byte s i) 32))
+                (parse-diff-loop s next-i n target-sfx file-match
+                                 (fx+ new-ln 1) (ty/clamp-nonneg (fx- old-rem 1))
+                                 (ty/clamp-nonneg (fx- new-rem 1)) 1 acc))
+               ;; `\ No newline at end of file`
+               ((and (not (fx= ln-len 0)) (fx= (byte s i) 92))
+                (parse-diff-loop s next-i n target-sfx file-match new-ln old-rem new-rem 1 acc))
+               ;; Non-hunk line (e.g. `diff --git ` or `@@ ` after short hunk): parse as header
+               (t
+                (let ((st (parse-diff-header-state s i clean-en target-sfx file-match)))
+                  (parse-diff-loop s next-i n target-sfx (at st 0) (at st 1) (at st 2) (at st 3) (at st 4) acc)))))
+            ;; Combined merge diff (`@@@ ... @@@`) hunk body (`old-rem == 0`, so `new-rem > 0`)
+            ((and (not (fx= ln-len 0)) (fx= (byte s i) 92))
+             (parse-diff-loop s next-i n target-sfx file-match new-ln 0 new-rem comb-cols acc))
+            (t
+             (let ((ck (comb-prefix-kind s i 0 comb-cols clean-en t)))
+               (cond
+                 ((fx= ck 1)
+                  (let ((acc2 (if (and (fx> new-ln 0) file-match)
+                                (pvec-push acc new-ln)
+                                acc)))
+                    (parse-diff-loop s next-i n target-sfx file-match
+                                     (fx+ new-ln 1) 0 (fx- new-rem 1) comb-cols acc2)))
+                 ((fx= ck 2)
+                  (parse-diff-loop s next-i n target-sfx file-match
+                                   (fx+ new-ln 1) 0 (fx- new-rem 1) comb-cols acc))
+                 ((fx= ck 3)
+                  (parse-diff-loop s next-i n target-sfx file-match
+                                   new-ln 0 new-rem comb-cols acc))
+                 (t
+                  (let ((st (parse-diff-header-state s i clean-en target-sfx file-match)))
+                    (parse-diff-loop s next-i n target-sfx (at st 0) (at st 1) (at st 2) (at st 3) (at st 4) acc)))))))
+          ;; Outside active hunk: parse diff/file/hunk headers
+          (let ((st (parse-diff-header-state s i clean-en target-sfx file-match)))
+            (parse-diff-loop s next-i n target-sfx (at st 0) (at st 1) (at st 2) (at st 3) (at st 4) acc))))))
+
+  ;; Parses a Unified Diff (standard `git diff`, `-U0`, or combined merge `@@@`) and returns
+  ;; sorted, deduplicated 1-based line numbers added/modified in `target-suffix` (or all files when "").
+  (def pit-parse-unified-diff ((diff-text str) (target-suffix str)) -> (pvec i64)
+    (let* ((init-match (fx= (len target-suffix) 0))
+           (raw (parse-diff-loop diff-text 0 (len diff-text) target-suffix init-match 0 0 0 1 (pvec-empty))))
+      (ty/sort-dedup-i64 raw)))
+
+  ;; Zero-dep top-level JSON extractor for PitBaseline (`score_bps`/`mutation_score_pct`, `survived`, `suppressed`).
+  (def- skip-json-ws ((s str) (i i64) (n i64)) -> i64
+    (if (and (fx< i n) (ty/ws-byte? (byte s i)))
+      (skip-json-ws s (fx+ i 1) n)
+      i))
+
+  (def- skip-json-str ((s str) (i i64) (n i64)) -> i64
+    (if (fx= i n)
+      n
+      (let ((c (byte s i)))
+        (cond
+          ((fx= c 92) (if (fx< (fx+ i 1) n) (skip-json-str s (fx+ i 2) n) n))
+          ((fx= c 34) (fx+ i 1))
+          (t (skip-json-str s (fx+ i 1) n))))))
+
+  ;; Scans a JSON object (`s[0] == '{'`) at brace depth 1 for top-level `"key": <val>`,
+  ;; returning start index of `<val>` (>= 5) or 0 (index of `'{'`) if not found.
+  (def- find-json-top-key-loop ((s str) (n i64) (key str) (i i64) (depth i64)) -> i64
+    (if (fx= i n)
+      0
+      (let ((c (byte s i)))
+        (cond
+          ((fx= c 34)
+           (let* ((en (skip-json-str s (fx+ i 1) n))
+                  (klen (len key)))
+             (if (and (fx= depth 1)
+                      (fx= (fx- en i) (fx+ klen 2))
+                      (fx= (byte s (fx- en 1)) 34)
+                      (ty/bytes-match-at? s (fx+ i 1) key 0 klen))
+               (let ((col (skip-json-ws s en n)))
+                 (if (and (fx< col n) (fx= (byte s col) 58))
+                   (skip-json-ws s (fx+ col 1) n)
+                   (find-json-top-key-loop s n key en depth)))
+               (find-json-top-key-loop s n key en depth))))
+          ((or (fx= c 123) (fx= c 91))
+           (find-json-top-key-loop s n key (fx+ i 1) (fx+ depth 1)))
+          ((or (fx= c 125) (fx= c 93))
+           (find-json-top-key-loop s n key (fx+ i 1) (fx- depth 1)))
+          (t (find-json-top-key-loop s n key (fx+ i 1) depth))))))
+
+  ;; Parses a decimal percentage like `75.00`, `100`, `85.5` into basis points `7500`, `10000`, `8550` (or -1).
+  ;; Callers guarantee `s[n - 1] == '}'`, so `after < n` and digit lookahead is always in-bounds.
+  (def- parse-pct-to-bps ((s str) (pos i64) (n i64)) -> i64
+    (let* ((wp (diff-parse-uint s pos n 0 nil))
+           (whole (car wp))
+           (after (cdr wp)))
+      (cond
+        ((fx> whole 100) -1)
+        ((fx= (byte s after) 46)
+         (let ((b1 (byte s (fx+ after 1))))
+           (if (not (ty/digit-byte? b1))
+             -1
+             (let* ((d1 (fx- b1 48))
+                    (b2 (byte s (fx+ after 2)))
+                    (d2 (if (ty/digit-byte? b2) (fx- b2 48) 0)))
+               (fx+ (fx* whole 100) (fx+ (fx* d1 10) d2))))))
+        (t (fx* whole 100)))))
+
+  (def pit-parse-baseline-json ((js str)) -> ty/PitBaseline
+    (let* ((tr (ty/trim-str js))
+           (n (len tr)))
+      (if (or (fx= n 0) (not (fx= (byte tr 0) 123)) (not (fx= (byte tr (fx- n 1)) 125)))
+        (ty/make-pitbaseline nil 0 0 0)
+        (let* ((bps-pos (find-json-top-key-loop tr n "score_bps" 0 0))
+               (pct-pos (find-json-top-key-loop tr n "mutation_score_pct" 0 0))
+               (surv-pos (find-json-top-key-loop tr n "survived" 0 0))
+               (sup-pos (find-json-top-key-loop tr n "suppressed" 0 0))
+               (bps (cond
+                      ((not (fx= bps-pos 0)) (car (diff-parse-uint tr bps-pos n 0 nil)))
+                      ((not (fx= pct-pos 0)) (parse-pct-to-bps tr pct-pos n))
+                      (t -1)))
+               (surv (car (diff-parse-uint tr surv-pos n 0 nil)))
+               (sup (if (not (fx= sup-pos 0)) (car (diff-parse-uint tr sup-pos n 0 nil)) 0)))
+          (if (and (fx>= bps 0) (fx<= bps 10000) (fx>= surv 0) (fx>= sup 0))
+            (ty/make-pitbaseline t bps surv sup)
+            (ty/make-pitbaseline nil 0 0 0))))))
+
+  (def- push-u00xx ((sb !strbuf) (c i64)) -> !strbuf
+    (let* (((sb1 !strbuf) (strbuf-push-str! sb "\\u00"))
+           ((sb2 !strbuf) (strbuf-push-byte! sb1 (ty/hex-digit-byte (fxand (fxshr c 4) 15)))))
+      (strbuf-push-byte! sb2 (ty/hex-digit-byte (fxand c 15)))))
+
+  (def- utf8-cont? ((b i64)) -> bool
+    (and (fx>= b 128) (fx<= b 191)))
+
+  ;; Validates UTF-8 sequence length starting at `i` (0 if invalid/truncated).
+  (def- valid-utf8-seq-len ((s str) (i i64) (n i64)) -> i64
+    (let ((c0 (byte s i)))
+      (cond
+        ((and (fx>= c0 194) (fx<= c0 223) (fx< (fx+ i 1) n)
+              (utf8-cont? (byte s (fx+ i 1))))
+         2)
+        ((and (fx>= c0 224) (fx<= c0 239) (fx< (fx+ i 2) n)
+              (utf8-cont? (byte s (fx+ i 1))) (utf8-cont? (byte s (fx+ i 2)))
+              (not (and (fx= c0 224) (fx< (byte s (fx+ i 1)) 160)))
+              (not (and (fx= c0 237) (fx>= (byte s (fx+ i 1)) 160))))
+         3)
+        ((and (fx>= c0 240) (fx<= c0 244) (fx< (fx+ i 3) n)
+              (utf8-cont? (byte s (fx+ i 1))) (utf8-cont? (byte s (fx+ i 2)))
+              (utf8-cont? (byte s (fx+ i 3)))
+              (not (and (fx= c0 240) (fx< (byte s (fx+ i 1)) 144)))
+              (not (and (fx= c0 244) (fx>= (byte s (fx+ i 1)) 144))))
+         4)
+        (t 0))))
+
+  ;; Escapes a string strictly for RFC 8259 JSON & valid UTF-8 output (all control chars < 32
+  ;; and invalid high bytes >= 128 emit `\u00XX`; valid UTF-8 sequences pass through intact).
+  (def- push-json-esc-loop ((sb !strbuf) (s str) (i i64) (n i64)) -> !strbuf
+    (if (fx= i n)
+      sb
+      (let ((c (byte s i)))
+        (cond
+          ((fx= c 34) (push-json-esc-loop (strbuf-push-str! sb "\\\"") s (fx+ i 1) n))
+          ((fx= c 92) (push-json-esc-loop (strbuf-push-str! sb "\\\\") s (fx+ i 1) n))
+          ((fx= c 8) (push-json-esc-loop (strbuf-push-str! sb "\\b") s (fx+ i 1) n))
+          ((fx= c 9) (push-json-esc-loop (strbuf-push-str! sb "\\t") s (fx+ i 1) n))
+          ((fx= c 10) (push-json-esc-loop (strbuf-push-str! sb "\\n") s (fx+ i 1) n))
+          ((fx= c 12) (push-json-esc-loop (strbuf-push-str! sb "\\f") s (fx+ i 1) n))
+          ((fx= c 13) (push-json-esc-loop (strbuf-push-str! sb "\\r") s (fx+ i 1) n))
+          ((fx< c 32) (push-json-esc-loop (push-u00xx sb c) s (fx+ i 1) n))
+          ((fx< c 128) (push-json-esc-loop (strbuf-push-byte! sb c) s (fx+ i 1) n))
+          (t
+           (let ((ulen (valid-utf8-seq-len s i n)))
+             (if (fx> ulen 0)
+               (push-json-esc-loop (strbuf-push-slice! sb s i (fx+ i ulen)) s (fx+ i ulen) n)
+               (push-json-esc-loop (push-u00xx sb c) s (fx+ i 1) n))))))))
+
+  (def json-quote ((s str)) -> str
+    (let* (((sb0 !strbuf) (strbuf-new 64))
+           ((sb1 !strbuf) (strbuf-push-byte! sb0 34))
+           ((sb2 !strbuf) (push-json-esc-loop sb1 s 0 (len s)))
+           ((sb3 !strbuf) (strbuf-push-byte! sb2 34)))
+      (strbuf-to-str sb3)))
+
+  (def fmt-bps ((bps i64)) -> str
+    (let* ((whole (fx/ bps 100))
+           (frac (fxmod bps 100))
+           (fstr (if (fx< frac 10) (cat "0" (number-to-string frac)) (number-to-string frac))))
+      (cat (number-to-string whole) "." fstr)))
+
+  ;; Sanitizes text for Markdown inline-code table cells: collapses newlines/CR/tabs to single
+  ;; spaces, escapes `|`, replaces `` ` `` with `'`, and caps length at 160 bytes.
+  (def- md-clean-cell-loop ((s str) (i i64) (n i64) (prev-sp bool) (out-len i64) (sb !strbuf)) -> str
+    (cond
+      ((fx>= i n) (strbuf-to-str sb))
+      ((fx>= out-len 157) (strbuf-to-str (strbuf-push-str! sb "...")))
+      (t
+       (let ((c (byte s i)))
+         (cond
+           ((or (fx= c 10) (fx= c 13) (fx= c 9) (fx= c 32))
+            (if prev-sp
+              (md-clean-cell-loop s (fx+ i 1) n t out-len sb)
+              (md-clean-cell-loop s (fx+ i 1) n t (fx+ out-len 1) (strbuf-push-byte! sb 32))))
+           ((fx= c 124) ;; '|' -> '\|'
+            (md-clean-cell-loop s (fx+ i 1) n nil (fx+ out-len 2) (strbuf-push-str! sb "\\|")))
+           ((fx= c 96) ;; '`' -> '\''
+            (md-clean-cell-loop s (fx+ i 1) n nil (fx+ out-len 1) (strbuf-push-byte! sb 39)))
+           (t
+            (md-clean-cell-loop s (fx+ i 1) n nil (fx+ out-len 1) (strbuf-push-byte! sb c))))))))
+
+  (def md-clean-cell ((s str)) -> str
+    (let* ((tr (ty/trim-str s))
+           (n (len tr))
+           ((sb !strbuf) (strbuf-new 64)))
+      (md-clean-cell-loop tr 0 n nil 0 sb)))
+
+  (def push-json-quoted ((sb !strbuf) (s str)) -> !strbuf
+    (let* (((sb1 !strbuf) (strbuf-push-byte! sb 34))
+           ((sb2 !strbuf) (push-json-esc-loop sb1 s 0 (len s))))
+      (strbuf-push-byte! sb2 34)))
+
+  (def push-str-i64 ((sb !strbuf) (v i64)) -> !strbuf
+    (let ((s (number-to-string v)))
+      (strbuf-push-str! sb s)))
+
+  (def- push-len-field ((sb !strbuf) (s str)) -> !strbuf
+    (let* ((ls (number-to-string (len s)))
+           ((sb1 !strbuf) (strbuf-push-str! sb ls))
+           ((sb2 !strbuf) (strbuf-push-byte! sb1 58))
+           ((sb3 !strbuf) (strbuf-push-str! sb2 s)))
+      (strbuf-push-byte! sb3 124)))
+
+  ;; Computes a deterministic 16-hex-char cache key hashing:
+  ;; target + fn-name + source-line + orig + repl + kind + test-fp (length-prefixed).
+  (def pit-mutant-cache-key ((target str) (src str) (ms ty/MutantSite) (test-fp str)) -> str
+    (let* ((sline (ty/pit-extract-source-line src (ty/mutantsite-start ms) 240))
+           (kname (ty/pit-kind-name (ty/mutantsite-kind ms)))
+           (fnm (ty/mutantsite-fn-name ms))
+           (orig (ty/mutantsite-orig ms))
+           (repl (ty/mutantsite-repl ms))
+           ((sb0 !strbuf) (strbuf-new 256))
+           ((sb1 !strbuf) (push-len-field sb0 target))
+           ((sb2 !strbuf) (push-len-field sb1 fnm))
+           ((sb3 !strbuf) (push-len-field sb2 sline))
+           ((sb4 !strbuf) (push-len-field sb3 orig))
+           ((sb5 !strbuf) (push-len-field sb4 repl))
+           ((sb6 !strbuf) (push-len-field sb5 kname))
+           ((sb7 !strbuf) (push-len-field sb6 test-fp)))
+      (ty/pit-fnv1a-hex (strbuf-to-str sb7))))
+
+  (def- unescape-json-str-loop ((s str) (i i64) (en i64) (sb !strbuf)) -> str
+    (if (fx= i en)
+      (strbuf-to-str sb)
+      (let ((c (byte s i)))
+        (if (fx= c 92)
+          (let* ((c2 (byte s (fx+ i 1)))
+                 (ob (cond
+                       ((fx= c2 110) 10)
+                       ((fx= c2 114) 13)
+                       ((fx= c2 116) 9)
+                       ((fx= c2 98) 8)
+                       ((fx= c2 102) 12)
+                       (t c2))))
+            (unescape-json-str-loop s (fx+ i 2) en (strbuf-push-byte! sb ob)))
+          (unescape-json-str-loop s (fx+ i 1) en (strbuf-push-byte! sb c))))))
+
+  ;; Parses a JSON string literal starting at `pos` (`"`), returning `""` if not a string.
+  ;; Callers pass objects from `find-json-obj-end`, so every `"` has a matching closing `"`.
+  (def- parse-json-str-at ((s str) (pos i64) (n i64)) -> str
+    (if (not (fx= (byte s pos) 34))
+      ""
+      (let* ((st (fx+ pos 1))
+             (en (skip-json-str s st n))
+             ((sb !strbuf) (strbuf-new 64)))
+        (unescape-json-str-loop s st (fx- en 1) sb))))
+
+  ;; Finds matching `}` for `{` at `open-pos`, skipping quoted strings cleanly. Returns -1 if unclosed.
+  (def- find-json-obj-end ((s str) (i i64) (n i64) (depth i64)) -> i64
+    (if (fx= i n)
+      -1
+      (let ((c (byte s i)))
+        (cond
+          ((fx= c 34) (find-json-obj-end s (skip-json-str s (fx+ i 1) n) n depth))
+          ((fx= c 123) (find-json-obj-end s (fx+ i 1) n (fx+ depth 1)))
+          ((fx= c 125)
+           (if (fx= depth 1) (fx+ i 1) (find-json-obj-end s (fx+ i 1) n (fx- depth 1))))
+          (t (find-json-obj-end s (fx+ i 1) n depth))))))
+
+  (def- parse-history-entry-obj ((obj str)) -> (pair bool ty/PitHistoryEntry)
+    (let* ((n (len obj))
+           (k-pos (find-json-top-key-loop obj n "key" 0 0))
+           (st-pos (find-json-top-key-loop obj n "status" 0 0))
+           (ms-pos (find-json-top-key-loop obj n "elapsed_ms" 0 0))
+           (key (parse-json-str-at obj k-pos n))
+           (st (car (diff-parse-uint obj st-pos n 0 nil)))
+           (ems (if (not (fx= ms-pos 0)) (car (diff-parse-uint obj ms-pos n 0 nil)) 0)))
+      (if (and (fx> (len key) 0) (fx>= st 1) (fx<= st 5) (fx>= ems 0))
+        (cons t (ty/make-pithistoryentry key st ems))
+        (cons nil (ty/make-pithistoryentry "" 0 0)))))
+
+  (def- parse-history-arr-loop ((s str) (i i64) (n i64) (acc (pvec ty/PitHistoryEntry)))
+    -> (pvec ty/PitHistoryEntry)
+    (let ((p (skip-json-ws s i n)))
+      (if (fx= p n)
+        acc
+        (let ((c (byte s p)))
+          (cond
+            ((fx= c 93) acc)
+            ((fx= c 44) (parse-history-arr-loop s (fx+ p 1) n acc))
+            ((fx= c 123)
+             (let ((en (find-json-obj-end s (fx+ p 1) n 1)))
+               (if (fx= en -1)
+                 acc
+                 (let* ((parsed (parse-history-entry-obj (sub s p en)))
+                        (acc2 (if (car parsed) (pvec-push acc (cdr parsed)) acc)))
+                   (parse-history-arr-loop s en n acc2)))))
+            (t acc))))))
+
+  ;; Zero-dep JSON parser for incremental mutation history cache.
+  ;; Accepts `{"version":1,"entries":[...]}` or bare `[...]`; fails closed returning empty pvec.
+  (def pit-parse-history-json ((js str)) -> (pvec ty/PitHistoryEntry)
+    (let* ((tr (ty/trim-str js))
+           (n (len tr)))
+      (cond
+        ((fx= n 0) (pvec-empty))
+        ((fx= (byte tr 0) 91)
+         (parse-history-arr-loop tr 1 n (pvec-empty)))
+        ((fx= (byte tr 0) 123)
+         (let ((ep (find-json-top-key-loop tr n "entries" 0 0)))
+           (if (and (fx< ep n) (fx= (byte tr ep) 91))
+             (parse-history-arr-loop tr (fx+ ep 1) n (pvec-empty))
+             (pvec-empty))))
+        (t (pvec-empty)))))
+
+  (def- history-lookup-rev ((entries (pvec ty/PitHistoryEntry)) (key str) (i i64)) -> i64
+    (if (fx< i 0)
+      0
+      (let ((e (pvec-ref entries i)))
+        (if (equal (ty/pithistoryentry-key e) key)
+          (ty/pithistoryentry-status e)
+          (history-lookup-rev entries key (fx- i 1))))))
+
+  ;; Looks up `key` in `entries`, returning status 1..5 (latest wins on duplicates) or 0 on miss.
+  (def pit-history-lookup ((entries (pvec ty/PitHistoryEntry)) (key str)) -> i64
+    (history-lookup-rev entries key (fx- (pvec-len entries) 1)))
+
+  ;; Fused key-sorted merge keeping the later (right-half) entry when keys match.
+  (def- merge-hist-loop ((a (pvec ty/PitHistoryEntry))
+                         (b (pvec ty/PitHistoryEntry))
+                         (ia i64) (ib i64) (na i64) (nb i64)
+                         (acc (pvec ty/PitHistoryEntry))) -> (pvec ty/PitHistoryEntry)
+    (cond
+      ((fx= ia na)
+       (if (fx= ib nb)
+         acc
+         (merge-hist-loop a b ia (fx+ ib 1) na nb (pvec-push acc (pvec-ref b ib)))))
+      ((fx= ib nb)
+       (merge-hist-loop a b (fx+ ia 1) ib na nb (pvec-push acc (pvec-ref a ia))))
+      (t
+       (let* ((ea (pvec-ref a ia))
+              (eb (pvec-ref b ib))
+              (ka (ty/pithistoryentry-key ea))
+              (kb (ty/pithistoryentry-key eb)))
+         (cond
+           ((equal ka kb)
+            (merge-hist-loop a b (fx+ ia 1) (fx+ ib 1) na nb (pvec-push acc eb)))
+           ((ty/str-lt-loop ka kb 0 (len ka) (len kb))
+            (merge-hist-loop a b (fx+ ia 1) ib na nb (pvec-push acc ea)))
+           (t
+            (merge-hist-loop a b ia (fx+ ib 1) na nb (pvec-push acc eb))))))))
+
+  (def- msort-hist ((xs (pvec ty/PitHistoryEntry)) (lo i64) (hi i64))
+    -> (pvec ty/PitHistoryEntry)
+    (let ((seg (fx- hi lo)))
+      (cond
+        ((fx= seg 0) (pvec-empty))
+        ((fx= seg 1) (pvec-push (pvec-empty) (pvec-ref xs lo)))
+        (t
+         (let* ((mid (fx+ lo (fxshr seg 1)))
+                (l (msort-hist xs lo mid))
+                (r (msort-hist xs mid hi)))
+           (merge-hist-loop l r 0 0 (pvec-len l) (pvec-len r) (pvec-empty)))))))
+
+  (def- index-hist-loop ((entries (pvec ty/PitHistoryEntry)) (i i64) (n i64)
+                         (acc (pvec ty/PitHistoryEntry))) -> (pvec ty/PitHistoryEntry)
+    (if (fx= i n)
+      acc
+      (let ((e (pvec-ref entries i)))
+        (if (and (fx> (len (ty/pithistoryentry-key e)) 0)
+                 (fx>= (ty/pithistoryentry-status e) 1)
+                 (fx<= (ty/pithistoryentry-status e) 5))
+          (index-hist-loop entries (fx+ i 1) n (pvec-push acc e))
+          (index-hist-loop entries (fx+ i 1) n acc)))))
+
+  (def- history-json-loop ((entries (pvec ty/PitHistoryEntry)) (i i64) (n i64) (sb !strbuf)) -> str
+    (if (fx= i n)
+      (strbuf-to-str (strbuf-push-str! sb "]}"))
+      (let* ((e (pvec-ref entries i))
+             (row (cat "{\"key\":" (json-quote (ty/pithistoryentry-key e))
+                       ",\"status\":" (number-to-string (ty/pithistoryentry-status e))
+                       ",\"elapsed_ms\":" (number-to-string (ty/pithistoryentry-elapsed-ms e)) "}"))
+             ((sb1 !strbuf) (if (fx> i 0) (strbuf-push-byte! sb 44) sb))
+             ((sb2 !strbuf) (strbuf-push-str! sb1 row)))
+        (history-json-loop entries (fx+ i 1) n sb2))))
+
+  ;; Serializes `entries` to deterministic, key-sorted, deduplicated JSON (latest entry wins).
+  (def pit-history-to-json ((entries (pvec ty/PitHistoryEntry))) -> str
+    (let* ((valid (index-hist-loop entries 0 (pvec-len entries) (pvec-empty)))
+           (dedup (msort-hist valid 0 (pvec-len valid)))
+           (dn (pvec-len dedup))
+           (hdr "{\"version\":1,\"entries\":[")
+           ((sb0 !strbuf) (strbuf-new 256))
+           ((sb1 !strbuf) (strbuf-push-str! sb0 hdr)))
+      (history-json-loop dedup 0 dn sb1)))
+
+  ;; ---- Coverage Matrix JSON Parser, Serializer & Selector ----
+  ;; Callers only pass `obj` extracted by `find-json-obj-end` (`s[n - 1] == '}'`), so `p < n`.
+  (def- parse-json-str-arr-loop ((s str) (i i64) (n i64) (acc (pvec str))) -> (pvec str)
+    (let* ((p (skip-json-ws s i n))
+           (c (byte s p)))
+      (cond
+        ((fx= c 93) acc)
+        ((fx= c 44) (parse-json-str-arr-loop s (fx+ p 1) n acc))
+        ((fx= c 34)
+         (let* ((en (skip-json-str s (fx+ p 1) n))
+                (val (parse-json-str-at s p n))
+                (acc2 (if (fx> (len val) 0) (pvec-push acc val) acc)))
+           (parse-json-str-arr-loop s en n acc2)))
+        (t acc))))
+
+  (def- parse-cov-entry-obj ((obj str)) -> (pair bool ty/PitCovEntry)
+    (let* ((n (len obj))
+           (fn-pos (find-json-top-key-loop obj n "fn" 0 0))
+           (ln-pos (find-json-top-key-loop obj n "line" 0 0))
+           (ts-pos (find-json-top-key-loop obj n "tests" 0 0))
+           (fnm (parse-json-str-at obj fn-pos n))
+           (ln (if (not (fx= ln-pos 0)) (car (diff-parse-uint obj ln-pos n 0 nil)) 0))
+           (tests (if (fx= (byte obj ts-pos) 91)
+                    (parse-json-str-arr-loop obj (fx+ ts-pos 1) n (pvec-empty))
+                    (pvec-empty))))
+      (if (or (fx> (len fnm) 0) (fx> ln 0))
+        (cons t (ty/make-pitcoventry fnm ln tests))
+        (cons nil (ty/make-pitcoventry "" 0 (pvec-empty))))))
+
+  (def- parse-cov-arr-loop ((s str) (i i64) (n i64) (acc (pvec ty/PitCovEntry)))
+    -> (pvec ty/PitCovEntry)
+    (let ((p (skip-json-ws s i n)))
+      (if (fx= p n)
+        acc
+        (let ((c (byte s p)))
+          (cond
+            ((fx= c 93) acc)
+            ((fx= c 44) (parse-cov-arr-loop s (fx+ p 1) n acc))
+            ((fx= c 123)
+             (let ((en (find-json-obj-end s (fx+ p 1) n 1)))
+               (if (fx= en -1)
+                 acc
+                 (let* ((parsed (parse-cov-entry-obj (sub s p en)))
+                        (acc2 (if (car parsed) (pvec-push acc (cdr parsed)) acc)))
+                   (parse-cov-arr-loop s en n acc2)))))
+            (t acc))))))
+
+  ;; Parses `{"entries":[{"fn":"foo","line":0,"tests":["t1","t2"]},...]}` (or bare `[...]`).
+  ;; `line <= 0` denotes function-level coverage; `line > 0` denotes exact line coverage.
+  (def pit-parse-coverage-json ((js str)) -> (pvec ty/PitCovEntry)
+    (let* ((tr (ty/trim-str js))
+           (n (len tr)))
+      (cond
+        ((fx= n 0) (pvec-empty))
+        ((fx= (byte tr 0) 91) (parse-cov-arr-loop tr 1 n (pvec-empty)))
+        ((fx= (byte tr 0) 123)
+         (let ((ep (find-json-top-key-loop tr n "entries" 0 0)))
+           (if (and (fx< ep n) (fx= (byte tr ep) 91))
+             (parse-cov-arr-loop tr (fx+ ep 1) n (pvec-empty))
+             (pvec-empty))))
+        (t (pvec-empty)))))
+
+  (def- push-str-arr-json ((sb !strbuf) (xs (pvec str)) (i i64) (n i64)) -> !strbuf
+    (if (fx= i n)
+      (strbuf-push-byte! sb 93)
+      (let* (((sb1 !strbuf) (if (fx> i 0) (strbuf-push-byte! sb 44) sb))
+             ((sb2 !strbuf) (push-json-quoted sb1 (pvec-ref xs i))))
+        (push-str-arr-json sb2 xs (fx+ i 1) n))))
+
+  (def- cov-json-loop ((entries (pvec ty/PitCovEntry)) (i i64) (n i64) (sb !strbuf)) -> str
+    (if (fx= i n)
+      (strbuf-to-str (strbuf-push-str! sb "]}"))
+      (let* ((e (pvec-ref entries i))
+             (ts (ty/pitcoventry-tests e))
+             ((sb1 !strbuf) (if (fx> i 0) (strbuf-push-byte! sb 44) sb))
+             ((sb2 !strbuf) (strbuf-push-str! sb1 "{\"fn\":"))
+             ((sb3 !strbuf) (push-json-quoted sb2 (ty/pitcoventry-fn-name e)))
+             ((sb4 !strbuf) (strbuf-push-str! sb3 ",\"line\":"))
+             ((sb5 !strbuf) (push-str-i64 sb4 (ty/pitcoventry-line e)))
+             ((sb6 !strbuf) (strbuf-push-str! sb5 ",\"tests\":["))
+             ((sb7 !strbuf) (push-str-arr-json sb6 ts 0 (pvec-len ts)))
+             ((sb8 !strbuf) (strbuf-push-byte! sb7 125)))
+        (cov-json-loop entries (fx+ i 1) n sb8))))
+
+  ;; Serializes coverage map entries to deterministic JSON.
+  (def pit-coverage-to-json ((entries (pvec ty/PitCovEntry))) -> str
+    (let* ((n (pvec-len entries))
+           ((sb0 !strbuf) (strbuf-new 256))
+           ((sb1 !strbuf) (strbuf-push-str! sb0 "{\"entries\":[")))
+      (cov-json-loop entries 0 n sb1)))
+
+  (def- push-dedup-strs ((dst (pvec str)) (src (pvec str)) (i i64) (n i64)) -> (pvec str)
+    (if (fx= i n)
+      dst
+      (let ((v (pvec-ref src i)))
+        (if (or (fx= (len v) 0) (ty/str-in-pvec? dst v 0 (pvec-len dst)))
+          (push-dedup-strs dst src (fx+ i 1) n)
+          (push-dedup-strs (pvec-push dst v) src (fx+ i 1) n)))))
+
+  (def- select-cov-loop ((entries (pvec ty/PitCovEntry)) (ms ty/MutantSite)
+                         (i i64) (n i64) (acc (pvec str))) -> (pvec str)
+    (if (fx= i n)
+      acc
+      (let* ((e (pvec-ref entries i))
+             (efn (ty/pitcoventry-fn-name e))
+             (eln (ty/pitcoventry-line e))
+             (mfn (ty/mutantsite-fn-name ms))
+             (mln (ty/mutantsite-line ms))
+             (hit (or (and (fx> eln 0) (fx= eln mln) (or (equal efn mfn) (equal efn "")))
+                      (and (fx<= eln 0) (fx> (len efn) 0) (equal efn mfn)))))
+        (if hit
+          (let ((ts (ty/pitcoventry-tests e)))
+            (select-cov-loop entries ms (fx+ i 1) n (push-dedup-strs acc ts 0 (pvec-len ts))))
+          (select-cov-loop entries ms (fx+ i 1) n acc)))))
+
+  ;; Returns deduplicated union of tests covering `ms` via exact line or function-level entries.
+  (def pit-select-tests-for-mutant ((entries (pvec ty/PitCovEntry)) (ms ty/MutantSite)) -> (pvec str)
+    (select-cov-loop entries ms 0 (pvec-len entries) (pvec-empty)))
+
+  (def- cov-summary-loop ((entries (pvec ty/PitCovEntry)) (sites (pvec ty/MutantSite))
+                          (i i64) (n i64) (cov i64) (nc i64)) -> (pair i64 i64)
+    (cond
+      ((fx= i n) (cons cov nc))
+      ((fx> (pvec-len (pit-select-tests-for-mutant entries (pvec-ref sites i))) 0)
+       (cov-summary-loop entries sites (fx+ i 1) n (fx+ cov 1) nc))
+      (t (cov-summary-loop entries sites (fx+ i 1) n cov (fx+ nc 1)))))
+
+  ;; Returns `(covered-count . no-coverage-count)` for `sites` against `entries`.
+  (def pit-coverage-summary ((entries (pvec ty/PitCovEntry)) (sites (pvec ty/MutantSite)))
+    -> (pair i64 i64)
+    (cov-summary-loop entries sites 0 (pvec-len sites) 0 0))
+
+  (def str-arr-json ((xs (pvec str))) -> str
+    (let* ((n (pvec-len xs))
+           ((sb0 !strbuf) (strbuf-new 64))
+           ((sb1 !strbuf) (strbuf-push-byte! sb0 91))
+           ((sb2 !strbuf) (push-str-arr-json sb1 xs 0 n)))
+      (strbuf-to-str sb2)))
+
+  (def- history-prune-loop ((entries (pvec ty/PitHistoryEntry)) (valid-sorted (pvec str))
+                            (vn i64) (i i64) (n i64)
+                            (kept (pvec ty/PitHistoryEntry)) (pruned i64))
+    -> (pair (pvec ty/PitHistoryEntry) i64)
+    (if (fx= i n)
+      (cons kept pruned)
+      (let ((e (pvec-ref entries i)))
+        (if (ty/bsearch-str? valid-sorted (ty/pithistoryentry-key e) 0 vn)
+          (history-prune-loop entries valid-sorted vn (fx+ i 1) n (pvec-push kept e) pruned)
+          (history-prune-loop entries valid-sorted vn (fx+ i 1) n kept (fx+ pruned 1))))))
+
+  ;; Prunes stale cache entries whose keys do not appear in `valid-keys` in O((E + K) log K).
+  ;; Returns `(kept-entries . pruned-count)`.
+  (def pit-history-prune ((entries (pvec ty/PitHistoryEntry)) (valid-keys (pvec str)))
+    -> (pair (pvec ty/PitHistoryEntry) i64)
+    (let ((vs (ty/sort-dedup-str valid-keys)))
+      (history-prune-loop entries vs (pvec-len vs) 0 (pvec-len entries) (pvec-empty) 0)))
+
+  ;; Caller `parse-report-for-diff` guarantees `s[n - 1] == '}'`, so `p < n`.
+  (def- extract-survivor-keys-arr ((s str) (i i64) (n i64) (acc (pvec str))) -> (pvec str)
+    (let* ((p (skip-json-ws s i n))
+           (c (byte s p)))
+      (cond
+        ((fx= c 93) acc)
+        ((fx= c 44) (extract-survivor-keys-arr s (fx+ p 1) n acc))
+        ((fx= c 123)
+         (let ((en (find-json-obj-end s (fx+ p 1) n 1)))
+           (if (fx= en -1)
+             acc
+             (let* ((obj (sub s p en))
+                    (on (len obj))
+                    (fp (find-json-top-key-loop obj on "fn" 0 0))
+                    (lp (find-json-top-key-loop obj on "line" 0 0))
+                    (kp (find-json-top-key-loop obj on "kind" 0 0))
+                    (fnm (parse-json-str-at obj fp on))
+                    (ln (car (diff-parse-uint obj lp on 0 nil)))
+                    (knd (parse-json-str-at obj kp on))
+                    (acc2 (if (and (not (fx= ln -1)) (fx> (len knd) 0))
+                            (pvec-push acc (cat fnm ":" (number-to-string ln) ":" knd))
+                            acc)))
+               (extract-survivor-keys-arr s en n acc2)))))
+        (t acc))))
+
+  (def- parse-report-for-diff ((js str)) -> (tuple bool i64 i64 i64 i64 (pvec str))
+    (let* ((tr (ty/trim-str js))
+           (n (len tr)))
+      (if (or (fx= n 0) (not (fx= (byte tr 0) 123)) (not (fx= (byte tr (fx- n 1)) 125)))
+        (vec nil 0 0 0 0 (pvec-empty))
+        (let* ((bps-pos (find-json-top-key-loop tr n "score_bps" 0 0))
+               (pct-pos (find-json-top-key-loop tr n "mutation_score_pct" 0 0))
+               (surv-pos (find-json-top-key-loop tr n "survived" 0 0))
+               (kill-pos (find-json-top-key-loop tr n "killed" 0 0))
+               (tot-pos (find-json-top-key-loop tr n "total" 0 0))
+               (sm-pos (find-json-top-key-loop tr n "survived_mutants" 0 0))
+               (bps (cond
+                      ((not (fx= bps-pos 0)) (car (diff-parse-uint tr bps-pos n 0 nil)))
+                      ((not (fx= pct-pos 0)) (parse-pct-to-bps tr pct-pos n))
+                      (t -1)))
+               (surv (car (diff-parse-uint tr surv-pos n 0 nil)))
+               (kill (if (not (fx= kill-pos 0)) (car (diff-parse-uint tr kill-pos n 0 nil)) 0))
+               (tot (if (not (fx= tot-pos 0)) (car (diff-parse-uint tr tot-pos n 0 nil)) 0))
+               (keys (if (fx= (byte tr sm-pos) 91)
+                       (ty/sort-dedup-str (extract-survivor-keys-arr tr (fx+ sm-pos 1) n (pvec-empty)))
+                       (pvec-empty))))
+          (if (and (fx>= bps 0) (fx<= bps 10000) (fx>= surv 0) (fx>= kill 0) (fx>= tot 0))
+            (vec t bps surv kill tot keys)
+            (vec nil 0 0 0 0 (pvec-empty)))))))
+
+  (def- count-diff-keys ((a (pvec str)) (b-sorted (pvec str)) (bn i64)
+                          (i i64) (an i64) (acc i64)) -> i64
+    (if (fx= i an)
+      acc
+      (let ((hit (if (ty/bsearch-str? b-sorted (pvec-ref a i) 0 bn) 0 1)))
+        (count-diff-keys a b-sorted bn (fx+ i 1) an (fx+ acc hit)))))
+
+  ;; Compares two JSON v2/v3 reports using lightweight zero-dep extraction.
+  ;; Tracks `score_delta_bps`, `survived_delta`, `new_survivors_count`, `fixed_survivors_count`,
+  ;; and fail-closed `regressed` bool.
+  (def pit-diff-reports-json ((prev-js str) (curr-js str)) -> str
+    (let* ((p (parse-report-for-diff prev-js))
+           (c (parse-report-for-diff curr-js)))
+      (if (or (not (at p 0)) (not (at c 0)))
+        "{\"valid\":false,\"prev_score_bps\":0,\"curr_score_bps\":0,\"score_delta_bps\":0,\"survived_delta\":0,\"killed_delta\":0,\"total_delta\":0,\"new_survivors_count\":0,\"fixed_survivors_count\":0,\"regressed\":true}"
+        (let* ((p-bps (at p 1))
+               (c-bps (at c 1))
+               (p-surv (at p 2))
+               (c-surv (at c 2))
+               (p-kill (at p 3))
+               (c-kill (at c 3))
+               (p-tot (at p 4))
+               (c-tot (at c 4))
+               (p-keys (at p 5))
+               (c-keys (at c 5))
+               (pn (pvec-len p-keys))
+               (cn (pvec-len c-keys))
+               (new-cnt (count-diff-keys c-keys p-keys pn 0 cn 0))
+               (fix-cnt (count-diff-keys p-keys c-keys cn 0 pn 0))
+               (s-delta (fx- c-bps p-bps))
+               (sv-delta (fx- c-surv p-surv))
+               (k-delta (fx- c-kill p-kill))
+               (t-delta (fx- c-tot p-tot))
+               (regr (or (fx< s-delta 0) (fx> sv-delta 0) (fx> new-cnt 0))))
+          (cat "{\"valid\":true"
+               ",\"prev_score_bps\":" (number-to-string p-bps)
+               ",\"curr_score_bps\":" (number-to-string c-bps)
+               ",\"score_delta_bps\":" (number-to-string s-delta)
+               ",\"survived_delta\":" (number-to-string sv-delta)
+               ",\"killed_delta\":" (number-to-string k-delta)
+               ",\"total_delta\":" (number-to-string t-delta)
+               ",\"new_survivors_count\":" (number-to-string new-cnt)
+               ",\"fixed_survivors_count\":" (number-to-string fix-cnt)
+               ",\"regressed\":" (if regr "true" "false") "}"))))))

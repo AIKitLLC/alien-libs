@@ -1,14 +1,36 @@
-;;; lib/wcag.aln -- Pure-Alien (--caps none --strict-types) WCAG 2.1 Color Contrast.
-;;; Zero imports and zero floating-point host math.
-;;; Uses an exact precomputed 256-entry sRGB -> micro-luminance [0..1000000] hex-5 ASCII LUT (1280 B).
-;;;   ratio_x100 = floor((hi_lum + 50000) * 100 / (lo_lum + 50000))  -> [100..2100] (1.00:1 .. 21.00:1)
+;;; lib/wcag.aln -- Pure-Alien (--caps none --strict-types) WCAG 2.1 + APCA-W3 Color Contrast.
+;;; Core WCAG 2.1 luminance & ratio use an exact precomputed 256-entry sRGB -> micro-luminance [0..1000000]
+;;; hex-5 ASCII LUT (1280 B). Extended capabilities live in standalone zero-import leaves:
+;;;   - wcag.alpha   (sRGB Porter-Duff alpha compositing & RGBA hex parser)
+;;;   - wcag.apca    (APCA-W3 0.0.98G-4g polarity-aware perceptual contrast Lc)
+;;;   - wcag.autofix (deterministic minimum-delta binary-search accessible foreground adjuster)
 
 (module wcag
+  (import wcag.alpha :as alpha)
+  (import wcag.apca :as apca)
+  (import wcag.autofix :as autofix)
   (export parse-hex-rgb
           relative-luminance-u
           wcag-contrast-x100
           wcag-passes?
-          contrast-hex-json)
+          contrast-hex-json
+          parse-hex-rgba
+          rgba32-rgb24
+          rgba32-alpha
+          wcag-alpha-f64->u8
+          wcag-composite-rgba
+          wcag-composite-rgba32
+          wcag-contrast-rgba-x100
+          apca-luminance
+          apca-soft-clamp
+          apca-raw-sapc
+          apca-from-y
+          apca-contrast-lc
+          apca-contrast
+          apca-contrast-x10
+          apca-passes?
+          wcag-suggest-fg
+          wcag-max-contrast-fg)
 
   ;; Exact 256-entry WCAG 2.1 sRGB linearization LUT: round(lin(c/255) * 1000000) as 5 hex digits each.
   ;; Single literal string so runtime performs zero concatenation/heap allocation.
@@ -119,4 +141,34 @@
                ",\"aa_large\":" (bool-json (fx>= r 300))
                ",\"aaa_normal\":" (bool-json (fx>= r 700))
                ",\"aaa_large\":" (bool-json (fx>= r 450))
-               ",\"engine\":\"alien-wcag\"}"))))))
+               ",\"engine\":\"alien-wcag\"}")))))
+
+  ;; ---- Re-exported zero-import leaves: wcag.alpha, wcag.apca, wcag.autofix ----
+
+  (def parse-hex-rgba ((s str)) -> i64 (alpha/parse-hex-rgba s))
+  (def rgba32-rgb24 ((rgba32 i64)) -> i64 (alpha/rgba32-rgb24 rgba32))
+  (def rgba32-alpha ((rgba32 i64)) -> i64 (alpha/rgba32-alpha rgba32))
+  (def wcag-alpha-f64->u8 ((a f64)) -> i64 (alpha/wcag-alpha-f64->u8 a))
+  (def wcag-composite-rgba ((fg-rgb24 i64) (alpha-u8 i64) (bg-rgb24 i64)) -> i64
+    (alpha/wcag-composite-rgba fg-rgb24 alpha-u8 bg-rgb24))
+  (def wcag-composite-rgba32 ((fg-rgba32 i64) (bg-rgb24 i64)) -> i64
+    (alpha/wcag-composite-rgba32 fg-rgba32 bg-rgb24))
+
+  ;; Exact WCAG 2.1 contrast ratio * 100 of semi-transparent foreground composited over opaque bg-rgb24.
+  (def wcag-contrast-rgba-x100 ((fg-rgb24 i64) (alpha-u8 i64) (bg-rgb24 i64)) -> i64
+    (wcag-contrast-x100 (alpha/wcag-composite-rgba fg-rgb24 alpha-u8 bg-rgb24) bg-rgb24))
+
+  (def apca-luminance ((rgb24 i64)) -> f64 (apca/apca-luminance rgb24))
+  (def apca-soft-clamp ((y f64)) -> f64 (apca/apca-soft-clamp y))
+  (def apca-raw-sapc ((yt f64) (yb f64)) -> f64 (apca/apca-raw-sapc yt yb))
+  (def apca-from-y ((y-txt f64) (y-bg f64)) -> f64 (apca/apca-from-y y-txt y-bg))
+  (def apca-contrast-lc ((txt-rgb24 i64) (bg-rgb24 i64)) -> f64 (apca/apca-contrast-lc txt-rgb24 bg-rgb24))
+  (def apca-contrast ((txt-rgb24 i64) (bg-rgb24 i64)) -> f64 (apca/apca-contrast txt-rgb24 bg-rgb24))
+  (def apca-contrast-x10 ((txt-rgb24 i64) (bg-rgb24 i64)) -> i64 (apca/apca-contrast-x10 txt-rgb24 bg-rgb24))
+  (def apca-passes? ((txt-rgb24 i64) (bg-rgb24 i64) (min-abs-lc-x10 i64)) -> i64
+    (apca/apca-passes? txt-rgb24 bg-rgb24 min-abs-lc-x10))
+
+  (def wcag-suggest-fg ((fg-rgb24 i64) (bg-rgb24 i64) (target-x100 i64)) -> i64
+    (autofix/wcag-suggest-fg fg-rgb24 bg-rgb24 target-x100))
+  (def wcag-max-contrast-fg ((bg-rgb24 i64)) -> i64
+    (autofix/wcag-max-contrast-fg bg-rgb24)))

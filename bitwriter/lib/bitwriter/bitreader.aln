@@ -1,0 +1,152 @@
+;;; lib/bitwriter/bitreader.aln -- Symmetric zero-import big-endian BitReader with Exp-Golomb decoding.
+;;; Pure standalone leaf (--caps none --strict-types, zero imports).
+;;; Reads directly from a bitwriter i32-vec buffer (zero copy) or from a u8-vec byte buffer.
+
+(module bitwriter.bitreader
+  (export BitReader make-BitReader
+          BitReader-words BitReader-first BitReader-bit-pos BitReader-bit-len BitReader-overflow
+          BitRead make-BitRead BitRead-val BitRead-reader
+          bitreader-new bitreader-from-bytes
+          bits-remaining bits-read bits-read-ue bits-read-se bits-read-align)
+
+  ;; Big-endian bit cursor over 32-bit words starting at word index `first`.
+  (struct BitReader
+    (words i32-vec)
+    (first i64)
+    (bit-pos i64)
+    (bit-len i64)
+    (overflow bool))
+
+  ;; Result of a bit read operation: decoded integer value and updated BitReader cursor.
+  (struct BitRead
+    (val i64)
+    (reader BitReader))
+
+  (def- to-i32 ((v i64)) -> i64
+    (if (fx>= v 2147483648) (fx- v 4294967296) v))
+
+  (def- set-overflow ((r BitReader)) -> BitReader
+    (make-BitReader (BitReader-words r) (BitReader-first r) (BitReader-bit-len r) (BitReader-bit-len r) t))
+
+  ;; Creates a zero-copy BitReader over `nbytes` big-endian bytes stored in `words` starting at `first`.
+  (def bitreader-new ((words i32-vec) (first i64) (nbytes i64)) -> BitReader
+    (let ((wlen (i32-vec-len words)))
+      (cond
+        ((or (fx< first 0) (fx< nbytes 0))
+         (error "bitreader: first and nbytes must be >= 0" first nbytes))
+        ((fx> first wlen)
+         (error "bitreader: first exceeds word buffer length" first wlen))
+        ((fx> nbytes (fxshl (fx- wlen first) 2))
+         (error "bitreader: buffer too short for nbytes" wlen nbytes))
+        (t (make-BitReader words first 0 (fxshl nbytes 3) nil)))))
+
+  ;; Packs bytes [bi..bi+4) into one big-endian signed 32-bit word (caller ensures bi < n).
+  (def- pack-word-at ((raw u8-vec) (bi i64) (n i64)) -> i64
+    (let* ((b0 (u8-vec-ref raw bi))
+           (b1 (if (fx< (fx+ bi 1) n) (u8-vec-ref raw (fx+ bi 1)) 0))
+           (b2 (if (fx< (fx+ bi 2) n) (u8-vec-ref raw (fx+ bi 2)) 0))
+           (b3 (if (fx< (fx+ bi 3) n) (u8-vec-ref raw (fx+ bi 3)) 0)))
+      (to-i32 (fxor (fxor (fxshl b0 24) (fxshl b1 16))
+                    (fxor (fxshl b2 8) b3)))))
+
+  (def- pack-bytes-loop ((raw u8-vec) (wi i64) (nwords i64) (n i64) (out !i32-vec)) -> i32-vec
+    (if (fx= wi nwords)
+      out
+      (pack-bytes-loop raw (fx+ wi 1) nwords n
+                       (i32-vec-set out wi (pack-word-at raw (fxshl wi 2) n)))))
+
+  ;; Creates a BitReader from a raw big-endian u8-vec byte buffer.
+  (def bitreader-from-bytes ((raw u8-vec)) -> BitReader
+    (let* ((n (u8-vec-len raw))
+           (nwords (fxshr (fx+ n 3) 2))
+           (words (pack-bytes-loop raw 0 nwords n (i32-vec-make nwords 0))))
+      (make-BitReader words 0 0 (fxshl n 3) nil)))
+
+  ;; Number of unread bits remaining in the stream (0 when exhausted or overflowed).
+  (def bits-remaining ((r BitReader)) -> i64
+    (fx- (BitReader-bit-len r) (BitReader-bit-pos r)))
+
+  ;; Reads 1 <= n <= 30 bits starting at bit offset `pos` (caller verified pos + n <= bit-len).
+  (def- read-small ((words i32-vec) (first i64) (pos i64) (n i64)) -> i64
+    (let* ((widx (fx+ first (fxshr pos 5)))
+           (boff (fxand pos 31))
+           (avail (fx- 32 boff)))
+      (if (fx<= n avail)
+        (let ((u (fxand (i32-vec-ref words widx) 4294967295))
+              (mask (fx- (fxshl 1 n) 1)))
+          (fxand (fxshr u (fx- avail n)) mask))
+        (let* ((lo (fx- n avail))
+               (hi (fxand (i32-vec-ref words widx) (fx- (fxshl 1 avail) 1)))
+               (u2 (fxand (i32-vec-ref words (fx+ widx 1)) 4294967295))
+               (low-bits (fxshr u2 (fx- 32 lo))))
+          (fxor (fxshl hi lo) low-bits)))))
+
+  ;; Recursive wide bit reader for 1 <= n <= 61 bits (splits > 30 bits just like bitwriter).
+  (def- read-wide ((words i32-vec) (first i64) (pos i64) (n i64) (acc i64)) -> i64
+    (if (fx<= n 30)
+      (fxor (fxshl acc n) (read-small words first pos n))
+      (let ((chunk (read-small words first pos 30)))
+        (read-wide words first (fx+ pos 30) (fx- n 30) (fxor (fxshl acc 30) chunk)))))
+
+  ;; Reads `n` big-endian bits (0 <= n <= 61). n <= 0 is a no-op returning 0.
+  ;; Reading past end-of-stream or n > 61 sets overflow=true and returns 0.
+  (def bits-read ((r BitReader) (n i64)) -> BitRead
+    (cond
+      ((BitReader-overflow r) (make-BitRead 0 r))
+      ((fx<= n 0) (make-BitRead 0 r))
+      ((or (fx> n 61) (fx> n (bits-remaining r)))
+       (make-BitRead 0 (set-overflow r)))
+      (t
+       (let* ((pos (BitReader-bit-pos r))
+              (val (read-wide (BitReader-words r) (BitReader-first r) pos n 0))
+              (next-r (make-BitReader (BitReader-words r) (BitReader-first r)
+                                      (fx+ pos n) (BitReader-bit-len r) nil)))
+         (make-BitRead val next-r)))))
+
+  ;; Counts leading zero bits up to max-z=59 until a 1 bit is seen.
+  ;; Returns -1 on EOF before 1 bit or if leading zeros exceed 59.
+  (def- count-lz ((words i32-vec) (first i64) (pos i64) (blen i64) (z i64)) -> i64
+    (cond
+      ((or (fx>= pos blen) (fx> z 59)) -1)
+      ((fx= (read-small words first pos 1) 1) z)
+      (t (count-lz words first (fx+ pos 1) blen (fx+ z 1)))))
+
+  ;; Reads an unsigned Exp-Golomb code (exact inverse of bitwriter/put-ue).
+  ;; On overflowed readers bit-pos == bit-len so count-lz returns -1 immediately.
+  (def bits-read-ue ((r BitReader)) -> BitRead
+    (let* ((words (BitReader-words r))
+           (first (BitReader-first r))
+           (pos (BitReader-bit-pos r))
+           (blen (BitReader-bit-len r))
+           (z (count-lz words first pos blen 0)))
+      (if (fx< z 0)
+        (make-BitRead 0 (set-overflow r))
+        (let ((after-one (fx+ (fx+ pos z) 1)))
+          (cond
+            ((fx= z 0)
+             (make-BitRead 0 (make-BitReader words first after-one blen nil)))
+            ((fx> z (fx- blen after-one))
+             (make-BitRead 0 (set-overflow r)))
+            (t
+             (let* ((suf (read-wide words first after-one z 0))
+                    (val (fx- (fxor (fxshl 1 z) suf) 1)))
+               (make-BitRead val (make-BitReader words first (fx+ after-one z) blen nil)))))))))
+
+  ;; Reads a signed Exp-Golomb code (exact inverse of bitwriter/put-se).
+  (def bits-read-se ((r BitReader)) -> BitRead
+    (let* ((ur (bits-read-ue r))
+           (u (BitRead-val ur))
+           (s (if (fx= (fxand u 1) 1)
+                (fx+ (fxshr u 1) 1)
+                (fx- 0 (fxshr u 1)))))
+      (make-BitRead s (BitRead-reader ur))))
+
+  ;; Advances cursor to the next byte boundary (no-op if already byte-aligned or overflowed).
+  (def bits-read-align ((r BitReader)) -> BitReader
+    (let* ((pos (BitReader-bit-pos r))
+           (rem (fxand pos 7)))
+      (if (fx= rem 0)
+        r
+        (let ((next-pos (fx+ pos (fx- 8 rem))))
+          (make-BitReader (BitReader-words r) (BitReader-first r)
+                          next-pos (BitReader-bit-len r) nil))))))

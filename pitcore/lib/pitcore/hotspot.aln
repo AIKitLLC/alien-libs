@@ -1,0 +1,65 @@
+;;; lib/pitcore/hotspot.aln -- Pure zero-import K-run stability classifier & Stryker-class threshold gates.
+;;; Standalone leaf (--caps none --strict-types, zero imports).
+
+(module pitcore.hotspot
+  (export PIT-VERDICT-KILLED-CONFIRMED PIT-VERDICT-SURVIVED-CONFIRMED
+          PIT-VERDICT-UNVIABLE-CONFIRMED PIT-VERDICT-EQUIV-CONFIRMED
+          PIT-VERDICT-FLAKY-SUSPECT
+          pit-verdict-name pit-classify-krun
+          pit-threshold-band pit-threshold-passes? pit-survival-budget-ok?)
+
+  ;; Deterministic K-run mutant stability verdict constants.
+  (def PIT-VERDICT-KILLED-CONFIRMED () -> i64 1)
+  (def PIT-VERDICT-SURVIVED-CONFIRMED () -> i64 2)
+  (def PIT-VERDICT-UNVIABLE-CONFIRMED () -> i64 3)
+  (def PIT-VERDICT-EQUIV-CONFIRMED () -> i64 4)
+  (def PIT-VERDICT-FLAKY-SUSPECT () -> i64 5)
+
+  (def pit-verdict-name ((v i64)) -> str
+    (cond
+      ((fx= v 1) "KILLED_CONFIRMED")
+      ((fx= v 2) "SURVIVED_CONFIRMED")
+      ((fx= v 3) "UNVIABLE_CONFIRMED")
+      ((fx= v 4) "EQUIVALENT_CONFIRMED")
+      ((fx= v 5) "FLAKY_SUSPECT")
+      (t "UNKNOWN")))
+
+  ;; Maps raw outcome status (1=KILLED, 2=SURVIVED, 3=TIMEOUT, 4=UNVIABLE, 5=EQUIVALENT, 6=NO_COVERAGE)
+  ;; into its normalized stability class (TIMEOUT merges with KILLED; NO_COVERAGE merges with SURVIVED).
+  (def- status-class ((st i64)) -> i64
+    (cond
+      ((or (fx= st 1) (fx= st 3)) 1)
+      ((or (fx= st 2) (fx= st 6)) 2)
+      ((fx= st 5) 4)
+      (t 3)))
+
+  (def- krun-loop ((statuses i64-vec) (i i64) (n i64) (cls0 i64)) -> i64
+    (cond
+      ((fx>= i n) cls0)
+      ((fx= (status-class (i64-vec-ref statuses i)) cls0)
+       (krun-loop statuses (fx+ i 1) n cls0))
+      (t (PIT-VERDICT-FLAKY-SUSPECT))))
+
+  ;; Classifies K independent mutation-test runs for a single mutant.
+  ;; Fails closed on empty status vector -> UNVIABLE_CONFIRMED.
+  (def pit-classify-krun ((statuses i64-vec)) -> i64
+    (let ((n (i64-vec-len statuses)))
+      (if (fx= n 0)
+        (PIT-VERDICT-UNVIABLE-CONFIRMED)
+        (krun-loop statuses 1 n (status-class (i64-vec-ref statuses 0))))))
+
+  ;; Classifies score_bps against Stryker-style {high, low, break} basis-point thresholds.
+  (def pit-threshold-band ((score-bps i64) (high-bps i64) (low-bps i64) (break-bps i64)) -> str
+    (cond
+      ((fx< score-bps break-bps) "break")
+      ((fx< score-bps low-bps) "low")
+      ((fx< score-bps high-bps) "medium")
+      (t "high")))
+
+  ;; Fail-closed Stryker break threshold check (all-unviable always fails).
+  (def pit-threshold-passes? ((score-bps i64) (break-bps i64) (all-unviable bool)) -> bool
+    (and (not all-unviable) (fx>= score-bps break-bps)))
+
+  ;; Strict per-run budget gate bounding both surviving covered mutants and uncovered mutants.
+  (def pit-survival-budget-ok? ((survived i64) (no-cov i64) (max-survived i64) (max-no-cov i64)) -> bool
+    (and (fx<= survived max-survived) (fx<= no-cov max-no-cov))))

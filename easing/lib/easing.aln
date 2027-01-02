@@ -1,6 +1,9 @@
 ;;; lib/easing.aln -- Easing in Q16 fixed point; time is microseconds.
 (module easing
-  (export progress ease swing mix between q16)
+  (import easing.bezier :as bz)
+  (export progress ease swing mix between q16
+          bezier-ease bezier-css-ease bezier-css-ease-in bezier-css-ease-out bezier-css-ease-in-out
+          spring-step-q16 spring-settled? spring-pos spring-vel)
 
   ;; Position of time now inside [start, start + dur], as 0..ONE.
   (def progress ((now i64) (start i64) (dur i64)) -> i64
@@ -40,4 +43,34 @@
     (let ((d (fx- b a))) (fx+ a (fx+ (fx* (fxshr d 16) u) (fxshr (fx* (fxand d 65535) u) 16)))))
 
   ;; v * u, u in Q16.
-  (def q16 ((v i64) (u i64)) -> i64 (fxshr (fx* v u) 16)))
+  (def q16 ((v i64) (u i64)) -> i64 (fxshr (fx* v u) 16))
+
+  ;; ---- CSS Cubic-Bezier & Spring Re-Exports (delegated to pure leaf easing.bezier) ----
+
+  (def bezier-ease ((x1 i64) (y1 i64) (x2 i64) (y2 i64) (x i64)) -> i64
+    (bz/bezier-ease x1 y1 x2 y2 x))
+
+  (def bezier-css-ease ((x i64)) -> i64
+    (bz/bezier-css-ease x))
+
+  (def bezier-css-ease-in ((x i64)) -> i64
+    (bz/bezier-css-ease-in x))
+
+  (def bezier-css-ease-out ((x i64)) -> i64
+    (bz/bezier-css-ease-out x))
+
+  (def bezier-css-ease-in-out ((x i64)) -> i64
+    (bz/bezier-css-ease-in-out x))
+
+  (def spring-step-q16 ((pos i64) (vel i64) (target i64)
+                        (stiffness-q16 i64) (damping-q16 i64) (dt-q16 i64)) -> bz/SpringState
+    (bz/spring-step-q16 pos vel target stiffness-q16 damping-q16 dt-q16))
+
+  (def spring-settled? ((st bz/SpringState) (target i64) (pos-eps i64) (vel-eps i64)) -> bool
+    (bz/spring-settled? st target pos-eps vel-eps))
+
+  (def spring-pos ((st bz/SpringState)) -> i64
+    (bz/SpringState-pos st))
+
+  (def spring-vel ((st bz/SpringState)) -> i64
+    (bz/SpringState-vel st)))

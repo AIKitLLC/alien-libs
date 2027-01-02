@@ -1,0 +1,168 @@
+;;; tests/bezier_test.aln -- Exact oracle, monotonicity, overshoot, degenerate-slope, and spring tests for easing.bezier.
+(import easing :as ea)
+(import easing.bezier :as bz)
+
+(def- eq-i ((name str) (got i64) (want i64)) -> i64 !io
+  (if (fx= got want) 0 (progn (print (cat "FAIL " name ": got " (str got) " want " (str want))) 1)))
+
+(def- near-i ((name str) (got i64) (want i64) (tol i64)) -> i64 !io
+  (let ((d (if (fx< got want) (fx- want got) (fx- got want))))
+    (if (fx<= d tol) 0 (progn (print (cat "FAIL " name ": got " (str got) " want " (str want))) 1))))
+
+(def- yes ((name str) (ok bool)) -> i64 !io
+  (if ok 0 (progn (print (cat "FAIL " name)) 1)))
+
+(def- sum-list ((xs (list i64)) (acc i64)) -> i64
+  (if (null xs) acc (sum-list (cdr xs) (fx+ acc (car xs)))))
+
+(def- finish ((suite str) (xs (list i64))) -> i64 !io
+  (let ((bad (sum-list xs 0)))
+    (if (fx= bad 0) (progn (print (cat "[PASS] " suite)) 0)
+      (progn (print (cat "[FAIL] " suite ": " (str bad) " failed")) 1))))
+
+(def- fails-ea? ((f (fn () i64))) -> bool !try
+  (let ((r (xa-try f)))
+    (and (eq (at r 0) 'err) (string-eq-at (str (at r 1)) 0 "easing:"))))
+
+;; Independent pure-bisection (60-iter) oracle for B(u) = 3*(1-u)^2*u*p1 + 3*(1-u)*u^2*p2 + u^3.
+(def- bernstein ((p1 f64) (p2 f64) (u f64)) -> f64
+  (let ((om (f64- 1.0 u)))
+    (f64+ (f64* (f64* (f64* 3.0 om) (f64* om u)) p1)
+          (f64+ (f64* (f64* (f64* 3.0 om) (f64* u u)) p2)
+                (f64* u (f64* u u))))))
+
+(def- bisect-u ((x1 f64) (x2 f64) (xf f64) (lo f64) (hi f64) (k i64)) -> f64
+  (if (fx= k 0)
+    (f64* 0.5 (f64+ lo hi))
+    (let ((mid (f64* 0.5 (f64+ lo hi))))
+      (if (f64< (bernstein x1 x2 mid) xf)
+        (bisect-u x1 x2 xf mid hi (fx- k 1))
+        (bisect-u x1 x2 xf lo mid (fx- k 1))))))
+
+(def- oracle-bezier ((x1 i64) (y1 i64) (x2 i64) (y2 i64) (x i64)) -> i64
+  (let* ((inv 1.52587890625e-5)
+         (u (bisect-u (f64* (f64 x1) inv) (f64* (f64 x2) inv) (f64* (f64 x) inv) 0.0 1.0 60))
+         (yv (f64* (bernstein (f64* (f64 y1) inv) (f64* (f64 y2) inv) u) 65536.0)))
+    (f64->int (if (f64< yv -0.5) (f64- yv 0.5) (f64+ yv 0.5)))))
+
+(def- check-curve-loop ((x1 i64) (y1 i64) (x2 i64) (y2 i64) (x i64) (step i64) (prev i64) (check-mono bool)) -> i64
+  (if (fx> x 65536)
+    0
+    (let* ((got (ea/bezier-ease x1 y1 x2 y2 x))
+           (want
+             (cond
+               ((fx<= x 0) 0)
+               ((fx>= x 65536) 65536)
+               (t (oracle-bezier x1 y1 x2 y2 x))))
+           (diff (if (fx< got want) (fx- want got) (fx- got want)))
+           (mono-bad (and check-mono (fx< got prev))))
+      (if (or (fx> diff 0) mono-bad)
+        1
+        (check-curve-loop x1 y1 x2 y2 (fx+ x step) step got check-mono)))))
+
+;; Full 65537-point monotonicity check on CSS ease.
+(def- css-ease-mono? ((x i64) (prev i64)) -> bool
+  (if (fx> x 65536)
+    t
+    (let ((v (ea/bezier-css-ease x)))
+      (if (fx< v prev) nil (css-ease-mono? (fx+ x 1) v)))))
+
+(def- spring-sim ((pos i64) (vel i64) (target i64) (k i64) (c i64) (dt i64) (steps i64)) -> bz/SpringState
+  (if (fx= steps 0)
+    (bz/make-SpringState pos vel)
+    (let ((nxt (ea/spring-step-q16 pos vel target k c dt)))
+      (spring-sim (ea/spring-pos nxt) (ea/spring-vel nxt) target k c dt (fx- steps 1)))))
+
+(def- spring-tests-ok? () -> i64 (!try)
+  (let* (;; One analytical step: pos=0, vel=0, target=1.0 (65536), k=100.0, c=10.0, dt=0.0625 (4096)
+         ;; acc = -100*(0 - 1) - 10*0 = +100.0
+         ;; v1 = 0 + 100*0.0625 = 6.25 -> 409600
+         ;; p1 = 0 + 6.25*0.0625 = 0.390625 -> 25600
+         (s1 (ea/spring-step-q16 0 0 65536 6553600 655360 4096))
+         ;; Second step from s1 (non-zero pos & vel, exercises damping - c*v):
+         ;; acc = -100*(0.390625 - 1) - 10*6.25 = 60.9375 - 62.5 = -1.5625
+         ;; v2 = 6.25 + (-1.5625)*0.0625 = 6.15234375 -> 403200
+         ;; p2 = 0.390625 + 6.15234375*0.0625 = 0.775146484375 -> 50800
+         (s2 (ea/spring-step-q16 (ea/spring-pos s1) (ea/spring-vel s1) 65536 6553600 655360 4096))
+         ;; Negative velocity & negative position rounding check (exercises round-i64 negative path & exact -0.5 boundary):
+         ;; pos=0, vel=-65536 (-1.0), target=0, k=0, c=0, dt=32768 (0.5) -> v1=-65536, p1=-32768
+         (sneg (ea/spring-step-q16 0 -65536 0 0 0 32768))
+         ;; Exact -0.5 Q16 LSB test: pos=0, vel=-1, target=0, k=0, c=0, dt=32768 (0.5) -> p1*65536 = -0.5 -> rounds to 0!
+         ;; And pos=0, vel=-2, target=0, k=0, c=0, dt=32768 -> p1*65536 = -1.0 -> -1!
+         ;; And pos=0, vel=-1, target=0, k=0, c=0, dt=49152 (0.75) -> p1*65536 = -0.75 -> rounds to -1!
+         (shalf (ea/spring-step-q16 0 -1 0 0 0 32768))
+         (sthreeq (ea/spring-step-q16 0 -1 0 0 0 49152))
+         ;; dt = 0 returns unchanged state
+         (szero (ea/spring-step-q16 12345 -6789 65536 6553600 655360 0))
+         ;; Critically damped convergence: k=100, c=20, dt=1/64 (1024), 240 steps -> settled at target=65536
+         (settled (spring-sim 0 0 65536 6553600 1310720 1024 240))
+         ;; Exact settlement boundary checks (pos-eps & vel-eps inclusive, negative diff & vel)
+         (st-edge-ok (bz/make-SpringState 65531 -10))
+         (st-edge-pbad (bz/make-SpringState 65530 -10))
+         (st-edge-vbad (bz/make-SpringState 65531 -11))
+         ;; Validation error guards
+         (ek (fails-ea? (lambda () -> i64 (ea/spring-pos (ea/spring-step-q16 0 0 65536 -1 0 1024)))))
+         (ec (fails-ea? (lambda () -> i64 (ea/spring-pos (ea/spring-step-q16 0 0 65536 0 -1 1024)))))
+         (edt (fails-ea? (lambda () -> i64 (ea/spring-pos (ea/spring-step-q16 0 0 65536 0 0 -1)))))
+         (ep (fails-ea? (lambda () -> i64 (if (ea/spring-settled? st-edge-ok 65536 -1 10) 1 0))))
+         (ev (fails-ea? (lambda () -> i64 (if (ea/spring-settled? st-edge-ok 65536 5 -1) 1 0)))))
+    (if (and (fx= (ea/spring-pos s1) 25600)
+             (fx= (ea/spring-vel s1) 409600)
+             (fx= (ea/spring-pos s2) 50800)
+             (fx= (ea/spring-vel s2) 403200)
+             (fx= (ea/spring-pos sneg) -32768)
+             (fx= (ea/spring-vel sneg) -65536)
+             (fx= (ea/spring-pos shalf) 0)
+             (fx= (ea/spring-pos sthreeq) -1)
+             (fx= (ea/spring-pos szero) 12345)
+             (fx= (ea/spring-vel szero) -6789)
+             (ea/spring-settled? settled 65536 8 64)
+             (ea/spring-settled? st-edge-ok 65536 5 10)
+             (not (ea/spring-settled? st-edge-pbad 65536 5 10))
+             (not (ea/spring-settled? st-edge-vbad 65536 5 10))
+             (ea/spring-settled? (bz/make-SpringState 65541 10) 65536 5 10)
+             (not (ea/spring-settled? (bz/make-SpringState 65542 10) 65536 5 10))
+             (not (ea/spring-settled? (bz/make-SpringState 65541 11) 65536 5 10))
+             (ea/spring-settled? (bz/make-SpringState 65536 0) 65536 0 0)
+             ek ec edt ep ev)
+      0 1)))
+
+(def- bezier-guards-ok? () -> i64 (!try)
+  (let* ((e1 (fails-ea? (lambda () -> i64 (ea/bezier-ease -1 0 65536 65536 32768))))
+         (e2 (fails-ea? (lambda () -> i64 (ea/bezier-ease 65537 0 65536 65536 32768))))
+         (e3 (fails-ea? (lambda () -> i64 (ea/bezier-ease 0 0 -1 65536 32768))))
+         (e4 (fails-ea? (lambda () -> i64 (ea/bezier-ease 0 0 65537 65536 32768))))
+         ;; Boundary control points x1=0, x2=65536 and x1=65536, x2=0 must be accepted
+         (ok-b1 (ea/bezier-ease 0 0 65536 65536 32768))
+         (ok-b2 (ea/bezier-ease 65536 0 0 65536 32768))
+         ;; Endpoints and out-of-range clamping
+         (lo0 (ea/bezier-ease 16384 6554 16384 65536 0))
+         (lon (ea/bezier-ease 16384 6554 16384 65536 -500))
+         (hi1 (ea/bezier-ease 16384 6554 16384 65536 65536))
+         (hip (ea/bezier-ease 16384 6554 16384 65536 70000)))
+    (if (and e1 e2 e3 e4
+             (fx= ok-b1 32768)
+             (fx= ok-b2 32768)
+             (fx= lo0 0) (fx= lon 0) (fx= hi1 65536) (fx= hip 65536))
+      0 1)))
+
+(def xa-cli-main () -> i64 (!io !try)
+  (finish "easing.bezier" (list
+    (eq-i "CSS ease oracle (0 LSB error + monotone)" (check-curve-loop 16384 6554 16384 65536 0 257 0 t) 0)
+    (eq-i "CSS ease-in oracle" (check-curve-loop 27525 0 65536 65536 0 257 0 t) 0)
+    (eq-i "CSS ease-out oracle" (check-curve-loop 0 0 38011 65536 0 257 0 t) 0)
+    (eq-i "CSS ease-in-out oracle" (check-curve-loop 27525 0 38011 65536 0 257 0 t) 0)
+    (eq-i "steep zero-derivative (0,0,1,1) oracle" (check-curve-loop 0 0 65536 65536 0 257 0 t) 0)
+    (eq-i "inflection zero-slope (1,0,0,1) oracle" (check-curve-loop 65536 0 0 65536 0 257 0 t) 0)
+    (eq-i "vertical tangent (0,1,1,0) oracle" (check-curve-loop 0 65536 65536 0 0 257 0 nil) 0)
+    (eq-i "triple-root flat (0,0,0,0) oracle" (check-curve-loop 0 0 0 0 0 257 0 t) 0)
+    (eq-i "overshoot/undershoot (0.34,1.56,0.64,-0.35) oracle" (check-curve-loop 22282 102236 41943 -22938 0 257 0 nil) 0)
+    (eq-i "x=1 & x=65535 on steep (0,1,1,0)" (fx+ (if (fx= (ea/bezier-ease 0 65536 65536 0 1) (oracle-bezier 0 65536 65536 0 1)) 0 1)
+                                                 (if (fx= (ea/bezier-ease 0 65536 65536 0 65535) (oracle-bezier 0 65536 65536 0 65535)) 0 1)) 0)
+    (yes "CSS ease strictly non-decreasing across all 65537 points" (css-ease-mono? 0 0))
+    (eq-i "CSS preset ease-in at 0.5" (ea/bezier-css-ease-in 32768) (oracle-bezier 27525 0 65536 65536 32768))
+    (eq-i "CSS preset ease-out at 0.5" (ea/bezier-css-ease-out 32768) (oracle-bezier 0 0 38011 65536 32768))
+    (eq-i "CSS preset ease-in-out at 0.5" (ea/bezier-css-ease-in-out 32768) (oracle-bezier 27525 0 38011 65536 32768))
+    (eq-i "CSS preset ease at 0.25" (ea/bezier-css-ease 16384) (oracle-bezier 16384 6554 16384 65536 16384))
+    (eq-i "bezier validation guards & clamping" (bezier-guards-ok?) 0)
+    (eq-i "spring-step-q16 analytical, rounding, convergence & guards" (spring-tests-ok?) 0))))

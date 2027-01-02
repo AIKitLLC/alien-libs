@@ -1,0 +1,294 @@
+;;; tests/bitreader_test.aln -- Comprehensive roundtrip, boundary, overflow, and byte-buffer tests for bitwriter.bitreader.
+(import bitwriter :as bw)
+(import bitwriter.bitreader :as br)
+
+(def- eq-i ((name str) (got i64) (want i64)) -> i64 !io
+  (if (fx= got want) 0 (progn (print (cat "FAIL " name ": got " (str got) " want " (str want))) 1)))
+
+(def- yes ((name str) (ok bool)) -> i64 !io
+  (if ok 0 (progn (print (cat "FAIL " name)) 1)))
+
+(def- sum-list ((xs (list i64)) (acc i64)) -> i64
+  (if (null xs) acc (sum-list (cdr xs) (fx+ acc (car xs)))))
+
+(def- finish ((suite str) (xs (list i64))) -> i64 !io
+  (let ((bad (sum-list xs 0)))
+    (if (fx= bad 0) (progn (print (cat "[PASS] " suite)) 0)
+      (progn (print (cat "[FAIL] " suite ": " (str bad) " failed")) 1))))
+
+(def- fails-br? ((f (fn () i64))) -> bool !try
+  (let ((r (xa-try f)))
+    (and (eq (at r 0) 'err) (string-eq-at (str (at r 1)) 0 "bitreader:"))))
+
+(def- fresh-bw ((end i64)) -> !i32-vec
+  (bw/bits-reset (i32-vec-make 120 0) 16 end))
+
+(def- write-raws ((v !i32-vec) (xs (list i64))) -> !i32-vec
+  (if (null xs) v (write-raws (bw/put-bits v (car xs) (car (cdr xs))) (cdr (cdr xs)))))
+
+(def- read-raws-check ((r br/BitReader) (xs (list i64))) -> i64
+  (if (null xs)
+    (if (bw/bitreader-overflow? r) 1 0)
+    (let* ((nb (car xs))
+           (want (car (cdr xs)))
+           (res (bw/bits-read r nb))
+           (got (bw/bitread-val res))
+           (nr (bw/bitread-reader res)))
+      (if (or (bw/bitreader-overflow? nr) (not (fx= got want)))
+        1
+        (read-raws-check nr (cdr (cdr xs)))))))
+
+(def- write-ues ((v !i32-vec) (xs (list i64))) -> !i32-vec
+  (if (null xs) v (write-ues (bw/put-ue v (car xs)) (cdr xs))))
+
+(def- read-ues-check ((r br/BitReader) (xs (list i64))) -> i64
+  (if (null xs)
+    (if (bw/bitreader-overflow? r) 1 0)
+    (let* ((want (car xs))
+           (res (bw/bits-read-ue r))
+           (got (bw/bitread-val res))
+           (nr (bw/bitread-reader res)))
+      (if (or (bw/bitreader-overflow? nr) (not (fx= got want)))
+        1
+        (read-ues-check nr (cdr xs))))))
+
+(def- write-ses ((v !i32-vec) (xs (list i64))) -> !i32-vec
+  (if (null xs) v (write-ses (bw/put-se v (car xs)) (cdr xs))))
+
+(def- read-ses-check ((r br/BitReader) (xs (list i64))) -> i64
+  (if (null xs)
+    (if (bw/bitreader-overflow? r) 1 0)
+    (let* ((want (car xs))
+           (res (bw/bits-read-se r))
+           (got (bw/bitread-val res))
+           (nr (bw/bitread-reader res)))
+      (if (or (bw/bitreader-overflow? nr) (not (fx= got want)))
+        1
+        (read-ses-check nr (cdr xs))))))
+
+(def- raw-roundtrip-ok? () -> i64
+  (let* ((pairs (list 13 703 23 8382161 19 206688 13 3957 10 808 4 3 21 1718190
+                      2 3 13 1814 9 411 5 15 21 1695612 3 5 18 186020 30 1073741823
+                      31 2147483647 32 4294967295 1 1 1 0 45 23456789012345
+                      60 1152921504606846975 61 -384307168202282326))
+         (w (bw/bits-finish (write-raws (fresh-bw 100) pairs) 16))
+         (nbytes (i32-vec-ref w (bw/S-NBYTES)))
+         (r0 (bw/bitreader-new w 16 nbytes)))
+    (read-raws-check r0 pairs)))
+
+(def- ue-roundtrip-ok? () -> i64
+  (let* ((vals (list 0 1 2 3 4 7 15 31 62 63 64 255 1024 4094 4095 4096
+                     65534 65535 100000 1073741823 2147483646 576460752303423487))
+         (w (bw/bits-finish (write-ues (fresh-bw 100) vals) 16))
+         (nbytes (i32-vec-ref w (bw/S-NBYTES)))
+         (r0 (bw/bitreader-new w 16 nbytes)))
+    (read-ues-check r0 vals)))
+
+(def- se-roundtrip-ok? () -> i64
+  (let* ((vals (list 0 1 -1 2 -2 3 -3 127 -128 379 -713 -898 65535 -65535 536870912 -536870912))
+         (w (bw/bits-finish (write-ses (fresh-bw 100) vals) 16))
+         (nbytes (i32-vec-ref w (bw/S-NBYTES)))
+         (r0 (bw/bitreader-new w 16 nbytes)))
+    (read-ses-check r0 vals)))
+
+;; Exhaustively verify word-boundary crossings for widths 1..32 across bit offsets 0..31.
+(def- cross-one ((pre i64) (w i64)) -> i64
+  (let* ((pv (if (fx= pre 0) 0 (fxor (fxshl 1 (fx- pre 1)) 1)))
+         (wv (fxand 2863311530 (fx- (fxshl 1 w) 1)))
+         (buf (bw/bits-finish (bw/put-bits (bw/put-bits (fresh-bw 100) pre pv) w wv) 16))
+         (r0 (br/bitreader-new buf 16 (i32-vec-ref buf (bw/S-NBYTES))))
+         (a (br/bits-read r0 pre))
+         (b (br/bits-read (br/BitRead-reader a) w))
+         (trail (br/bits-read (br/BitRead-reader b) 1))
+         (aligned (br/bits-read-align (br/BitRead-reader trail))))
+    (if (and (fx= (br/BitRead-val a) pv)
+             (fx= (br/BitRead-val b) wv)
+             (fx= (br/BitRead-val trail) 1)
+             (not (br/BitReader-overflow aligned))
+             (fx= (br/bits-remaining aligned) 0))
+      0 1)))
+
+(def- cross-widths ((pre i64) (w i64) (bad i64)) -> i64
+  (if (fx> w 32) bad (cross-widths pre (fx+ w 1) (fx+ bad (cross-one pre w)))))
+
+(def- cross-all ((pre i64) (bad i64)) -> i64
+  (if (fx> pre 31) bad (cross-all (fx+ pre 1) (cross-widths pre 1 bad))))
+
+(def- from-bytes-ok? () -> i64
+  (let* (((u0 !u8-vec) (u8-vec-make 6 0))
+         ((u1 !u8-vec) (u8-vec-set u0 0 171))
+         ((u2 !u8-vec) (u8-vec-set u1 1 205))
+         ((u3 !u8-vec) (u8-vec-set u2 2 239))
+         ((u4 !u8-vec) (u8-vec-set u3 3 18))
+         ((u5 !u8-vec) (u8-vec-set u4 4 128))
+         (raw (u8-vec-set u5 5 52))
+         ;; 0xABCDEF12 0x8034
+         (r0 (bw/bitreader-from-bytes raw))
+         (a (bw/bits-read r0 12))
+         (b (bw/bits-read (bw/bitread-reader a) 20))
+         (c (bw/bits-read (bw/bitread-reader b) 1))
+         (r-al (bw/bits-read-align (bw/bitread-reader c)))
+         (r-al2 (bw/bits-read-align r-al))
+         (d (bw/bits-read r-al2 8))
+         (empty-r (bw/bitreader-from-bytes (u8-vec-make 0 0)))
+         ;; Single-byte buffer exercises b1/b2/b3 padding bounds in pack-word-at.
+         (one-b (bw/bitreader-from-bytes (u8-vec-make 1 165)))
+         (one-rd (bw/bits-read one-b 8))
+         ;; Two-byte buffer exercises b2/b3 padding bounds.
+         (two-b (bw/bitreader-from-bytes (u8-vec-set (u8-vec-make 2 90) 1 60)))
+         (two-rd (bw/bits-read two-b 16))
+         ;; Three-byte buffer exercises b3 padding bound.
+         (three-b (bw/bitreader-from-bytes (u8-vec-set (u8-vec-set (u8-vec-make 3 1) 1 2) 2 3)))
+         (three-rd (bw/bits-read three-b 24))
+         ;; Two-word (8-byte) buffer exercises b3 at word 1 (bi=4, bi+3=7 != bi-3=1).
+         ((e0 !u8-vec) (u8-vec-make 8 0))
+         ((e1 !u8-vec) (u8-vec-set e0 0 128))
+         ((e2 !u8-vec) (u8-vec-set e1 4 17))
+         ((e3 !u8-vec) (u8-vec-set e2 5 34))
+         ((e4 !u8-vec) (u8-vec-set e3 6 51))
+         (eight-raw (u8-vec-set e4 7 68))
+         (r8 (br/bitreader-from-bytes eight-raw))
+         (r8-a (br/bits-read r8 32))
+         (r8-b (br/bits-read (br/BitRead-reader r8-a) 32)))
+    (if (and (fx= (bw/bitreader-len r0) 48)
+             (fx= (i32-vec-len (br/BitReader-words r0)) 2)
+             (fx= (bw/bitreader-pos r0) 0)
+             (fx= (bw/bits-remaining r0) 48)
+             (fx= (bw/bitread-val a) 2748)
+             (fx= (bw/bitread-val b) 913170)
+             (fx= (bw/bitread-val c) 1)
+             (fx= (bw/bitreader-pos r-al) 40)
+             (fx= (bw/bitreader-pos r-al2) 40)
+             (fx= (bw/bitread-val d) 52)
+             (fx= (bw/bits-remaining (bw/bitread-reader d)) 0)
+             (not (bw/bitreader-overflow? (bw/bitread-reader d)))
+             (fx= (bw/bits-remaining empty-r) 0)
+             (fx= (i32-vec-len (br/BitReader-words empty-r)) 0)
+             (fx= (bw/bitread-val one-rd) 165)
+             (fx= (bw/bitread-val two-rd) 23100)
+             (fx= (bw/bitread-val three-rd) 66051)
+             ;; Word 0 of eight-raw is exact 0x80000000 -> signed i32 -2147483648
+             (fx= (i32-vec-ref (br/BitReader-words r8) 0) -2147483648)
+             (fx= (i32-vec-len (br/BitReader-words r8)) 2)
+             (fx= (br/BitRead-val r8-a) 2147483648)
+             (fx= (br/BitRead-val r8-b) 287454020))
+      0 1)))
+
+(def- overflow-and-edges-ok? () -> i64
+  (let* ((w1 (i32-vec-set (i32-vec-make 4 0) 0 -2147483648))
+         ;; 1 byte = 0x80 (bits: 1, 0, 0, 0, 0, 0, 0, 0)
+         (r0 (br/bitreader-new w1 0 1))
+         ;; n <= 0 is no-op
+         (z0 (br/bits-read r0 0))
+         (zn (br/bits-read (br/BitRead-reader z0) -5))
+         ;; Read MSB = 1
+         (b1 (br/bits-read (br/BitRead-reader zn) 1))
+         ;; Reading 8 more bits overflows (only 7 left)
+         (ov1 (br/bits-read (br/BitRead-reader b1) 8))
+         ;; Subsequent reads & align on overflowed reader stay overflowed and return 0
+         (ov2 (br/bits-read (br/BitRead-reader ov1) 1))
+         (ov3 (br/bits-read-ue (br/BitRead-reader ov1)))
+         (ov4 (br/bits-read-se (br/BitRead-reader ov1)))
+         (ov-al (br/bits-read-align (br/BitRead-reader ov1)))
+         ;; Reading n > 61 on a large buffer still overflows
+         (rbig (br/bitreader-new (i32-vec-make 10 0) 0 40))
+         (ov62 (br/bits-read rbig 62))
+         ;; Exact 61-bit read works on 8-byte buffer
+         (ok61 (br/bits-read rbig 61))
+         ;; UE on all-zeros 8-bit buffer -> EOF before 1 bit -> overflow
+         (rzero (br/bitreader-new (i32-vec-make 4 0) 0 1))
+         (ov-ue-eof (br/bits-read-ue rzero))
+         ;; UE with 60 leading zeros followed by 1 -> exceeds max-z=59 -> overflow
+         ;; 60 zeros = 32 + 28 zeros, then bit 60 (word 1, bit 3 from LSB -> 0x00000008)
+         (w60 (i32-vec-set (i32-vec-make 6 0) 1 8))
+         (r60 (br/bitreader-new w60 0 24))
+         (ov-ue-60 (br/bits-read-ue r60))
+         ;; UE with 59 leading zeros followed by 1 + 59 zero suffix bits -> exact max z=59 = (1<<59)-1!
+         ;; 59 zeros = 32 + 27 zeros, then 1 at bit 59 (word 1, bit 4 -> 16)
+         (w59 (i32-vec-set (i32-vec-make 6 0) 1 16))
+         (r59 (br/bitreader-new w59 0 24))
+         (ok-ue-59 (br/bits-read-ue r59))
+         ;; UE where 1 bit is at last bit of byte -> z=7 zeros, 1 at bit 7, 0 bits left for 7-bit suffix -> overflow!
+         (w-trunc (i32-vec-set (i32-vec-make 2 0) 0 16777216))
+         (r-trunc (br/bitreader-new w-trunc 0 1))
+         (ov-ue-suf (br/bits-read-ue r-trunc))
+         ;; UE with exact suffix available: byte 0 = 0x08 (4 zeros, 1, 3 zeros), byte 1 = 0x80 (1 zero? no, bit 8 is 1) -> z=4, suffix = 0b0001 = 1 -> val = 16+1-1 = 16
+         ;; Wait: 0x08 = 00001000, so 4 zeros, 1, 3 suffix bits (000) in byte 0, 1 suffix bit from byte 1 (1) -> suf=1, val=16, exact 9 bits!
+         ;; Let's test exact boundary where suffix hits exact bit-len: 1 byte = 0x10 = 00010000 (3 zeros, 1, 3 suffix bits -> 7 bits), 0x08 = 00001000 (4 zeros, 1, 3 bits left -> fails!).
+         ;; Exact fit: 0x12 = 00010010 (3 zeros, 1, 001 -> suf=1 -> val=8, leaves 1 bit); 0x10 at bit-pos 1 -> 2 zeros, 1, 0000 -> wait: 1 byte = 0x0F (4 zeros, 1, 111 -> only 3 left, fails).
+         ;; 1 byte = 0x2F = 00101111 -> after 2 bits (00), wait: start at bit 0, 0x00000000... let's test exact fit with 3 zeros, 1, 3 suf bits at bit-pos 1 (1+3+1+3 = 8 bits)!
+         ;; byte 0 = 0x8A = 10001010 -> read 1 bit (1), then remaining 7 bits = 0001010 -> 3 zeros, 1, 010 (suf=2 -> val = 8+2-1 = 9, exact bit-len = 8!)
+         (r-exact (br/bitreader-from-bytes (u8-vec-make 1 138)))
+         (re1 (br/bits-read r-exact 1))
+         (re2 (br/bits-read-ue (br/BitRead-reader re1)))
+         ;; SE propagating overflow from UE
+         (ov-se-eof (br/bits-read-se rzero))
+         ;; Tightly-sized 1-word (4-byte) buffer boundary checks (kills read-small n==avail,
+         ;; read-wide n==30 at EOF, bits-read n==0 at EOF, and count-lz pos==blen OOB!).
+         (tight-w (i32-vec-make 1 -1430532899))
+         (rt0 (br/bitreader-new tight-w 0 4))
+         (rt-2 (br/bits-read rt0 2))
+         (rt-30 (br/bits-read (br/BitRead-reader rt-2) 30))
+         (rt-zero-eof (br/bits-read (br/BitRead-reader rt-30) 0))
+         (tight-z (br/bitreader-new (i32-vec-make 1 0) 0 4))
+         (rt-ue-eof (br/bits-read-ue tight-z)))
+    (if (and (fx= (br/BitRead-val z0) 0)
+             (fx= (br/BitReader-bit-pos (br/BitRead-reader z0)) 0)
+             (fx= (br/BitRead-val zn) 0)
+             (fx= (br/BitReader-bit-pos (br/BitRead-reader zn)) 0)
+             (fx= (br/BitRead-val b1) 1)
+             (fx= (br/BitRead-val ov1) 0)
+             (br/BitReader-overflow (br/BitRead-reader ov1))
+             (fx= (br/bits-remaining (br/BitRead-reader ov1)) 0)
+             (fx= (br/BitRead-val ov2) 0)
+             (br/BitReader-overflow (br/BitRead-reader ov2))
+             (fx= (br/BitRead-val ov3) 0)
+             (br/BitReader-overflow (br/BitRead-reader ov3))
+             (fx= (br/BitRead-val ov4) 0)
+             (br/BitReader-overflow (br/BitRead-reader ov4))
+             (br/BitReader-overflow ov-al)
+             (br/BitReader-overflow (br/BitRead-reader ov62))
+             (not (br/BitReader-overflow (br/BitRead-reader ok61)))
+             (fx= (br/BitReader-bit-pos (br/BitRead-reader ok61)) 61)
+             (br/BitReader-overflow (br/BitRead-reader ov-ue-eof))
+             (br/BitReader-overflow (br/BitRead-reader ov-ue-60))
+             (not (br/BitReader-overflow (br/BitRead-reader ok-ue-59)))
+             (fx= (br/BitRead-val ok-ue-59) 576460752303423487)
+             (br/BitReader-overflow (br/BitRead-reader ov-ue-suf))
+             (not (br/BitReader-overflow (br/BitRead-reader re2)))
+             (fx= (br/BitRead-val re2) 9)
+             (fx= (br/bits-remaining (br/BitRead-reader re2)) 0)
+             (br/BitReader-overflow (br/BitRead-reader ov-se-eof))
+             (fx= (br/BitRead-val rt-2) 2)
+             (fx= (br/BitRead-val rt-30) 716950749)
+             (fx= (br/bits-remaining (br/BitRead-reader rt-30)) 0)
+             (not (br/BitReader-overflow (br/BitRead-reader rt-zero-eof)))
+             (fx= (br/BitRead-val rt-zero-eof) 0)
+             (br/BitReader-overflow (br/BitRead-reader rt-ue-eof)))
+      0 1)))
+
+(def- ctor-guards-ok? () -> i64 (!try)
+  (let* ((w (i32-vec-make 2 0))
+         (ok-exact (br/bitreader-new w 0 8))
+         (ok-zero (br/bitreader-new w 2 0))
+         (ok-off (br/bitreader-new w 1 4))
+         (e1 (fails-br? (lambda () -> i64 (br/bits-remaining (br/bitreader-new w -1 4)))))
+         (e2 (fails-br? (lambda () -> i64 (br/bits-remaining (br/bitreader-new w 0 -1)))))
+         (e3 (fails-br? (lambda () -> i64 (br/bits-remaining (br/bitreader-new w 0 9)))))
+         (e4 (fails-br? (lambda () -> i64 (br/bits-remaining (br/bitreader-new w 1 5)))))
+         (e5 (fails-br? (lambda () -> i64 (br/bits-remaining (br/bitreader-new w 3 0))))))
+    (if (and (fx= (br/bits-remaining ok-exact) 64)
+             (fx= (br/bits-remaining ok-zero) 0)
+             (fx= (br/bits-remaining ok-off) 32)
+             e1 e2 e3 e4 e5)
+      0 1)))
+
+(def xa-cli-main () -> i64 (!io !try)
+  (finish "bitreader" (list
+    (eq-i "raw bits 1..61 roundtrip" (raw-roundtrip-ok?) 0)
+    (eq-i "unsigned exp-golomb roundtrip" (ue-roundtrip-ok?) 0)
+    (eq-i "signed exp-golomb roundtrip" (se-roundtrip-ok?) 0)
+    (eq-i "word-crossing widths 1..32 x offsets 0..31 (1024 cases)" (cross-all 0 0) 0)
+    (eq-i "from-bytes + align + facade wrappers" (from-bytes-ok?) 0)
+    (eq-i "overflow, EOF, max-z=59, suffix truncation" (overflow-and-edges-ok?) 0)
+    (eq-i "constructor validation guards" (ctor-guards-ok?) 0))))

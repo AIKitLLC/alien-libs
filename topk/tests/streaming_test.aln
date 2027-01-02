@@ -1,0 +1,207 @@
+;;; tests/streaming_test.aln -- Exact parity vs batch topk, merge, NaN/Inf/tie stability, and 200K-item bounded-memory stress tests.
+(import topk :as top)
+(import topk.streaming :as st)
+
+(def- eq-i ((name str) (got i64) (want i64)) -> i64 !io
+  (if (fx= got want) 0 (progn (print (cat "FAIL " name ": got " (str got) " want " (str want))) 1)))
+
+(def- yes ((name str) (ok bool)) -> i64 !io
+  (if ok 0 (progn (print (cat "FAIL " name)) 1)))
+
+(def- sum-list ((xs (list i64)) (acc i64)) -> i64
+  (if (null xs) acc (sum-list (cdr xs) (fx+ acc (car xs)))))
+
+(def- finish ((suite str) (xs (list i64))) -> i64 !io
+  (let ((bad (sum-list xs 0)))
+    (if (fx= bad 0) (progn (print (cat "[PASS] " suite)) 0)
+      (progn (print (cat "[FAIL] " suite ": " (str bad) " failed")) 1))))
+
+(def- fails-tk? ((f (fn () i64))) -> bool !try
+  (let ((r (xa-try f)))
+    (and (eq (at r 0) 'err) (string-eq-at (str (at r 1)) 0 "topk:"))))
+
+(def- eq-i64v? ((a i64-vec) (b i64-vec) (i i64)) -> bool
+  (cond
+    ((not (fx= (i64-vec-len a) (i64-vec-len b))) nil)
+    ((fx= i (i64-vec-len a)) t)
+    ((fx= (i64-vec-ref a i) (i64-vec-ref b i)) (eq-i64v? a b (fx+ i 1)))
+    (t nil)))
+
+(def- eq-list? ((a i64-vec) (xs (list i64)) (i i64)) -> bool
+  (cond
+    ((and (null xs) (fx= i (i64-vec-len a))) t)
+    ((or (null xs) (fx>= i (i64-vec-len a))) nil)
+    ((fx= (i64-vec-ref a i) (car xs)) (eq-list? a (cdr xs) (fx+ i 1)))
+    (t nil)))
+
+(def- scores-match? ((ids i64-vec) (got f64-vec) (src f64-vec) (i i64)) -> bool
+  (if (fx= i (i64-vec-len ids))
+    t
+    (let ((g (f64-vec-ref got i))
+          (w (f64-vec-ref src (i64-vec-ref ids i))))
+      (if (or (f64= g w) (and (not (f64= g g)) (not (f64= w w))))
+        (scores-match? ids got src (fx+ i 1))
+        nil))))
+
+(def- feed-range ((src f64-vec) (i i64) (end i64) (acc !i64-vec)) -> !i64-vec
+  (if (fx= i end)
+    acc
+    (feed-range src (fx+ i 1) end (top/topk-stream-push! acc i (f64-vec-ref src i)))))
+
+;; Deterministic LCG float generator covering positive, negative, fractional & tie values.
+(def- fill-scores ((i i64) (n i64) (seed i64) (out !f64-vec)) -> f64-vec
+  (if (fx= i n)
+    out
+    (let* ((s (fxand (fx+ (fx* seed 1103515245) 12345) 2147483647))
+           (v (f64* (f64 (fx- (fxmod s 401) 200)) 0.25)))
+      (fill-scores (fx+ i 1) n s (f64-vec-set out i v)))))
+
+(def- parity-one ((scores f64-vec) (k i64) (n i64)) -> i64
+  (let* (((acc !i64-vec) (feed-range scores 0 n (top/topk-stream-new k)))
+         (got-ids (top/topk-stream-sorted acc))
+         (got-sc (top/topk-stream-sorted-scores acc))
+         (want-ids (top/sorted-ids scores k n))
+         (want-cut (top/cutoff scores k n))
+         (got-cut (top/topk-stream-cutoff-id acc))
+         (got-cs (top/topk-stream-cutoff-score acc))
+         (ok-cut (if (fx= want-cut -1)
+                   (and (fx= got-cut -1) (not (f64= got-cs got-cs)))
+                   (let ((ws (f64-vec-ref scores want-cut)))
+                     (and (fx= got-cut want-cut)
+                          (or (f64= got-cs ws) (and (not (f64= got-cs got-cs)) (not (f64= ws ws))))))))
+         ;; Calling sorted twice proves non-destructive borrow!
+         (got-ids2 (top/topk-stream-sorted acc)))
+    (if (and (fx= (top/topk-stream-cap acc) k)
+             (fx= (top/topk-stream-len acc) (i64-vec-len want-ids))
+             ok-cut
+             (eq-i64v? got-ids want-ids 0)
+             (eq-i64v? got-ids2 want-ids 0)
+             (scores-match? got-ids got-sc scores 0))
+      0 1)))
+
+(def- parity-sweep ((scores f64-vec) (ks (list i64))) -> i64
+  (if (null ks)
+    0
+    (fx+ (parity-one scores (car ks) (f64-vec-len scores))
+         (parity-sweep scores (cdr ks)))))
+
+;; Exhaustive reverse-order & duplicate-ID insert to kill every sift-up / sift-down branch.
+(def- push-reverse ((i i64) (acc !i64-vec)) -> !i64-vec
+  (if (fx< i 0)
+    acc
+    (push-reverse (fx- i 1) (top/topk-stream-push! acc i (f64 i)))))
+
+(def- edges-and-nan-ok? () -> i64
+  (let* ((nan (f64/ 0.0 0.0))
+         (pinf (f64/ 1.0 0.0))
+         (ninf (f64/ -1.0 0.0))
+         ;; [NaN, -Inf, -1.5, 0.0, NaN, +Inf, +Inf, -Inf, -0.0]
+         ((s0 !f64-vec) (f64-vec-make 9 0.0))
+         ((s1 !f64-vec) (f64-vec-set s0 0 nan))
+         ((s2 !f64-vec) (f64-vec-set s1 1 ninf))
+         ((s3 !f64-vec) (f64-vec-set s2 2 -1.5))
+         ((s4 !f64-vec) (f64-vec-set s3 3 0.0))
+         ((s5 !f64-vec) (f64-vec-set s4 4 nan))
+         ((s6 !f64-vec) (f64-vec-set s5 5 pinf))
+         ((s7 !f64-vec) (f64-vec-set s6 6 pinf))
+         ((s8 !f64-vec) (f64-vec-set s7 7 ninf))
+         (sc (f64-vec-set s8 8 -0.0))
+         (p-nan (parity-sweep sc (list 0 1 2 3 4 5 7 9 12)))
+         ;; All-NaN stream with reverse IDs: lower IDs must replace higher NaN IDs!
+         ((an0 !i64-vec) (top/topk-stream-new 3))
+         ((an1 !i64-vec) (top/topk-stream-push! an0 50 nan))
+         ((an2 !i64-vec) (top/topk-stream-push! an1 20 nan))
+         ((an3 !i64-vec) (top/topk-stream-push! an2 40 nan))
+         ((an4 !i64-vec) (top/topk-stream-push! an3 10 nan))
+         ((an5 !i64-vec) (top/topk-stream-push! an4 30 nan))
+         ((an6 !i64-vec) (top/topk-stream-push! an5 60 nan))
+         (an-ids (top/topk-stream-sorted an6))
+         ;; Equal non-NaN scores with reverse IDs: lower IDs must beat higher IDs in both sift-up and sift-down!
+         ((eq0 !i64-vec) (top/topk-stream-new 4))
+         ((eq1 !i64-vec) (top/topk-stream-push! eq0 9 5.0))
+         ((eq2 !i64-vec) (top/topk-stream-push! eq1 3 5.0))
+         ((eq3 !i64-vec) (top/topk-stream-push! eq2 7 5.0))
+         ((eq4 !i64-vec) (top/topk-stream-push! eq3 1 5.0))
+         ((eq5 !i64-vec) (top/topk-stream-push! eq4 2 5.0))
+         ((eq6 !i64-vec) (top/topk-stream-push! eq5 8 5.0))
+         ((eq7 !i64-vec) (top/topk-stream-push! eq6 4 5.0))
+         (eq-ids (top/topk-stream-sorted eq7))
+         ;; Reverse order push into k=10 of 0..30
+         ((rev !i64-vec) (push-reverse 30 (top/topk-stream-new 10)))
+         (rev-ids (top/topk-stream-sorted rev))
+         ;; Empty accumulator sorted-scores & sorted & cutoff
+         ((emp !i64-vec) (top/topk-stream-new 5))
+         (emp-ids (top/topk-stream-sorted emp))
+         (emp-sc (top/topk-stream-sorted-scores emp))
+         (emp-cid (top/topk-stream-cutoff-id emp))
+         (emp-csc (top/topk-stream-cutoff-score emp))
+         ;; Capacity 0 stays empty after push
+         ((z0 !i64-vec) (top/topk-stream-push! (top/topk-stream-new 0) 7 99.0)))
+    (if (and (fx= p-nan 0)
+             (eq-list? an-ids (list 10 20 30) 0)
+             (eq-list? eq-ids (list 1 2 3 4) 0)
+             (eq-list? rev-ids (list 30 29 28 27 26 25 24 23 22 21) 0)
+             (fx= (i64-vec-len emp-ids) 0)
+             (fx= (f64-vec-len emp-sc) 0)
+             (fx= emp-cid -1)
+             (not (f64= emp-csc emp-csc))
+             (fx= (top/topk-stream-len z0) 0)
+             (fx= (top/topk-stream-cap z0) 0))
+      0 1)))
+
+(def- merge-ok? () -> i64
+  (let* ((scores (fill-scores 0 120 42 (f64-vec-make 120 0.0)))
+         ;; Split 120 items into 3 shards (k=7 each) and merge in both orders (testing cap_a > cap_b and cap_a < cap_b)
+         ((s1 !i64-vec) (feed-range scores 0 40 (top/topk-stream-new 7)))
+         ((s2 !i64-vec) (feed-range scores 40 80 (top/topk-stream-new 7)))
+         ((s3 !i64-vec) (feed-range scores 80 120 (top/topk-stream-new 7)))
+         ((m12 !i64-vec) (top/topk-stream-merge s1 s2))
+         ((m123 !i64-vec) (top/topk-stream-merge m12 s3))
+         (want7 (top/sorted-ids scores 7 120))
+         ;; Asymmetric capacity merge: cap_a=5, cap_b=3 -> cap=5; cap_a=3, cap_b=5 -> cap=5
+         ((sa !i64-vec) (feed-range scores 0 20 (top/topk-stream-new 5)))
+         ((sb !i64-vec) (feed-range scores 20 40 (top/topk-stream-new 3)))
+         ((mab !i64-vec) (top/topk-stream-merge sa sb))
+         ((mba !i64-vec) (top/topk-stream-merge sb sa)))
+    (if (and (eq-i64v? (top/topk-stream-sorted m123) want7 0)
+             (fx= (top/topk-stream-cap mab) 5)
+             (fx= (top/topk-stream-cap mba) 5)
+             (eq-i64v? (top/topk-stream-sorted mab) (top/topk-stream-sorted mba) 0))
+      0 1)))
+
+;; Bounded-memory streaming stress: 200,000 items pushed into k=16 with zero heap allocation!
+(def- stress-stream ((i i64) (n i64) (acc !i64-vec)) -> !i64-vec
+  (if (fx= i n)
+    acc
+    (let ((sc (f64 (fxmod (fx* (fx+ i 17) 7919) 1000003))))
+      (stress-stream (fx+ i 1) n (top/topk-stream-push! acc i sc)))))
+
+(def- stress-200k-ok? () -> i64
+  (let* (((acc !i64-vec) (stress-stream 0 200000 (top/topk-stream-new 16)))
+         (ids (top/topk-stream-sorted acc))
+         (scs (top/topk-stream-sorted-scores acc)))
+    (if (and (fx= (i64-vec-len ids) 16)
+             (fx= (f64-vec-len scs) 16)
+             (f64> (f64-vec-ref scs 0) 999900.0)
+             (not (f64< (f64-vec-ref scs 0) (f64-vec-ref scs 15))))
+      0 1)))
+
+(def- guards-ok? () -> i64 (!try)
+  (let* ((nan (f64/ 0.0 0.0))
+         (e1 (fails-tk? (lambda () -> i64 (st/topk-stream-cap (st/topk-stream-new -1)))))
+         (e2 (fails-tk? (lambda () -> i64 (st/topk-stream-cap (st/topk-stream-new 384307168202282325)))))
+         (e3 (fails-tk? (lambda () -> i64 (st/topk-stream-cap (st/topk-stream-new -384307168202282327)))))
+         ;; Strict weak order irreflexivity (kills fx< -> fx<= for equal scores and NaN pairs)
+         (irref1 (not (top/topk-stream-better? 1.5 7 1.5 7)))
+         (irref2 (not (top/topk-stream-better? nan 7 nan 7))))
+    (if (and e1 e2 e3 irref1 irref2) 0 1)))
+
+(def xa-cli-main () -> i64 (!io !try)
+  (let ((scores (fill-scores 0 64 1337 (f64-vec-make 64 0.0))))
+    (finish "topk.streaming" (list
+      (eq-i "exact parity vs batch topk across k=0,1,2,3,5,8,15,32,64,80"
+            (parity-sweep scores (list 0 1 2 3 5 8 15 32 64 80)) 0)
+      (eq-i "NaN/Inf/ties/reverse/empty/k=0 edge cases" (edges-and-nan-ok?) 0)
+      (eq-i "sharded merge & asymmetric capacity merge" (merge-ok?) 0)
+      (eq-i "200K-item bounded-memory streaming stress" (stress-200k-ok?) 0)
+      (eq-i "capacity validation guards" (guards-ok?) 0)))))

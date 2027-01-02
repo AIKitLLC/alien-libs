@@ -1,0 +1,77 @@
+;;; lib/wer/normalize.aln -- Pure zero-import jiwer-class ASR text normalization leaf.
+;;; Standalone leaf (--caps none --strict-types, zero imports).
+
+(module wer.normalize
+  (export normalize-lowercase normalize-strip-punct normalize-collapse-ws normalize-asr
+          strip-punctuation collapse-ws wer-normalize-asr)
+
+  (def- ws-byte-p ((c i64)) -> bool
+    (or (fx= c 32) (fx= c 9) (fx= c 10) (fx= c 13)))
+
+  (def- ascii-punct-p ((c i64)) -> bool
+    (or (and (fx>= c 33) (fx<= c 47))
+        (and (fx>= c 58) (fx<= c 64))
+        (and (fx>= c 91) (fx<= c 96))
+        (and (fx>= c 123) (fx<= c 126))))
+
+  (def- lower-byte ((c i64)) -> i64
+    (if (and (fx>= c 65) (fx<= c 90)) (fx+ c 32) c))
+
+  (def- lower-loop ((s str) (i i64) (n i64) (sb !strbuf)) -> str
+    (if (fx>= i n)
+      (strbuf-to-str sb)
+      (lower-loop s (fx+ i 1) n (strbuf-push-byte! sb (lower-byte (byte s i))))))
+
+  ;; Converts ASCII A-Z to lowercase a-z while preserving all other bytes (incl. UTF-8).
+  (def normalize-lowercase ((s str)) -> str
+    (let ((n (len s)))
+      (lower-loop s 0 n (strbuf-new n))))
+
+  (def- strip-punct-loop ((s str) (i i64) (n i64) (sb !strbuf)) -> str
+    (if (fx>= i n)
+      (strbuf-to-str sb)
+      (let ((c (byte s i)))
+        (strip-punct-loop s (fx+ i 1) n
+                          (if (ascii-punct-p c) sb (strbuf-push-byte! sb c))))))
+
+  ;; Removes ASCII punctuation bytes while preserving alphanumeric, whitespace, and UTF-8 bytes.
+  (def normalize-strip-punct ((s str)) -> str
+    (let ((n (len s)))
+      (strip-punct-loop s 0 n (strbuf-new n))))
+
+  ;; state: 0=leading, 1=in-word, 2=pending-single-space.
+  (def- collapse-ws-loop ((s str) (i i64) (n i64) (st i64) (sb !strbuf)) -> str
+    (if (fx>= i n)
+      (strbuf-to-str sb)
+      (let ((c (byte s i)))
+        (if (ws-byte-p c)
+          (collapse-ws-loop s (fx+ i 1) n (if (fx= st 1) 2 st) sb)
+          (let (((sb1 !strbuf) (if (fx= st 2) (strbuf-push-byte! sb 32) sb)))
+            (collapse-ws-loop s (fx+ i 1) n 1 (strbuf-push-byte! sb1 c)))))))
+
+  ;; Collapses runs of ASCII whitespace to single spaces and strips leading/trailing whitespace.
+  (def normalize-collapse-ws ((s str)) -> str
+    (let ((n (len s)))
+      (collapse-ws-loop s 0 n 0 (strbuf-new n))))
+
+  ;; Single-pass fused ASR normalizer: lowercase + strip ASCII punctuation + collapse/trim whitespace.
+  (def- asr-loop ((s str) (i i64) (n i64) (st i64) (sb !strbuf)) -> str
+    (if (fx>= i n)
+      (strbuf-to-str sb)
+      (let ((c (byte s i)))
+        (cond
+          ((ascii-punct-p c) (asr-loop s (fx+ i 1) n st sb))
+          ((ws-byte-p c) (asr-loop s (fx+ i 1) n (if (fx= st 1) 2 st) sb))
+          (t
+           (let (((sb1 !strbuf) (if (fx= st 2) (strbuf-push-byte! sb 32) sb)))
+             (asr-loop s (fx+ i 1) n 1 (strbuf-push-byte! sb1 (lower-byte c)))))))))
+
+  ;; Standard single-pass jiwer-style ASR transcript normalizer.
+  (def normalize-asr ((s str)) -> str
+    (let ((n (len s)))
+      (asr-loop s 0 n 0 (strbuf-new n))))
+
+  ;; Issue #15 canonical aliases.
+  (def strip-punctuation ((s str)) -> str (normalize-strip-punct s))
+  (def collapse-ws ((s str)) -> str (normalize-collapse-ws s))
+  (def wer-normalize-asr ((s str)) -> str (normalize-asr s)))

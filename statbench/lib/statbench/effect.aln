@@ -1,0 +1,162 @@
+;;; lib/statbench/effect.aln -- Effect sizes (Cohen's d, Hedges' g, Cliff's delta) & Welch's t-test.
+;;; Zero-import pure-Alien leaf (--caps none --strict-types).
+
+(module statbench.effect
+  (export WelchResult make-WelchResult
+          WelchResult-t-stat WelchResult-df WelchResult-mean-diff WelchResult-se
+          sb-cohens-d sb-hedges-g sb-cliffs-delta sb-welch-t
+          cohens-d hedges-g cliffs-delta welch-t-test)
+
+  (struct WelchResult
+    (t-stat f64)
+    (df f64)
+    (mean-diff f64)
+    (se f64))
+
+  (def- finite? ((x f64)) -> bool
+    (u64< (u64-and (f64->bits x) 9223372036854775807) 9218868437227405312))
+
+  ;; Pure IEEE-754 Newton-Raphson sqrt for finite x > 0 (5 iterations -> 53-bit exact).
+  (def- sqrt-pos ((x f64)) -> f64
+    (let* ((y0 (bits->f64 (u64+ (u64-shr (f64->bits x) 1) (u64 2303591209400008704))))
+           (y1 (f64* 0.5 (f64+ y0 (f64/ x y0))))
+           (y2 (f64* 0.5 (f64+ y1 (f64/ x y1))))
+           (y3 (f64* 0.5 (f64+ y2 (f64/ x y2))))
+           (y4 (f64* 0.5 (f64+ y3 (f64/ x y3)))))
+      (f64* 0.5 (f64+ y4 (f64/ x y4)))))
+
+  ;; Single-pass Welford (mean, m2) over non-empty finite f64-vec.
+  (def- mean-m2-loop ((xs &f64-vec) (i i64) (n i64) (mean f64) (m2 f64)) -> (tuple f64 f64)
+    (if (fx= i n)
+      (vec mean m2)
+      (let ((x (f64-vec-ref xs i)))
+        (if (not (finite? x))
+          (error "statbench.effect: non-finite sample value" i x)
+          (let* ((k (fx+ i 1))
+                 (d1 (f64- x mean))
+                 (mean1 (f64+ mean (f64/ d1 (f64 k))))
+                 (d2 (f64- x mean1)))
+            (mean-m2-loop xs k n mean1 (f64+ m2 (f64* d1 d2))))))))
+
+  ;; Pooled-SD Cohen's d = (mean(b) - mean(a)) / s_pooled.
+  ;; Requires len(a) >= 2, len(b) >= 2, all finite; returns 0.0 if both variances and diff are 0.
+  (def sb-cohens-d ((a &f64-vec) (b &f64-vec)) -> f64
+    (let ((na (f64-vec-len a))
+          (nb (f64-vec-len b)))
+      (if (or (fx< na 2) (fx< nb 2))
+        (error "statbench.effect: Cohen's d requires at least 2 samples per group" na nb)
+        (let* ((sa (mean-m2-loop a 0 na 0.0 0.0))
+               (sb (mean-m2-loop b 0 nb 0.0 0.0))
+               (diff (f64- (at sb 0) (at sa 0)))
+               (pooled-var (f64/ (f64+ (at sa 1) (at sb 1)) (f64 (fx- (fx+ na nb) 2)))))
+          (if (not (f64> pooled-var 0.0))
+            (if (f64= diff 0.0)
+              0.0
+              (error "statbench.effect: zero pooled variance with non-zero mean diff" diff))
+            (f64/ diff (sqrt-pos pooled-var)))))))
+
+  ;; Small-sample bias-corrected Hedges' g = Cohen's d * (1 - 3 / (4*(na + nb - 2) - 1)).
+  (def sb-hedges-g ((a &f64-vec) (b &f64-vec)) -> f64
+    (let* ((d (sb-cohens-d a b))
+           (df (f64 (fx- (fx+ (f64-vec-len a) (f64-vec-len b)) 2)))
+           (j (f64- 1.0 (f64/ 3.0 (f64- (f64* 4.0 df) 1.0)))))
+      (f64* d j)))
+
+  ;; ---- O((na + nb) log(na + nb)) Cliff's Delta ----
+
+  (def- copy-valid-loop ((src &f64-vec) (i i64) (n i64) (dst !f64-vec)) -> !f64-vec
+    (if (fx= i n)
+      dst
+      (let ((v (f64-vec-ref src i)))
+        (if (not (finite? v))
+          (error "statbench.effect: non-finite sample value" i v)
+          (copy-valid-loop src (fx+ i 1) n (f64-vec-set dst i v))))))
+
+  (def- scan-l ((a &f64-vec) (i i64) (piv f64)) -> i64
+    (let ((i1 (fx+ i 1)))
+      (if (f64< (f64-vec-ref a i1) piv) (scan-l a i1 piv) i1)))
+
+  (def- scan-r ((a &f64-vec) (j i64) (piv f64)) -> i64
+    (let ((j1 (fx- j 1)))
+      (if (f64> (f64-vec-ref a j1) piv) (scan-r a j1 piv) j1)))
+
+  (def- qpart ((a !f64-vec) (lo i64) (hi i64) (i i64) (j i64) (piv f64)) -> !f64-vec
+    (let ((i1 (scan-l a i piv))
+          (j1 (scan-r a j piv)))
+      (if (fx< i1 j1)
+        (let* ((vi (f64-vec-ref a i1))
+               (vj (f64-vec-ref a j1))
+               ((a1 !f64-vec) (f64-vec-set a i1 vj))
+               ((a2 !f64-vec) (f64-vec-set a1 j1 vi)))
+          (qpart a2 lo hi i1 j1 piv))
+        (let* (((a1 !f64-vec) (qsort a lo j1)))
+          (qsort a1 (fx+ j1 1) hi)))))
+
+  (def- qsort ((a !f64-vec) (lo i64) (hi i64)) -> !f64-vec
+    (if (fx>= lo hi)
+      a
+      (let ((piv (f64-vec-ref a (fxshr (fx+ lo hi) 1))))
+        (qpart a lo hi (fx- lo 1) (fx+ hi 1) piv))))
+
+  (def- adv-lt ((sa &f64-vec) (idx i64) (na i64) (v f64)) -> i64
+    (if (and (fx< idx na) (f64< (f64-vec-ref sa idx) v))
+      (adv-lt sa (fx+ idx 1) na v)
+      idx))
+
+  (def- adv-le ((sa &f64-vec) (idx i64) (na i64) (v f64)) -> i64
+    (if (and (fx< idx na) (not (f64> (f64-vec-ref sa idx) v)))
+      (adv-le sa (fx+ idx 1) na v)
+      idx))
+
+  (def- cliff-loop ((sa &f64-vec) (sb &f64-vec) (na i64) (nb i64) (j i64)
+                    (lt i64) (le i64) (dom i64)) -> i64
+    (if (fx= j nb)
+      dom
+      (let* ((bj (f64-vec-ref sb j))
+             (lt1 (adv-lt sa lt na bj))
+             (le1 (adv-le sa le na bj))
+             (gt-cnt (fx- na le1)))
+        (cliff-loop sa sb na nb (fx+ j 1) lt1 le1 (fx+ dom (fx- lt1 gt-cnt))))))
+
+  ;; Non-parametric Cliff's delta = (#(b > a) - #(b < a)) / (na * nb) in [-1.0, +1.0].
+  (def sb-cliffs-delta ((a &f64-vec) (b &f64-vec)) -> f64
+    (let ((na (f64-vec-len a))
+          (nb (f64-vec-len b)))
+      (if (or (fx< na 1) (fx< nb 1))
+        (error "statbench.effect: Cliff's delta requires non-empty groups" na nb)
+        (let* (((a0 !f64-vec) (copy-valid-loop a 0 na (f64-vec-make na 0.0)))
+               ((b0 !f64-vec) (copy-valid-loop b 0 nb (f64-vec-make nb 0.0)))
+               (sa (qsort a0 0 (fx- na 1)))
+               (sb (qsort b0 0 (fx- nb 1)))
+               (dom (cliff-loop sa sb na nb 0 0 0 0)))
+          (f64/ (f64 dom) (f64 (fx* na nb)))))))
+
+  ;; Two-sample unequal-variance Welch's t-statistic & Welch-Satterthwaite degrees of freedom for (b - a).
+  (def sb-welch-t ((a &f64-vec) (b &f64-vec)) -> WelchResult
+    (let ((na (f64-vec-len a))
+          (nb (f64-vec-len b)))
+      (if (or (fx< na 2) (fx< nb 2))
+        (error "statbench.effect: Welch's t-test requires at least 2 samples per group" na nb)
+        (let* ((sa (mean-m2-loop a 0 na 0.0 0.0))
+               (sb (mean-m2-loop b 0 nb 0.0 0.0))
+               (diff (f64- (at sb 0) (at sa 0)))
+               (dfa (f64 (fx- na 1)))
+               (dfb (f64 (fx- nb 1)))
+               (sea (f64/ (f64/ (at sa 1) dfa) (f64 na)))
+               (seb (f64/ (f64/ (at sb 1) dfb) (f64 nb)))
+               (se2 (f64+ sea seb)))
+          (if (not (f64> se2 0.0))
+            (if (f64= diff 0.0)
+              (make-WelchResult 0.0 (f64+ dfa dfb) 0.0 0.0)
+              (error "statbench.effect: zero standard error with non-zero mean diff" diff))
+            (let* ((se (sqrt-pos se2))
+                   (df (f64/ (f64* se2 se2)
+                             (f64+ (f64/ (f64* sea sea) dfa)
+                                   (f64/ (f64* seb seb) dfb)))))
+              (make-WelchResult (f64/ diff se) df diff se)))))))
+
+  ;; Short aliases matching competitor naming conventions.
+  (def cohens-d ((a &f64-vec) (b &f64-vec)) -> f64 (sb-cohens-d a b))
+  (def hedges-g ((a &f64-vec) (b &f64-vec)) -> f64 (sb-hedges-g a b))
+  (def cliffs-delta ((a &f64-vec) (b &f64-vec)) -> f64 (sb-cliffs-delta a b))
+  (def welch-t-test ((a &f64-vec) (b &f64-vec)) -> WelchResult (sb-welch-t a b)))

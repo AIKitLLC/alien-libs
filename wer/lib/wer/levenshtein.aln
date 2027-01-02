@@ -1,0 +1,268 @@
+;;; lib/wer/levenshtein.aln -- Exact O(m)-space packed S/D/I Levenshtein DP, MER/WIL/WIP, and alignment trace.
+;;; Standalone leaf (--caps none --strict-types, zero imports).
+
+(module wer.levenshtein
+  (export EditCounts make-editcounts
+          editcounts-subs editcounts-dels editcounts-ins editcounts-ref-len editcounts-hyp-len
+          AlignOp make-alignop alignop-op alignop-ref-idx alignop-hyp-idx
+          ALIGN-EQUAL ALIGN-SUB ALIGN-DEL ALIGN-INS
+          MAX-SEQ-LEN MAX-DP-CELLS
+          edit-valid-p edit-hits edit-rate
+          match-error-rate word-info-preserved word-info-lost
+          insertion-hallucination-p
+          token-edit-counts-raw i64-edit-counts-raw token-align-raw)
+
+  ;; Exact Levenshtein alignment counts (substitutions, deletions, insertions, lengths).
+  (struct EditCounts
+    (subs i64)
+    (dels i64)
+    (ins i64)
+    (ref-len i64)
+    (hyp-len i64))
+
+  ;; One step in an exact Levenshtein alignment backtrace (op: 0=equal, 1=sub, 2=del, 3=ins).
+  (struct AlignOp
+    (op i64)
+    (ref-idx i64)
+    (hyp-idx i64))
+
+  (def ALIGN-EQUAL () -> i64 0)
+  (def ALIGN-SUB () -> i64 1)
+  (def ALIGN-DEL () -> i64 2)
+  (def ALIGN-INS () -> i64 3)
+
+  ;; Maximum token sequence length permitted in edit-distance DP.
+  (def MAX-SEQ-LEN () -> i64
+    (ensures (= result 8192))
+    8192)
+
+  ;; Maximum DP table cell count (|ref|+1) * (|hyp|+1).
+  (def MAX-DP-CELLS () -> i64
+    (ensures (= result 4194304))
+    4194304)
+
+  ;; Validates EditCounts fields are all non-negative.
+  (def edit-valid-p ((e EditCounts)) -> bool
+    (and (fx>= (editcounts-subs e) 0)
+         (fx>= (editcounts-dels e) 0)
+         (fx>= (editcounts-ins e) 0)
+         (fx>= (editcounts-ref-len e) 0)
+         (fx>= (editcounts-hyp-len e) 0)))
+
+  ;; Exact match count H = ref_len - subs - dels.
+  (def edit-hits ((e EditCounts)) -> i64
+    (fx- (editcounts-ref-len e) (fx+ (editcounts-subs e) (editcounts-dels e))))
+
+  ;; Computes edit error rate (S+D+I)/ref_len (0.0 if empty==empty, 1.0 if ref empty and hyp non-empty).
+  (def edit-rate ((e EditCounts)) -> f64
+    (ensures (not (f64< result 0.0)))
+    (let ((errs (fx+ (editcounts-subs e) (fx+ (editcounts-dels e) (editcounts-ins e))))
+          (rl (editcounts-ref-len e))
+          (hl (editcounts-hyp-len e)))
+      (if (fx<= rl 0)
+        (if (fx= hl 0) 0.0 1.0)
+        (f64/ (f64 errs) (f64 rl)))))
+
+  ;; Match Error Rate (MER) = (S+D+I)/(H+S+D+I) = (S+D+I)/(ref_len+ins), bounded in [0, 1].
+  (def match-error-rate ((e EditCounts)) -> f64
+    (let ((errs (fx+ (editcounts-subs e) (fx+ (editcounts-dels e) (editcounts-ins e))))
+          (denom (fx+ (editcounts-ref-len e) (editcounts-ins e)))
+          (hl (editcounts-hyp-len e)))
+      (if (fx<= denom 0)
+        (if (fx= hl 0) 0.0 1.0)
+        (f64/ (f64 errs) (f64 denom)))))
+
+  ;; Word Information Preserved (WIP) = (H/ref_len) * (H/hyp_len).
+  (def word-info-preserved ((e EditCounts)) -> f64
+    (let ((rl (editcounts-ref-len e))
+          (hl (editcounts-hyp-len e)))
+      (cond
+        ((fx<= rl 0) (if (fx<= hl 0) 1.0 0.0))
+        ((fx<= hl 0) 0.0)
+        (t
+         (let ((h (f64 (edit-hits e))))
+           (f64/ (f64* h h) (f64* (f64 rl) (f64 hl))))))))
+
+  ;; Word Information Lost (WIL) = 1.0 - WIP.
+  (def word-info-lost ((e EditCounts)) -> f64
+    (f64- 1.0 (word-info-preserved e)))
+
+  ;; Returns t iff an utterance exhibits runaway insertion hallucination.
+  (def insertion-hallucination-p ((e EditCounts) (ratio-thresh f64)) -> bool
+    (let ((rl (editcounts-ref-len e))
+          (hl (editcounts-hyp-len e)))
+      (if (fx= rl 0)
+        (fx> hl 0)
+        (f64> (f64 hl) (f64* (f64 rl) ratio-thresh)))))
+
+  ;; ---- Exact O(m)-Space Single-Row Packed Levenshtein S/D/I DP ----
+  ;; Each i64 cell packs (cost << 32) | (subs << 16) | dels (ins = cost - subs - dels).
+  ;; Tie-breaking matches canonical backtrace priority: match/sub > del > ins.
+
+  (def- init-dp-row ((row !i64-vec) (j i64) (m i64)) -> !i64-vec
+    (if (fx> j m)
+      row
+      (init-dp-row (i64-vec-set row j (fxshl j 32)) (fx+ j 1) m)))
+
+  (def- fill-dp-row ((ri str) (hyp (vec str)) (m i64) (j i64)
+                     (diag-prev i64) (cur i64) (row !i64-vec)) -> !i64-vec
+    (if (fx> j m)
+      row
+      (let* ((up (i64-vec-ref row j))
+             (diag-v (if (equal ri (vec-ref hyp (fx- j 1))) diag-prev (fx+ diag-prev 4295032832)))
+             (del-v (fx+ up 4294967297))
+             (ins-v (fx+ cur 4294967296))
+             (dc (fxshr diag-v 32))
+             (uc (fxshr del-v 32))
+             (ic (fxshr ins-v 32))
+             (b1 (if (fx< uc dc) del-v diag-v))
+             (bc1 (fxshr b1 32))
+             (best (if (fx< ic bc1) ins-v b1)))
+        (fill-dp-row ri hyp m (fx+ j 1) up best (i64-vec-set row j best)))))
+
+  (def- run-dp-rows ((ref (vec str)) (hyp (vec str)) (n i64) (m i64) (i i64)
+                     (row !i64-vec)) -> i64-vec
+    (if (fx> i n)
+      row
+      (let* ((diag0 (i64-vec-ref row 0))
+             (cur0 (fx+ (fxshl i 32) i))
+             ((row1 !i64-vec) (i64-vec-set row 0 cur0))
+             ((row2 !i64-vec) (fill-dp-row (vec-ref ref (fx- i 1)) hyp m 1 diag0 cur0 row1)))
+        (run-dp-rows ref hyp n m (fx+ i 1) row2))))
+
+  ;; Computes exact Levenshtein S/D/I edit counts. Status: 0=Ok, 1=MAX-SEQ-LEN, 2=MAX-DP-CELLS.
+  (def token-edit-counts-raw ((ref (vec str)) (hyp (vec str))) -> (pair i64 EditCounts)
+    (let ((n (vec-len ref))
+          (m (vec-len hyp)))
+      (if (or (fx> n (MAX-SEQ-LEN)) (fx> m (MAX-SEQ-LEN)))
+        (cons 1 (make-editcounts 0 0 0 n m))
+        (let ((cells (fx* (fx+ n 1) (fx+ m 1))))
+          (if (fx> cells (MAX-DP-CELLS))
+            (cons 2 (make-editcounts 0 0 0 n m))
+            (let* (((r0 !i64-vec) (init-dp-row (i64-vec-make (fx+ m 1) 0) 0 m))
+                   (fin (run-dp-rows ref hyp n m 1 r0))
+                   (last (i64-vec-ref fin m))
+                   (cost (fxshr last 32))
+                   (subs (fxand (fxshr last 16) 65535))
+                   (dels (fxand last 65535))
+                   (ins (fx- cost (fx+ subs dels))))
+              (cons 0 (make-editcounts subs dels ins n m))))))))
+
+  ;; ---- Zero-Alloc Unboxed i64-vec S/D/I DP (for fast CER over UTF-8 codepoints) ----
+
+  (def- fill-dp-row-i64 ((ri i64) (hyp i64-vec) (m i64) (j i64)
+                         (diag-prev i64) (cur i64) (row !i64-vec)) -> !i64-vec
+    (if (fx> j m)
+      row
+      (let* ((up (i64-vec-ref row j))
+             (diag-v (if (fx= ri (i64-vec-ref hyp (fx- j 1))) diag-prev (fx+ diag-prev 4295032832)))
+             (del-v (fx+ up 4294967297))
+             (ins-v (fx+ cur 4294967296))
+             (dc (fxshr diag-v 32))
+             (uc (fxshr del-v 32))
+             (ic (fxshr ins-v 32))
+             (b1 (if (fx< uc dc) del-v diag-v))
+             (bc1 (fxshr b1 32))
+             (best (if (fx< ic bc1) ins-v b1)))
+        (fill-dp-row-i64 ri hyp m (fx+ j 1) up best (i64-vec-set row j best)))))
+
+  (def- run-dp-rows-i64 ((ref i64-vec) (hyp i64-vec) (n i64) (m i64) (i i64)
+                         (row !i64-vec)) -> i64-vec
+    (if (fx> i n)
+      row
+      (let* ((diag0 (i64-vec-ref row 0))
+             (cur0 (fx+ (fxshl i 32) i))
+             ((row1 !i64-vec) (i64-vec-set row 0 cur0))
+             ((row2 !i64-vec) (fill-dp-row-i64 (i64-vec-ref ref (fx- i 1)) hyp m 1 diag0 cur0 row1)))
+        (run-dp-rows-i64 ref hyp n m (fx+ i 1) row2))))
+
+  ;; Computes exact Levenshtein S/D/I edit counts between unboxed i64-vecs (0=Ok, 1=MAX-SEQ-LEN, 2=MAX-DP-CELLS).
+  (def i64-edit-counts-raw ((ref i64-vec) (hyp i64-vec)) -> (pair i64 EditCounts)
+    (let ((n (i64-vec-len ref))
+          (m (i64-vec-len hyp)))
+      (if (or (fx> n (MAX-SEQ-LEN)) (fx> m (MAX-SEQ-LEN)))
+        (cons 1 (make-editcounts 0 0 0 n m))
+        (let ((cells (fx* (fx+ n 1) (fx+ m 1))))
+          (if (fx> cells (MAX-DP-CELLS))
+            (cons 2 (make-editcounts 0 0 0 n m))
+            (let* (((r0 !i64-vec) (init-dp-row (i64-vec-make (fx+ m 1) 0) 0 m))
+                   (fin (run-dp-rows-i64 ref hyp n m 1 r0))
+                   (last (i64-vec-ref fin m))
+                   (cost (fxshr last 32))
+                   (subs (fxand (fxshr last 16) 65535))
+                   (dels (fxand last 65535))
+                   (ins (fx- cost (fx+ subs dels))))
+              (cons 0 (make-editcounts subs dels ins n m))))))))
+
+  ;; ---- Exact Alignment Op Trace (packed u8-vec backpointer table, diag > del > ins) ----
+
+  (def- (fill-vec-loop a) ((xs (list a)) (dst (!vec a)) (i i64)) -> (vec a)
+    (if (null xs) dst (fill-vec-loop (cdr xs) (put dst i (car xs)) (fx+ i 1))))
+
+  (def- (list-to-vec a) ((xs (list a))) -> (vec a)
+    (if (null xs) #() (fill-vec-loop xs (vec-make (len xs) (car xs)) 0)))
+
+  (def- init-align-row0 ((row !i64-vec) (j i64) (m i64)) -> !i64-vec
+    (if (fx> j m)
+      row
+      (init-align-row0 (i64-vec-set row j j) (fx+ j 1) m)))
+
+  (def- init-align-bp0 ((bp !u8-vec) (j i64) (m i64)) -> !u8-vec
+    (if (fx> j m)
+      bp
+      (init-align-bp0 (u8-vec-set bp j 3) (fx+ j 1) m)))
+
+  (def- align-dp-loop ((ref (vec str)) (hyp (vec str)) (n i64) (m i64) (stride i64)
+                       (i i64) (j i64) (row-off i64) (diag-prev i64) (cur i64)
+                       (row !i64-vec) (bp !u8-vec)) -> u8-vec
+    (cond
+      ((fx> i n) bp)
+      ((fx> j m)
+       (align-dp-loop ref hyp n m stride (fx+ i 1) 0 (fx+ row-off stride) diag-prev cur row bp))
+      ((fx= j 0)
+       (let* ((diag0 (i64-vec-ref row 0))
+              ((row1 !i64-vec) (i64-vec-set row 0 i))
+              ((bp1 !u8-vec) (u8-vec-set bp row-off 2)))
+         (align-dp-loop ref hyp n m stride i 1 row-off diag0 i row1 bp1)))
+      (t
+       (let* ((up (i64-vec-ref row j))
+              (eq (equal (vec-ref ref (fx- i 1)) (vec-ref hyp (fx- j 1))))
+              (diag-v (if eq (fxshl diag-prev 2) (fxor (fxshl (fx+ diag-prev 1) 2) 1)))
+              (del-v (fxor (fxshl (fx+ up 1) 2) 2))
+              (ins-v (fxor (fxshl (fx+ cur 1) 2) 3))
+              (b1 (if (fx< (fxshr del-v 2) (fxshr diag-v 2)) del-v diag-v))
+              (best (if (fx< (fxshr ins-v 2) (fxshr b1 2)) ins-v b1))
+              (best-c (fxshr best 2))
+              (best-op (fxand best 3))
+              ((row1 !i64-vec) (i64-vec-set row j best-c))
+              ((bp1 !u8-vec) (u8-vec-set bp (fx+ row-off j) best-op)))
+         (align-dp-loop ref hyp n m stride i (fx+ j 1) row-off up best-c row1 bp1)))))
+
+  (def- backtrace-align ((bp u8-vec) (stride i64) (i i64) (j i64) (acc (list AlignOp))) -> (vec AlignOp)
+    (if (and (fx= i 0) (fx= j 0))
+      (list-to-vec acc)
+      (let ((op (u8-vec-ref bp (fx+ (fx* i stride) j))))
+        (cond
+          ((fx= op 2)
+           (backtrace-align bp stride (fx- i 1) j (cons (make-alignop 2 (fx- i 1) -1) acc)))
+          ((fx= op 3)
+           (backtrace-align bp stride i (fx- j 1) (cons (make-alignop 3 -1 (fx- j 1)) acc)))
+          (t
+           (backtrace-align bp stride (fx- i 1) (fx- j 1)
+                            (cons (make-alignop op (fx- i 1) (fx- j 1)) acc)))))))
+
+  ;; Computes exact Levenshtein alignment op trace matching token-edit-counts tie-breaking.
+  ;; Status: 0=Ok, 1=MAX-SEQ-LEN, 2=MAX-DP-CELLS.
+  (def token-align-raw ((ref (vec str)) (hyp (vec str))) -> (pair i64 (vec AlignOp))
+    (let ((n (vec-len ref))
+          (m (vec-len hyp)))
+      (if (or (fx> n (MAX-SEQ-LEN)) (fx> m (MAX-SEQ-LEN)))
+        (cons 1 #())
+        (let* ((stride (fx+ m 1))
+               (cells (fx* (fx+ n 1) stride)))
+          (if (fx> cells (MAX-DP-CELLS))
+            (cons 2 #())
+            (let* (((r0 !i64-vec) (init-align-row0 (i64-vec-make stride 0) 1 m))
+                   ((bp0 !u8-vec) (init-align-bp0 (u8-vec-make cells 0) 1 m))
+                   (bp (align-dp-loop ref hyp n m stride 1 0 stride n m r0 bp0)))
+              (cons 0 (backtrace-align bp stride n m nil)))))))))

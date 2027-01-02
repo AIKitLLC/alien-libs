@@ -1,0 +1,156 @@
+;;; lib/fbank/deltas.aln -- Kaldi/librosa finite-difference delta, delta-delta, and CMVN normalization.
+;;; Pure standalone zero-import leaf (--caps none --strict-types).
+;;; Feature tensors are flat row-major f32-vec buffers of shape [n-frames, feat-dim].
+
+(module fbank.deltas
+  (export fbank-delta fbank-delta-delta fbank-stack-deltas fbank-cmvn
+          compute-deltas compute-delta-deltas apply-cmvn)
+
+  ;; Branchless IEEE-754 finiteness test: |bits| < 0x7ff0000000000000.
+  (def- finite-f64? ((x f64)) -> bool
+    (u64< (u64-and (f64->bits x) 9223372036854775807) 9218868437227405312))
+
+  ;; Branchless clamp of idx into [0, last] where last >= 0.
+  (def- clamp-idx ((idx i64) (last i64)) -> i64
+    (let* ((nonneg (fxand idx (fxxor (fxshr idx 60) -1)))
+           (d (fx- nonneg last)))
+      (fx+ last (fxand d (fxshr d 60)))))
+
+  (def- validate-shape ((feats f32-vec) (n-frames i64) (feat-dim i64)) -> i64
+    (let ((nlen (f32-vec-len feats)))
+      (cond
+        ((or (fx< n-frames 0) (fx< feat-dim 0))
+         (error "fbank.deltas: n-frames and feat-dim must be >= 0" n-frames feat-dim))
+        ((fx= feat-dim 0)
+         (if (fx= nlen 0) 0 (error "fbank.deltas: feats length must be 0 when feat-dim is 0" nlen)))
+        ((or (not (fx= (fxmod nlen feat-dim) 0)) (not (fx= (fx/ nlen feat-dim) n-frames)))
+         (error "fbank.deltas: feats length does not match n-frames * feat-dim" nlen))
+        (t nlen))))
+
+  ;; ---- Kaldi / librosa Finite-Difference Deltas ----
+
+  ;; Sum_{k=1..win} k * (feats[clamp(fi + k), d] - feats[clamp(fi - k), d]).
+  (def- delta-accum ((feats f32-vec) (fi i64) (d i64) (last i64) (feat-dim i64)
+                     (k i64) (win i64) (acc f64)) -> f64
+    (if (fx> k win)
+      acc
+      (let* ((hi-f (clamp-idx (fx+ fi k) last))
+             (lo-f (clamp-idx (fx- fi k) last))
+             (vp (f32-vec-ref feats (fx+ (fx* hi-f feat-dim) d)))
+             (vm (f32-vec-ref feats (fx+ (fx* lo-f feat-dim) d))))
+        (delta-accum feats fi d last feat-dim (fx+ k 1) win
+                     (f64-fma (f64 k) (f64- vp vm) acc)))))
+
+  (def- delta-cols ((feats f32-vec) (fi i64) (d i64) (feat-dim i64) (last i64)
+                    (win i64) (inv-denom f64) (row-off i64) (out !f32-vec)) -> !f32-vec
+    (if (fx= d feat-dim)
+      out
+      (let ((dv (f64* (delta-accum feats fi d last feat-dim 1 win 0.0) inv-denom)))
+        (delta-cols feats fi (fx+ d 1) feat-dim last win inv-denom row-off
+                    (f32-vec-set out (fx+ row-off d) dv)))))
+
+  (def- delta-rows ((feats f32-vec) (fi i64) (n-frames i64) (feat-dim i64)
+                    (win i64) (inv-denom f64) (out !f32-vec)) -> f32-vec
+    (if (fx= fi n-frames)
+      out
+      (delta-rows feats (fx+ fi 1) n-frames feat-dim win inv-denom
+                  (delta-cols feats fi 0 feat-dim (fx- n-frames 1) win inv-denom (fx* fi feat-dim) out))))
+
+  ;; Computes Kaldi/librosa first-order finite-difference delta features over [n-frames, feat-dim].
+  ;; Uses edge-replicated padding and regression half-window `win >= 1` (standard Kaldi win=2).
+  (def fbank-delta ((feats f32-vec) (n-frames i64) (feat-dim i64) (win i64)) -> f32-vec
+    (let ((total (validate-shape feats n-frames feat-dim)))
+      (cond
+        ((fx< win 1) (error "fbank.deltas: win must be >= 1" win))
+        ((fx= total 0) (f32-vec-make 0 0.0))
+        (t
+         ;; denom = 2 * sum_{k=1..win} k^2 = win * (win + 1) * (2*win + 1) / 3
+         (let* ((denom (f64/ (f64* (f64 win) (f64* (f64 (fx+ win 1)) (f64 (fx+ (fx* 2 win) 1)))) 3.0))
+                (inv-denom (f64/ 1.0 denom)))
+           (delta-rows feats 0 n-frames feat-dim win inv-denom (f32-vec-make total 0.0)))))))
+
+  ;; Computes second-order delta-delta (acceleration) features by applying fbank-delta twice.
+  (def fbank-delta-delta ((feats f32-vec) (n-frames i64) (feat-dim i64) (win i64)) -> f32-vec
+    (let ((d1 (fbank-delta feats n-frames feat-dim win)))
+      (fbank-delta d1 n-frames feat-dim win)))
+
+  (def- copy-row-slice ((src f32-vec) (src-off i64) (dst-off i64) (j i64) (dim i64) (out !f32-vec)) -> !f32-vec
+    (if (fx= j dim)
+      out
+      (copy-row-slice src src-off dst-off (fx+ j 1) dim
+                      (f32-vec-set out (fx+ dst-off j) (f32-vec-ref src (fx+ src-off j))))))
+
+  (def- stack-rows ((s0 f32-vec) (s1 f32-vec) (s2 f32-vec) (fi i64) (n-frames i64)
+                    (dim i64) (out !f32-vec)) -> f32-vec
+    (if (fx= fi n-frames)
+      out
+      (let* ((src-off (fx* fi dim))
+             (dst-off (fx* fi (fx* dim 3)))
+             ((o1 !f32-vec) (copy-row-slice s0 src-off dst-off 0 dim out))
+             ((o2 !f32-vec) (copy-row-slice s1 src-off (fx+ dst-off dim) 0 dim o1))
+             ((o3 !f32-vec) (copy-row-slice s2 src-off (fx+ dst-off (fx* dim 2)) 0 dim o2)))
+        (stack-rows s0 s1 s2 (fx+ fi 1) n-frames dim o3))))
+
+  ;; Stacks [static, delta, delta-delta] per frame into [n-frames, 3 * feat-dim].
+  (def fbank-stack-deltas ((feats f32-vec) (n-frames i64) (feat-dim i64) (win i64)) -> f32-vec
+    (let* ((d1 (fbank-delta feats n-frames feat-dim win))
+           (d2 (fbank-delta d1 n-frames feat-dim win))
+           (total (f32-vec-len feats)))
+      (stack-rows feats d1 d2 0 n-frames feat-dim (f32-vec-make (fx* total 3) 0.0))))
+
+  ;; ---- Per-Feature Cepstral Mean-Variance Normalization (CMVN) ----
+
+  (def- col-sum ((feats f32-vec) (fi i64) (n-frames i64) (feat-dim i64) (d i64) (acc f64)) -> f64
+    (if (fx= fi n-frames)
+      acc
+      (col-sum feats (fx+ fi 1) n-frames feat-dim d
+               (f64+ acc (f32-vec-ref feats (fx+ (fx* fi feat-dim) d))))))
+
+  (def- col-var-sum ((feats f32-vec) (fi i64) (n-frames i64) (feat-dim i64) (d i64)
+                     (mean f64) (acc f64)) -> f64
+    (if (fx= fi n-frames)
+      acc
+      (let ((diff (f64- (f32-vec-ref feats (fx+ (fx* fi feat-dim) d)) mean)))
+        (col-var-sum feats (fx+ fi 1) n-frames feat-dim d mean (f64-fma diff diff acc)))))
+
+  (def- col-write-norm ((feats f32-vec) (fi i64) (n-frames i64) (feat-dim i64) (d i64)
+                        (mean f64) (scale f64) (out !f32-vec)) -> !f32-vec
+    (if (fx= fi n-frames)
+      out
+      (let* ((idx (fx+ (fx* fi feat-dim) d))
+             (v (f64* (f64- (f32-vec-ref feats idx) mean) scale)))
+        (col-write-norm feats (fx+ fi 1) n-frames feat-dim d mean scale (f32-vec-set out idx v)))))
+
+  (def- cmvn-cols ((feats f32-vec) (n-frames i64) (feat-dim i64) (inv-n f64)
+                   (norm-var bool) (eps f64) (d i64) (out !f32-vec)) -> f32-vec
+    (if (fx= d feat-dim)
+      out
+      (let* ((mean (f64* (col-sum feats 0 n-frames feat-dim d 0.0) inv-n))
+             (scale (if norm-var
+                      (let ((var (f64* (col-var-sum feats 0 n-frames feat-dim d mean 0.0) inv-n)))
+                        (f64/ 1.0 (f64sqrt (f64+ var eps))))
+                      1.0)))
+        (cmvn-cols feats n-frames feat-dim inv-n norm-var eps (fx+ d 1)
+                   (col-write-norm feats 0 n-frames feat-dim d mean scale out)))))
+
+  ;; Per-feature cepstral mean (norm-var=nil) or mean-variance (norm-var=t) normalization.
+  ;; Uses two-pass f64 variance with safe additive variance floor `eps > 0.0` (fail-closed on bad eps).
+  (def fbank-cmvn ((feats f32-vec) (n-frames i64) (feat-dim i64) (norm-var bool) (eps f64)) -> f32-vec
+    (let ((total (validate-shape feats n-frames feat-dim)))
+      (cond
+        ((or (not (finite-f64? eps)) (not (f64> eps 0.0)))
+         (error "fbank.deltas: cmvn eps must be finite and > 0.0" eps))
+        ((fx= total 0) (f32-vec-make 0 0.0))
+        (t
+         (cmvn-cols feats n-frames feat-dim (f64/ 1.0 (f64 n-frames)) norm-var eps 0
+                    (f32-vec-make total 0.0))))))
+
+  ;; Concise aliases matching librosa/Kaldi naming convention.
+  (def compute-deltas ((feats f32-vec) (n-frames i64) (feat-dim i64) (win i64)) -> f32-vec
+    (fbank-delta feats n-frames feat-dim win))
+
+  (def compute-delta-deltas ((feats f32-vec) (n-frames i64) (feat-dim i64) (win i64)) -> f32-vec
+    (fbank-delta-delta feats n-frames feat-dim win))
+
+  (def apply-cmvn ((feats f32-vec) (n-frames i64) (feat-dim i64) (norm-var bool) (eps f64)) -> f32-vec
+    (fbank-cmvn feats n-frames feat-dim norm-var eps)))

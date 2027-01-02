@@ -1,0 +1,203 @@
+;;; lib/topk/streaming.aln -- Online fixed-capacity streaming Top-K min-heap accumulator.
+;;; Pure standalone zero-import leaf (--caps none --strict-types).
+;;;
+;;; Layout of contiguous linear !i64-vec arena (fixed O(k) memory, zero heap alloc on push!):
+;;;   cell 0: cap (k >= 0)
+;;;   cell 1: len (0 <= len <= cap)
+;;;   entry i at offset 2 + 3*i:
+;;;     +0: id (i64)
+;;;     +1: score low 32 bits (u64 -> i64)
+;;;     +2: score high 32 bits (u64 -> i64)
+;;;
+;;; Ordering matches topk.aln identically: higher f64 score wins, non-NaN always beats NaN,
+;;; equal scores (and multiple NaNs) break ties by lower ID. Root (index 0) holds the WORST retained item.
+
+(module topk.streaming
+  (export topk-stream-new topk-stream-cap topk-stream-len topk-stream-better?
+          topk-stream-push! topk-stream-merge
+          topk-stream-sorted topk-stream-sorted-scores
+          topk-stream-cutoff-id topk-stream-cutoff-score)
+
+  ;; ---- Unboxed IEEE-754 f64 <-> (lo, hi) 32-bit fixnum storage ----
+
+  (def- u64-lo ((x int)) -> i64
+    (let ((v (u64->i64 (u64-and x (u64 4294967295)))))
+      (if (fixnump v) v 0)))
+
+  (def- u64-hi ((x int)) -> i64
+    (let ((v (u64->i64 (u64-shr x 32))))
+      (if (fixnump v) v 0)))
+
+  (def- read-score ((acc &i64-vec) (idx i64)) -> f64
+    (let* ((base (fx+ 2 (fx* idx 3)))
+           (lo (i64-vec-ref acc (fx+ base 1)))
+           (hi (i64-vec-ref acc (fx+ base 2))))
+      (bits->f64 (u64-or (u64 lo) (u64-shl (u64 hi) 32)))))
+
+  (def- read-id ((acc &i64-vec) (idx i64)) -> i64
+    (i64-vec-ref acc (fx+ 2 (fx* idx 3))))
+
+  (def- write-entry ((acc !i64-vec) (idx i64) (id i64) (lo i64) (hi i64)) -> !i64-vec
+    (let* ((base (fx+ 2 (fx* idx 3)))
+           ((a1 !i64-vec) (i64-vec-set acc base id))
+           ((a2 !i64-vec) (i64-vec-set a1 (fx+ base 1) lo)))
+      (i64-vec-set a2 (fx+ base 2) hi)))
+
+  (def- copy-entry ((acc !i64-vec) (dst-idx i64) (src-idx i64)) -> !i64-vec
+    (let* ((sb (fx+ 2 (fx* src-idx 3)))
+           (id (i64-vec-ref acc sb))
+           (lo (i64-vec-ref acc (fx+ sb 1)))
+           (hi (i64-vec-ref acc (fx+ sb 2))))
+      (write-entry acc dst-idx id lo hi)))
+
+  ;; True iff (sa, ida) outranks (sb, idb): non-NaN beats NaN, higher score wins, lower ID breaks ties.
+  (def topk-stream-better? ((sa f64) (ida i64) (sb f64) (idb i64)) -> bool
+    (let ((an (f64= sa sa))
+          (bn (f64= sb sb)))
+      (cond
+        ((and an bn) (or (f64> sa sb) (and (f64= sa sb) (fx< ida idb))))
+        (an t)
+        (bn nil)
+        (t (fx< ida idb)))))
+
+  ;; Branchless max(a, b) for non-negative 61-bit fixnums (zero boundary mutant).
+  (def- max-nonneg ((a i64) (b i64)) -> i64
+    (let ((d (fx- a b)))
+      (fx- a (fxand d (fxshr d 60)))))
+
+  ;; ---- Min-heap Maintenance (Root = Worst Retained Item) ----
+
+  (def- sift-up ((acc !i64-vec) (idx i64) (id i64) (sc f64) (lo i64) (hi i64)) -> !i64-vec
+    (if (fx= idx 0)
+      (write-entry acc 0 id lo hi)
+      (let* ((parent (fxshr (fx- idx 1) 1))
+             (pid (read-id acc parent))
+             (psc (read-score acc parent)))
+        (if (topk-stream-better? psc pid sc id)
+          (sift-up (copy-entry acc idx parent) parent id sc lo hi)
+          (write-entry acc idx id lo hi)))))
+
+  (def- sift-down ((acc !i64-vec) (k i64) (idx i64) (id i64) (sc f64) (lo i64) (hi i64)) -> !i64-vec
+    (let ((left (fx+ (fx+ idx idx) 1)))
+      (if (fx>= left k)
+        (write-entry acc idx id lo hi)
+        (let* ((right (fx+ left 1))
+               (lid (read-id acc left))
+               (lsc (read-score acc left))
+               (pick-r (and (fx< right k)
+                            (topk-stream-better? lsc lid (read-score acc right) (read-id acc right))))
+               (child (if pick-r right left))
+               (cid (read-id acc child))
+               (csc (read-score acc child)))
+          (if (topk-stream-better? sc id csc cid)
+            (sift-down (copy-entry acc idx child) k child id sc lo hi)
+            (write-entry acc idx id lo hi))))))
+
+  ;; ---- Public Streaming API ----
+
+  ;; Allocates a fixed-capacity streaming top-k accumulator (bounded O(k) memory).
+  (def topk-stream-new ((k i64)) -> !i64-vec
+    (let ((total (fx+ 2 (fx* k 3))))
+      (if (or (fx< k 0) (fx< total 2))
+        (error "topk: invalid stream capacity k" k)
+        (i64-vec-set (i64-vec-make total 0) 0 k))))
+
+  ;; Configured maximum capacity k of the streaming accumulator.
+  (def topk-stream-cap ((acc &i64-vec)) -> i64
+    (i64-vec-ref acc 0))
+
+  ;; Current number of retained items in [0, cap].
+  (def topk-stream-len ((acc &i64-vec)) -> i64
+    (i64-vec-ref acc 1))
+
+  ;; Pushes one (id, score) item into the streaming accumulator with zero heap allocation.
+  (def topk-stream-push! ((acc !i64-vec) (id i64) (score f64)) -> !i64-vec
+    (let ((cap (i64-vec-ref acc 0))
+          (cur (i64-vec-ref acc 1)))
+      (cond
+        ((fx= cap 0) acc)
+        ((fx< cur cap)
+         (let* ((bits (f64->bits score))
+                (lo (u64-lo bits))
+                (hi (u64-hi bits))
+                ((a1 !i64-vec) (i64-vec-set acc 1 (fx+ cur 1))))
+           (sift-up a1 cur id score lo hi)))
+        (t
+         (let ((rid (read-id acc 0))
+               (rsc (read-score acc 0)))
+           (if (topk-stream-better? score id rsc rid)
+             (let ((bits (f64->bits score)))
+               (sift-down acc cap 0 id score (u64-lo bits) (u64-hi bits)))
+             acc))))))
+
+  (def- push-all-from ((src &i64-vec) (i i64) (n i64) (dst !i64-vec)) -> !i64-vec
+    (if (fx= i n)
+      dst
+      (push-all-from src (fx+ i 1) n
+                     (topk-stream-push! dst (read-id src i) (read-score src i)))))
+
+  ;; Merges two streaming accumulators non-destructively into a new accumulator of capacity max(cap_a, cap_b).
+  (def topk-stream-merge ((a &i64-vec) (b &i64-vec)) -> !i64-vec
+    (let* ((cap (max-nonneg (i64-vec-ref a 0) (i64-vec-ref b 0)))
+           (na (i64-vec-ref a 1))
+           (nb (i64-vec-ref b 1))
+           ((m0 !i64-vec) (topk-stream-new cap))
+           ((m1 !i64-vec) (push-all-from a 0 na m0)))
+      (push-all-from b 0 nb m1)))
+
+  ;; ID of the current worst retained item (the acceptance threshold), or -1 if empty.
+  (def topk-stream-cutoff-id ((acc &i64-vec)) -> i64
+    (if (fx= (i64-vec-ref acc 1) 0) -1 (read-id acc 0)))
+
+  ;; Score of the current worst retained item, or NaN if empty.
+  (def topk-stream-cutoff-score ((acc &i64-vec)) -> f64
+    (if (fx= (i64-vec-ref acc 1) 0) (f64/ 0.0 0.0) (read-score acc 0)))
+
+  (def- clone-loop ((src &i64-vec) (i i64) (total i64) (dst !i64-vec)) -> !i64-vec
+    (if (fx= i total)
+      dst
+      (clone-loop src (fx+ i 1) total (i64-vec-set dst i (i64-vec-ref src i)))))
+
+  (def- drain-ids ((work !i64-vec) (rem i64) (out !i64-vec)) -> i64-vec
+    (let* ((last (fx- rem 1))
+           (rid (read-id work 0))
+           ((o1 !i64-vec) (i64-vec-set out last rid)))
+      (if (fx= last 0)
+        o1
+        (let* ((lb (fx+ 2 (fx* last 3)))
+               (lid (i64-vec-ref work lb))
+               (llo (i64-vec-ref work (fx+ lb 1)))
+               (lhi (i64-vec-ref work (fx+ lb 2)))
+               (lsc (bits->f64 (u64-or (u64 llo) (u64-shl (u64 lhi) 32)))))
+          (drain-ids (sift-down work last 0 lid lsc llo lhi) last o1)))))
+
+  ;; Returns retained IDs sorted best-first without mutating `acc`.
+  (def topk-stream-sorted ((acc &i64-vec)) -> i64-vec
+    (let ((n (i64-vec-ref acc 1)))
+      (if (fx= n 0)
+        (i64-vec-make 0 0)
+        (let* ((total (fx+ 2 (fx* n 3)))
+               ((work !i64-vec) (clone-loop acc 0 total (i64-vec-make total 0))))
+          (drain-ids work n (i64-vec-make n 0))))))
+
+  (def- drain-scores ((work !i64-vec) (rem i64) (out !f64-vec)) -> f64-vec
+    (let* ((last (fx- rem 1))
+           (rsc (read-score work 0))
+           ((o1 !f64-vec) (f64-vec-set out last rsc)))
+      (if (fx= last 0)
+        o1
+        (let* ((lb (fx+ 2 (fx* last 3)))
+               (lid (i64-vec-ref work lb))
+               (llo (i64-vec-ref work (fx+ lb 1)))
+               (lhi (i64-vec-ref work (fx+ lb 2)))
+               (lsc (bits->f64 (u64-or (u64 llo) (u64-shl (u64 lhi) 32)))))
+          (drain-scores (sift-down work last 0 lid lsc llo lhi) last o1)))))
+
+  ;; Returns retained scores sorted best-first (aligned with topk-stream-sorted) without mutating `acc`.
+  (def topk-stream-sorted-scores ((acc &i64-vec)) -> f64-vec
+    (let ((n (i64-vec-ref acc 1)))
+      (if (fx= n 0)
+        (f64-vec-make 0 0.0)
+        (let* ((total (fx+ 2 (fx* n 3)))
+               ((work !i64-vec) (clone-loop acc 0 total (i64-vec-make total 0))))
+          (drain-scores work n (f64-vec-make n 0.0)))))))

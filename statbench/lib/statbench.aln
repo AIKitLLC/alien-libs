@@ -1,15 +1,15 @@
 ;;; lib/statbench.aln -- Deterministic Statistical Benchmark Engine
 ;;;
-;;; Standalone zero-import pure-Alien leaf (--caps none --strict-types, 0 SCCs).
-;;; Implements deterministic statistical inference for benchmark comparisons:
-;;;   1. IEEE-754 finiteness guard & O(n log n) in-place heapsort over !f64-vec.
-;;;   2. Linear-interpolation quantiles (median/p50, p95, p99) & SummaryStats.
-;;;   3. SplitMix64 deterministic PRNG (zero global state, 64-bit u64 arithmetic).
-;;;   4. Paired bootstrap confidence interval (default 10,000 resamples).
-;;;   5. Two-sided paired sign-flip permutation p-value (default 20,000 permutations,
-;;;      Phipson-Smyth conservative (extreme + 1) / (perms + 1)).
+;;; Pure-Alien (--caps none --strict-types) statistical inference engine composing
+;;; standalone zero-import leaf modules:
+;;;   - statbench.welford (single-pass Welford streaming stats + MAD robust outlier detector)
+;;;   - statbench.effect  (Cohen's d, Hedges' g, Cliff's delta, Welch's t & Satterthwaite df)
+;;;   - statbench.ranks   (tie-aware average ranks, Mann-Whitney U, Spearman rank correlation)
 
 (module statbench
+  (import statbench.welford :as wf)
+  (import statbench.effect :as ef)
+  (import statbench.ranks :as rk)
   (export SB-MAX-RESAMPLES
           SummaryStats make-SummaryStats
           SummaryStats-n SummaryStats-mean SummaryStats-median
@@ -22,7 +22,19 @@
           PermTestResult-perms PermTestResult-extreme-count
           sb-finite? sb-splitmix64
           sb-sort-f64 sb-quantile sb-summarize
-          sb-paired-bootstrap-ci sb-sign-flip-pvalue)
+          sb-paired-bootstrap-ci sb-sign-flip-pvalue
+          welford-new welford-push welford-merge welford-from-vec
+          welford-variance welford-stddev
+          WelfordState-n WelfordState-mean WelfordState-m2 WelfordState-min-val WelfordState-max-val
+          MadResult-median MadResult-mad MadResult-scale-sigma
+          sb-mad sb-mad-outliers
+          WelchResult-t-stat WelchResult-df WelchResult-mean-diff WelchResult-se
+          sb-cohens-d sb-hedges-g sb-cliffs-delta sb-welch-t
+          cohens-d hedges-g cliffs-delta welch-t-test
+          MannWhitneyResult-u-stat MannWhitneyResult-u-alt
+          MannWhitneyResult-z-score MannWhitneyResult-rank-biserial
+          sb-rank-data sb-mann-whitney-u sb-spearman-rho
+          rank-transform mann-whitney-u spearman-rho)
 
   ;; ---- Constants ----
 
@@ -270,4 +282,47 @@
              (obs-mean (f64/ obs-sum (f64 n)))
              (extreme (perm-loop diffs 0 n (abs-f64 obs-sum) 0 perms seed (u64 0) 0 0.0 0))
              (pval (f64/ (f64 (fx+ extreme 1)) (f64 (fx+ perms 1)))))
-        (make-PermTestResult obs-mean pval perms extreme)))))
+        (make-PermTestResult obs-mean pval perms extreme))))
+
+  ;; ---- Re-exported zero-import leaves: statbench.welford, statbench.effect, statbench.ranks ----
+
+  (def welford-new () -> wf/WelfordState (wf/welford-new))
+  (def welford-push ((st wf/WelfordState) (x f64)) -> wf/WelfordState (wf/welford-push st x))
+  (def welford-merge ((a wf/WelfordState) (b wf/WelfordState)) -> wf/WelfordState (wf/welford-merge a b))
+  (def welford-from-vec ((xs &f64-vec)) -> wf/WelfordState (wf/welford-from-vec xs))
+  (def welford-variance ((st wf/WelfordState) (ddof i64)) -> f64 (wf/welford-variance st ddof))
+  (def welford-stddev ((st wf/WelfordState) (ddof i64)) -> f64 (wf/welford-stddev st ddof))
+  (def WelfordState-n ((st wf/WelfordState)) -> i64 (wf/WelfordState-n st))
+  (def WelfordState-mean ((st wf/WelfordState)) -> f64 (wf/WelfordState-mean st))
+  (def WelfordState-m2 ((st wf/WelfordState)) -> f64 (wf/WelfordState-m2 st))
+  (def WelfordState-min-val ((st wf/WelfordState)) -> f64 (wf/WelfordState-min-val st))
+  (def WelfordState-max-val ((st wf/WelfordState)) -> f64 (wf/WelfordState-max-val st))
+  (def MadResult-median ((r wf/MadResult)) -> f64 (wf/MadResult-median r))
+  (def MadResult-mad ((r wf/MadResult)) -> f64 (wf/MadResult-mad r))
+  (def MadResult-scale-sigma ((r wf/MadResult)) -> f64 (wf/MadResult-scale-sigma r))
+  (def sb-mad ((xs &f64-vec)) -> wf/MadResult (wf/sb-mad xs))
+  (def sb-mad-outliers ((xs &f64-vec) (z-thresh f64)) -> i64-vec (wf/sb-mad-outliers xs z-thresh))
+
+  (def WelchResult-t-stat ((r ef/WelchResult)) -> f64 (ef/WelchResult-t-stat r))
+  (def WelchResult-df ((r ef/WelchResult)) -> f64 (ef/WelchResult-df r))
+  (def WelchResult-mean-diff ((r ef/WelchResult)) -> f64 (ef/WelchResult-mean-diff r))
+  (def WelchResult-se ((r ef/WelchResult)) -> f64 (ef/WelchResult-se r))
+  (def sb-cohens-d ((a &f64-vec) (b &f64-vec)) -> f64 (ef/sb-cohens-d a b))
+  (def sb-hedges-g ((a &f64-vec) (b &f64-vec)) -> f64 (ef/sb-hedges-g a b))
+  (def sb-cliffs-delta ((a &f64-vec) (b &f64-vec)) -> f64 (ef/sb-cliffs-delta a b))
+  (def sb-welch-t ((a &f64-vec) (b &f64-vec)) -> ef/WelchResult (ef/sb-welch-t a b))
+  (def cohens-d ((a &f64-vec) (b &f64-vec)) -> f64 (ef/cohens-d a b))
+  (def hedges-g ((a &f64-vec) (b &f64-vec)) -> f64 (ef/hedges-g a b))
+  (def cliffs-delta ((a &f64-vec) (b &f64-vec)) -> f64 (ef/cliffs-delta a b))
+  (def welch-t-test ((a &f64-vec) (b &f64-vec)) -> ef/WelchResult (ef/welch-t-test a b))
+
+  (def MannWhitneyResult-u-stat ((r rk/MannWhitneyResult)) -> f64 (rk/MannWhitneyResult-u-stat r))
+  (def MannWhitneyResult-u-alt ((r rk/MannWhitneyResult)) -> f64 (rk/MannWhitneyResult-u-alt r))
+  (def MannWhitneyResult-z-score ((r rk/MannWhitneyResult)) -> f64 (rk/MannWhitneyResult-z-score r))
+  (def MannWhitneyResult-rank-biserial ((r rk/MannWhitneyResult)) -> f64 (rk/MannWhitneyResult-rank-biserial r))
+  (def sb-rank-data ((xs &f64-vec)) -> f64-vec (rk/sb-rank-data xs))
+  (def sb-mann-whitney-u ((a &f64-vec) (b &f64-vec)) -> rk/MannWhitneyResult (rk/sb-mann-whitney-u a b))
+  (def sb-spearman-rho ((x &f64-vec) (y &f64-vec)) -> f64 (rk/sb-spearman-rho x y))
+  (def rank-transform ((xs &f64-vec)) -> f64-vec (rk/rank-transform xs))
+  (def mann-whitney-u ((a &f64-vec) (b &f64-vec)) -> rk/MannWhitneyResult (rk/mann-whitney-u a b))
+  (def spearman-rho ((x &f64-vec) (y &f64-vec)) -> f64 (rk/spearman-rho x y)))

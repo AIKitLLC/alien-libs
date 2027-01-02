@@ -5,13 +5,18 @@ own.
 
 | Folder | Package | What it does |
 |---|---|---|
+| [`coreprinciples/`](coreprinciples/) | `alien-coreprinciples` | Core Principles v1.0 (`#8033`) SKY/WHY gate, `I*C/E` math, and `studio://principles/core` MCP envelope |
+| [`cropdiff/`](cropdiff/) | `alien-cropdiff` | Deterministic 5-crop diagnostic refiner & region-preserving visual diff kernel |
 | [`flowmatch/`](flowmatch/) | `alien-flowmatch` | Flow-matching schedule for few-step image models |
+| [`isodiorama/`](isodiorama/) | `alien-isodiorama` | Isometric 3D dollhouse camera, 2-wall cutaway culling, 3-mood lighting, and ray-AABB picking |
 | [`membudget/`](membudget/) | `alien-membudget` | Will a model fit in memory, and how fast can it run at best |
 | [`pitcore/`](pitcore/) | `alien-pitcore` | PITest-style S-expression mutation testing engine core |
+| [`pose14/`](pose14/) | `alien-pose14` | Physics-constrained 14-bone procedural pose & analytic 2-bone IK solver |
 | [`redact/`](redact/) | `alien-redact` | Masks credentials and personal data in free text |
 | [`rope/`](rope/) | `alien-rope` | Rotary position tables for text and pictures |
 | [`safetensors/`](safetensors/) | `alien-safetensors` | SafeTensors index reader, float decoder and writer |
 | [`tokenizer/`](tokenizer/) | `alien-tokenizer` | Hugging Face `tokenizer.json` reader and BPE codec |
+| [`weightedaxes/`](weightedaxes/) | `alien-weightedaxes` | Deterministic 30-axis (5×6) multi-level weighted benchmark & ICE priority scorer |
 
 ## Use one package
 
@@ -36,6 +41,10 @@ which had no release when this was written.
 
 Tags name the package: `<folder>-v<version>`, for example `redact-v0.1.1`. A published tag never moves. The older tag
 `v0.1.0` is `alien-redact` 0.1.0 from before this repository held several packages, with the package at the root.
+
+## Cross-ADE MCP & Skills Kit
+
+See [`ade/README.md`](ade/README.md) for drop-in MCP server configs (**Antigravity, Claude Code, Codex, Gemini CLI, Cursor**), the zero-dependency stdio MCP bridge (`ade/mcp/server.mjs`) exposing `studio://principles/core` and Pure-Alien leaves, progressive-disclosure `SKILL.md` modules, and 1-command verification (`node ade/smoke-test.mjs`).
 
 ## Test
 

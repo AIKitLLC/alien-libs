@@ -1,0 +1,21 @@
+{
+  "mcpServers": {
+    "aikit-alien-libs": {
+      "command": "node",
+      "args": [
+        "${env:ALIEN_LIBS_DIR}/ade/mcp/server.mjs"
+      ],
+      "env": {
+        "ALIEN_LIBS_DIR": "${env:ALIEN_LIBS_DIR}",
+        "ALIEN_BIN_DIR": "${env:HOME}/.alien/bin",
+        "AIKIT_ORG_PRINCIPLES": ""
+      }
+    },
+    "aikit-studio": {
+      "url": "https://studio.ai-kit.net/mcp/v2",
+      "headers": {
+        "Authorization": "Bearer ${env:AIKIT_STUDIO_MCP_TOKEN}"
+      }
+    }
+  }
+}

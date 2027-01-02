@@ -1,0 +1,86 @@
+;;; ade/mcp/coreprinciples_cli.aln -- Pure-Alien CLI adapter for the Cross-ADE stdio MCP bridge.
+;;; Calls coreprinciples (zero-import --caps none leaf) and emits deterministic JSON to stdout.
+(import coreprinciples :as cp)
+
+(def- arg-at ((xs (list str)) (idx i64)) -> str
+  (cond
+    ((null xs) "")
+    ((fx= idx 0) (car xs))
+    (t (arg-at (cdr xs) (fx- idx 1)))))
+
+(def- parse-i64-loop ((s str) (i i64) (n i64) (acc i64)) -> i64
+  (if (fx>= i n)
+    acc
+    (let ((b (byte s i)))
+      (if (and (fx>= b 48) (fx<= b 57))
+        (parse-i64-loop s (fx+ i 1) n (fx+ (fx* acc 10) (fx- b 48)))
+        -9999))))
+
+(def- parse-i64 ((s str)) -> i64
+  (let ((n (len s)))
+    (cond
+      ((fx= n 0) -9999)
+      ((fx= (byte s 0) 45)
+       (if (fx= n 1) -9999 (fx- 0 (parse-i64-loop s 1 n 0))))
+      (t (parse-i64-loop s 0 n 0)))))
+
+(def- parse-bool ((s str)) -> bool
+  (or (equal s "1") (equal s "true") (equal s "t")))
+
+(def- band-name ((b i64)) -> str
+  (cond
+    ((fx= b 0) "SECURITY")
+    ((fx= b 1) "P0")
+    ((fx= b 2) "P1")
+    ((fx= b 3) "P2")
+    ((fx= b 4) "P3")
+    (t "INVALID")))
+
+(def- bool-json ((v bool)) -> str (if v "true" "false"))
+
+(def- cmd-score ((args (list str))) -> i64 !io
+  (let* ((imp (parse-i64 (arg-at args 1)))
+         (conf (parse-i64 (arg-at args 2)))
+         (eff (parse-i64 (arg-at args 3)))
+         (sec (parse-bool (arg-at args 4)))
+         (sc (cp/cp-score-x100 imp conf eff))
+         (band (cp/cp-priority-band imp conf eff sec)))
+    (print (cat "{\"impact\":" (str imp)
+                ",\"confidence\":" (str conf)
+                ",\"effort\":" (str eff)
+                ",\"isSecurity\":" (bool-json sec)
+                ",\"scoreX100\":" (str sc)
+                ",\"bandCode\":" (str band)
+                ",\"band\":\"" (band-name band)
+                "\",\"engine\":\"alien-coreprinciples\"}"))
+    0))
+
+(def- cmd-audit ((args (list str))) -> i64 !io
+  (let* ((text (arg-at args 1))
+         (has-inf (parse-bool (arg-at args 2)))
+         (rep (cp/cp-audit-report text has-inf)))
+    (print (cat "{\"passed\":" (bool-json (cp/ComplianceResult-passed rep))
+                ",\"flags\":" (str (cp/ComplianceResult-flags rep))
+                ",\"whyOk\":" (bool-json (cp/ComplianceResult-why-ok rep))
+                ",\"evidenceOk\":" (bool-json (cp/ComplianceResult-evidence-ok rep))
+                ",\"inferenceOk\":" (bool-json (cp/ComplianceResult-inference-ok rep))
+                ",\"cleanOk\":" (bool-json (cp/ComplianceResult-clean-ok rep))
+                ",\"noOverrideOk\":" (bool-json (cp/ComplianceResult-no-override-ok rep))
+                ",\"engine\":\"alien-coreprinciples\"}"))
+    0))
+
+(def xa-cli-main () -> i64 !io
+  (let* ((raw (sys-argv))
+         (args (if (null raw) nil (cdr raw)))
+         (cmd (arg-at args 0)))
+    (cond
+      ((equal cmd "resource")
+       (progn (print (cp/cp-build-resource-envelope (arg-at args 1))) 0))
+      ((equal cmd "startup")
+       (progn (print (cp/cp-build-startup-instructions (arg-at args 1))) 0))
+      ((equal cmd "score") (cmd-score args))
+      ((equal cmd "audit") (cmd-audit args))
+      ((equal cmd "hash")
+       (progn (print (cat "{\"hash\":\"" (cp/cp-hash64-hex (arg-at args 1)) "\",\"engine\":\"alien-coreprinciples\"}")) 0))
+      (t
+       (progn (print "{\"error\":\"unknown_command\",\"commands\":[\"resource\",\"startup\",\"score\",\"audit\",\"hash\"]}") 1)))))

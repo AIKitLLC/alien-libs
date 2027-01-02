@@ -3517,6 +3517,143 @@
                        (fx= (pvec-len d-eof-rng) 0)) f3)))
     f4))
 
+;; Helper verifying every discovered site has valid byte spans and applies without error.
+(def- sites-spans-valid? ((src str) (slen i64) (sites (pvec pit/MutantSite)) (i i64) (n i64)) -> bool
+  (if (fx>= i n)
+    t
+    (let* ((ms (pvec-ref sites i))
+           (st (pit/mutantsite-start ms))
+           (en (pit/mutantsite-end ms))
+           (patched (pit/pit-apply-mutant src ms)))
+      (if (and (fx>= st 0) (fx<= st en) (fx<= en slen) (not (equal patched "")))
+        (sites-spans-valid? src slen sites (fx+ i 1) n)
+        nil))))
+
+;; Runs all primary public entry points on an arbitrary (possibly malformed) source string.
+(def- check-malformed-case ((src str)) -> bool
+  (let* ((slen (len src))
+         (sites (pit/pit-discover-mutants src))
+         (raw (pit/pit-discover-mutants-raw src))
+         (_sc (pit/pit-emit-schemata src sites "PIT_ID"))
+         (_eq (pit/pit-prune-equivalents src sites))
+         (_cov (pit/pit-instrument-coverage src "pit-hit"))
+         (_imp (pit/pit-extract-imports src))
+         (_fh (pit/pit-per-fn-hashes src))
+         (_exp (pit/pit-expand-diff-callers src (pvec-push (pvec-empty) 1) 2)))
+    (and (sites-spans-valid? src slen sites 0 (pvec-len sites))
+         (sites-spans-valid? src slen raw 0 (pvec-len raw)))))
+
+(def- check-malformed-list ((xs (list str))) -> bool
+  (cond
+    ((null xs) t)
+    ((check-malformed-case (car xs)) (check-malformed-list (cdr xs)))
+    (t nil)))
+
+;; Exercises every byte prefix [0..n] (raw, plus unbalanced closers/openers) of a rich Alien module.
+(def- check-all-prefixes ((src str) (i i64) (n i64)) -> bool
+  (if (fx> i n)
+    t
+    (let ((pfx (sub src 0 i)))
+      (if (and (check-malformed-case pfx)
+               (check-malformed-case (cat pfx ")"))
+               (check-malformed-case (cat pfx ")))(((")))
+        (check-all-prefixes src (fx+ i 1) n)
+        nil))))
+
+(def- build-deep-nested ((n i64) (open-s str) (close-s str) (i i64) (o str) (c str)) -> str
+  (if (fx>= i n)
+    (cat o "1" c)
+    (build-deep-nested n open-s close-s (fx+ i 1) (cat o open-s) (cat c close-s))))
+
+(def- build-ctrl-bytes-src () -> str
+  (let* (((sb0 !strbuf) (strbuf-new 64))
+         ((sb1 !strbuf) (strbuf-push-str! sb0 "(def f () -> i64 (fx+ 1 2)) "))
+         ((sb2 !strbuf) (strbuf-push-byte! sb1 0))
+         ((sb3 !strbuf) (strbuf-push-byte! sb2 1))
+         ((sb4 !strbuf) (strbuf-push-byte! sb3 7))
+         ((sb5 !strbuf) (strbuf-push-byte! sb4 127))
+         ((sb6 !strbuf) (strbuf-push-byte! sb5 255)))
+    (strbuf-to-str sb6)))
+
+(def- test-malformed-and-unbalanced-sources ((f0 i64)) -> i64 !io
+  (let* ((cases
+           (list "" "   \n\t  " ";" "; comment only" "(" ")" "((" "))" ")(" "()" "(())"
+                 "\"" "\"hello" "\"hello\\" "'" "'(" "' )" "," ",@"
+                 "(def)" "(def" "(def f)" "(def ())" "(def (" "(def f (" "(def f ())"
+                 "(def f () ->)" "(def f () -> (" "(def f () -> i64)" "(def f () -> i64 !io)"
+                 "(def f () -> i64 (!io))" "(def f () -> i64 () (fx+ 1 2))" "(def f () -> i64 ("
+                 "(def f () -> () (fx+ 1 2))" "(def f () -> i64 (fx+ 1 2)" "(def f () -> i64 ())"
+                 "(def f ((x !)) -> i64 1)" "(def f (()) -> i64 1)" "(def f x -> i64 1)"
+                 "(def () () -> i64 1)" "(def \"foo\" () -> i64 1)"
+                 "(def f () -> i64 (lambda))" "(def f () -> i64 (lambda ())"
+                 "(def f () -> i64 (lambda () ->))" "(def f () -> i64 (lambda () -> i64 () 1))"
+                 "(def f () -> i64 (let))" "(def f () -> i64 (let ())" "(def f () -> i64 (let (a 1) a))"
+                 "(def f () -> i64 (let (()) 1))" "(def f () -> i64 (let (((x 1)"
+                 "(def f () -> i64 (let ((x 1))))"
+                 "(def f () -> i64 (cond))" "(def f () -> i64 (cond ()))"
+                 "(def f () -> i64 (cond () ()))" "(def f () -> i64 (cond a b))"
+                 "(def f () -> i64 (cond ((fx< 1 2)" "(def f () -> i64 (cond (t) (())))"
+                 "(def f () -> i64 (if))" "(def f () -> i64 (if t))"
+                 "(def f () -> i64 (if (fx< 1 2) 3))" "(def f () -> i64 (if ())"
+                 "(def f () -> i64 (if () 1 2))" "(def f () -> i64 (if ' ))"
+                 "(def f () -> i64 (if (and (fixnump x) () ) 1 2))"
+                 "(def f () -> i64 (match))" "(def f () -> i64 (match x foo bar))"
+                 "(def f () -> i64 (match x ()))" "(def f () -> i64 (match x ((a)"
+                 "(def f () -> i64 (bind))" "(def f () -> i64 (bind (a)))"
+                 "(def f () -> i64 (bind () 1))" "(def f () -> i64 (->))"
+                 "(def f () -> i64 (->> 1))" "(def f () -> bool (not))"
+                 "(def f () -> bool (and ()))" "(def f () -> i64 (fx-))"
+                 "(module)" "(module m ())" "(module m (def f () -> i64 (fx+ 1 2)"
+                 "(import)" "(import ())" "(import foo"
+                 "; pit:ignore" "; pit:ignore[" "; pit:ignore[]"
+                 "; pit:ignore[arith,boundary," "; pit:ignore-fn[arith]"
+                 "; pit:ignore-fn[arith]   "
+                 "; pit:ignore-start\n(def f () -> i64 (fx+ 1 2))"
+                 "; pit:ignore-end\n(def f () -> i64 (fx+ 1 2))"
+                 "(def f () -> i64 (fx+ 1 2))) (fx+ 3 4)"
+                 "(def f ((x i64)) -> str (cat \"a\\"))
+         (ok-cases (check-malformed-list cases))
+         ;; Deep nesting (>128 levels): balanced parens, unclosed parens, and nested calls
+         (deep150-bal (cat "(def f () -> i64 " (build-deep-nested 150 "(" ")" 0 "" "") ")"))
+         (deep150-unbal (cat "(def f () -> i64 " (build-deep-nested 150 "(" "" 0 "" "")))
+         (deep150-fx (cat "(def f ((x i64)) -> i64 " (build-deep-nested 150 "(fx+ 1 " ")" 0 "" "") ")"))
+         (ok-deep (and (check-malformed-case deep150-bal)
+                       (check-malformed-case deep150-unbal)
+                       (check-malformed-case deep150-fx)
+                       (fx= (pvec-len (pit/pit-discover-mutants deep150-unbal)) 0)
+                       (fx> (pvec-len (pit/pit-discover-mutants deep150-fx)) 0)))
+         ;; Embedded NUL (0x00) and control/high bytes
+         (ctrl-src (build-ctrl-bytes-src))
+         (ok-ctrl (and (check-malformed-case ctrl-src)
+                       (fx> (pvec-len (pit/pit-discover-mutants ctrl-src)) 0)))
+         ;; Exhaustive byte-prefix truncation + unbalanced suffix fuzz over a multi-construct module
+         (sample "(module m (export f) (import x :as x)\n; pit:ignore-next-line[arith]\n(def f ((a i64) (b f64) (c !f64-vec)) -> i64 !io\n  \"doc\"\n  (let* ((x (fx+ a 1)) (y (f64- 0.0 b)))\n    (if (and (fixnump x) (fx< x 10))\n      (cond ((fx= a 0) (fx- 0 x)) (t (match x ((0) 1) (_ 2))))\n      (bind (u v) (values 1 2) (-> u (fx+ 3))))))\n(def- g ((t bool)) -> bool (if (not t) nil t)))")
+         (ok-pfx (check-all-prefixes sample 0 (len sample)))
+         ;; Malformed unified diff hunk headers missing '+' or '-' must fail closed (never read byte 0!)
+         (d-noplus (pit/pit-parse-unified-diff "999\n@@ -1,2 @@\n+hello\n" ""))
+         (d-nominus (pit/pit-parse-unified-diff "999\n@@ +1,2 @@\n-old\n+new\n" ""))
+         (d-trunc1 (pit/pit-parse-unified-diff "+++ b/foo.aln\n@@ -1,2 +" "foo.aln"))
+         (d-trunc2 (pit/pit-parse-unified-diff "@@ +" ""))
+         ;; Malformed / truncated JSON inputs across all JSON parsers
+         (j-base (pit/pit-parse-baseline-json "{\"score_bps\":9000"))
+         (j-hist (pit/pit-parse-history-json "{\"entries\":[{\"key\":\"abc\""))
+         (j-cov1 (pit/pit-parse-coverage-json "{\"entries\":[{\"fn\":\"f\",\"tests\":[\"a\"}"))
+         (j-cov2 (pit/pit-parse-coverage-json "{\"entries\":[{\"fn\":\"f\",\"tests\":}]}"))
+         (j-cov3 (pit/pit-parse-coverage-json "{\"entries\":"))
+         (j-diff (pit/pit-diff-reports-json "{" "{\"score_bps\":"))
+         (ok-aux (and (fx= (pvec-len d-noplus) 0)
+                      (fx= (pvec-len d-nominus) 0)
+                      (fx= (pvec-len d-trunc1) 0)
+                      (fx= (pvec-len d-trunc2) 0)
+                      (not (pit/pitbaseline-valid j-base))
+                      (fx= (pvec-len j-hist) 0)
+                      (fx= (pvec-len j-cov1) 1)
+                      (fx= (pvec-len j-cov2) 1)
+                      (fx= (pvec-len j-cov3) 0)
+                      (str-contains? j-diff "\"regressed\":"))))
+    (chk "malformed/truncated/unbalanced/deep-nesting(>128)/ctrl-bytes/diff/JSON safety"
+         (and ok-cases ok-deep ok-ctrl ok-pfx ok-aux) f0)))
+
 (def xa-cli-main () -> i64 !io
   (let* ((f0 0)
          (f1 (test-constants f0))
@@ -3543,11 +3680,12 @@
          (f22 (test-slice7-killers f21))
          (f23 (test-slice8-killers f22))
          (f24 (test-slice9-killers f23))
-         (f25 (test-slice10-killers f24)))
-    (if (fx= f25 0)
+         (f25 (test-slice10-killers f24))
+         (f26 (test-malformed-and-unbalanced-sources f25)))
+    (if (fx= f26 0)
       (progn
         (print "[PASS] pitcore (0 failures)")
         0)
       (progn
-        (print (cat "[FAIL] pitcore (" (number-to-string f25) " failures)"))
+        (print (cat "[FAIL] pitcore (" (number-to-string f26) " failures)"))
         1))))

@@ -8,7 +8,7 @@ Pure-[Alien](https://github.com/alienlang/alien) PITest-style mutation testing e
 
 ## Provenance and source of truth
 
-Imported from [`AIKitLLC/alien-pit`](https://github.com/AIKitLLC/alien-pit) `lib/pit_core.aln` at commit `5286469da3b5cee1c53b7448a665bb7337ae07aa` (`v2.0.0`).
+Initially imported from [`AIKitLLC/alien-pit`](https://github.com/AIKitLLC/alien-pit) `lib/pit_core.aln` at commit `5286469da3b5cee1c53b7448a665bb7337ae07aa` (`v2.0.0`), and subsequently refactored and hardened in this repository. **`pitcore/lib/pitcore.aln` is no longer byte-identical to upstream `5286469d`**: post-import changes replace `pvec` paren tables with unboxed `i64-vec`, use zero-allocation byte-slice scanning across the lexer/diff/equivalence/JSON paths, tighten internal invariants where caller/lexer preconditions hold, fix malformed diff hunk headers missing `+`/`-`, achieve 100.00% K=2 `alien-pit` mutation coverage, and add malformed/truncated/unbalanced/deep-nesting source safety tests.
 
 Once this package is merged and tagged (`pitcore-v0.1.0`), **`AIKitLLC/alien-libs/pitcore` is the canonical source of truth** for the pure-Alien mutation core; `AIKitLLC/alien-pit` (tracked in [`AIKitLLC/alien-pit#2`](https://github.com/AIKitLLC/alien-pit/issues/2)) and downstream repositories pin released `pitcore-v*` tags via `deps.lock` instead of maintaining separate copies.
 

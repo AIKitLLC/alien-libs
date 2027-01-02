@@ -1,0 +1,183 @@
+;;; lib/perfguard.aln -- Deterministic 3-size memory-growth classifier & fail-closed budget-cap verifier.
+;;;
+;;; Standalone zero-import pure-Alien leaf (--caps none --strict-types).
+;;; Uses exact overflow-safe 61-bit integer arithmetic (continued-fraction slope comparison)
+;;; with zero floating-point rounding drift and fail-closed budget enforcement.
+
+(module perfguard
+  (export PG-MIB PG-MAX-INPUT PG-MAX-MIB
+          PG-OK PG-ERR-CMD-FAILED PG-ERR-NO-LIMIT PG-ERR-NO-MEASURE
+          PG-ERR-BUDGET-LOOSENED PG-ERR-MEM-OVER PG-ERR-PERF-OVER PG-ERR-GROWTH-FAIL
+          GateVerdict make-GateVerdict
+          GateVerdict-passed GateVerdict-code GateVerdict-growth
+          GateVerdict-effective-mem-limit GateVerdict-headroom-bytes GateVerdict-headroom-us
+          mib-to-bytes bytes-to-kib-ceil noise-floor-bytes
+          classify-growth growth-allowed?
+          effective-limit-bytes limit-loosened?
+          check-mem-budget check-latency-budget check-full-gate)
+
+  ;; ---- Constants ----
+
+  ;; 1 MiB in bytes (2^20).
+  (def PG-MIB () -> i64 1048576)
+
+  ;; Maximum accepted byte/size value (2^48 = 256 TiB); 3 * PG-MAX-INPUT << 2^60 - 1 (zero overflow).
+  (def PG-MAX-INPUT () -> i64 281474976710656)
+
+  ;; Maximum MiB convertible via mib-to-bytes without exceeding PG-MAX-INPUT (2^28 MiB = 256 TiB).
+  (def PG-MAX-MIB () -> i64 268435456)
+
+  ;; Deterministic verdict codes.
+  (def PG-OK () -> str "ok")
+  (def PG-ERR-CMD-FAILED () -> str "mem-command-failed")
+  (def PG-ERR-NO-LIMIT () -> str "mem-no-limit")
+  (def PG-ERR-NO-MEASURE () -> str "mem-no-measure")
+  (def PG-ERR-BUDGET-LOOSENED () -> str "mem-budget-loosened")
+  (def PG-ERR-MEM-OVER () -> str "mem-over-limit")
+  (def PG-ERR-PERF-OVER () -> str "perf-over-limit")
+  (def PG-ERR-GROWTH-FAIL () -> str "mem-growth-failed")
+
+  ;; ---- Verdict Struct ----
+
+  (struct GateVerdict
+    (passed bool)
+    (code str)
+    (growth str)
+    (effective-mem-limit i64)
+    (headroom-bytes i64)
+    (headroom-us i64))
+
+  ;; ---- Unit & Bounds Helpers ----
+
+  (def- valid-pos? ((x i64)) -> bool
+    (and (fx> x 0) (fx<= x (PG-MAX-INPUT))))
+
+  (def- max-i64 ((a i64) (b i64)) -> i64
+    (if (fx> a b) a b))
+
+  (def- min-i64 ((a i64) (b i64)) -> i64
+    (if (fx< a b) a b))
+
+  ;; Converts MiB count in [0..PG-MAX-MIB] to bytes; returns -1 on negative or out-of-range input.
+  (def mib-to-bytes ((mib i64)) -> i64
+    (if (or (fx< mib 0) (fx> mib (PG-MAX-MIB)))
+      -1
+      (fx* mib (PG-MIB))))
+
+  ;; Exact ceiling conversion from bytes to KiB; returns -1 on negative or out-of-range input.
+  (def bytes-to-kib-ceil ((bytes i64)) -> i64
+    (if (or (fx< bytes 0) (fx> bytes (PG-MAX-INPUT)))
+      -1
+      (fx/ (fx+ bytes 1023) 1024)))
+
+  ;; Flat-growth noise floor: max(1 MiB, 5% of first peak), or 0 on invalid peak.
+  (def noise-floor-bytes ((first-peak-bytes i64)) -> i64
+    (if (not (valid-pos? first-peak-bytes))
+      0
+      (max-i64 (PG-MIB) (fx/ first-peak-bytes 20))))
+
+  ;; ---- Exact Continued-Fraction Comparison ----
+
+  ;; Exact integer test a/b > c/d for a >= 0, b > 0, c >= 0, d > 0 without multiplication overflow.
+  (def- frac-gt? ((a i64) (b i64) (c i64) (d i64)) -> bool
+    (let* ((q1 (fx/ a b))
+           (q2 (fx/ c d))
+           (r1 (fx- a (fx* q1 b)))
+           (r2 (fx- c (fx* q2 d))))
+      (cond
+        ((fx> q1 q2) t)
+        ((fx< q1 q2) nil)
+        ((fx= r1 0) nil)
+        ((fx= r2 0) t)
+        (t (frac-gt? d r2 b r1)))))
+
+  ;; ---- 3-Size Rising-Input Growth Classification ----
+
+  ;; Classifies 3-size peak RSS observations into "flat", "linear", "superlinear", or "invalid".
+  (def classify-growth ((n0 i64) (n1 i64) (n2 i64) (p0 i64) (p1 i64) (p2 i64)) -> str
+    (if (or (not (valid-pos? n0)) (not (valid-pos? n1)) (not (valid-pos? n2))
+            (not (valid-pos? p0)) (not (valid-pos? p1)) (not (valid-pos? p2))
+            (fx>= n0 n1) (fx>= n1 n2))
+      "invalid"
+      (let* ((top-peak (max-i64 p1 p2))
+             (total-inc (fx- top-peak p0))
+             (floor (noise-floor-bytes p0)))
+        (if (fx<= total-inc floor)
+          "flat"
+          (let* ((dp1 (fx- p1 p0))
+                 (dp2 (fx- p2 p1))
+                 (dn1 (fx- n1 n0))
+                 (dn2 (fx- n2 n1)))
+            (cond
+              ((fx<= dp2 0) "linear")
+              ((fx<= dp1 0) "superlinear")
+              ((frac-gt? (fx* 2 dp2) dn2 (fx* 3 dp1) dn1) "superlinear")
+              (t "linear")))))))
+
+  ;; Policy gate: "flat" passes "flat" or "linear"; "linear" passes only "linear"; others always fail.
+  (def growth-allowed? ((observed str) (expected str)) -> bool
+    (cond
+      ((equal expected "flat") (equal observed "flat"))
+      ((equal expected "linear") (or (equal observed "flat") (equal observed "linear")))
+      (t nil)))
+
+  ;; ---- Anti-Loosening Budget Caps ----
+
+  ;; Requested override may only tighten a committed budget, never raise it.
+  (def effective-limit-bytes ((committed-bytes i64) (requested-bytes i64)) -> i64
+    (let ((c-ok (valid-pos? committed-bytes))
+          (r-ok (valid-pos? requested-bytes)))
+      (cond
+        ((and c-ok r-ok) (min-i64 committed-bytes requested-bytes))
+        (c-ok committed-bytes)
+        (r-ok requested-bytes)
+        (t 0))))
+
+  ;; True iff a positive committed limit exists and a caller attempted to raise it.
+  (def limit-loosened? ((committed-bytes i64) (requested-bytes i64)) -> bool
+    (and (valid-pos? committed-bytes) (fx> requested-bytes committed-bytes)))
+
+  ;; ---- Fail-Closed RSS & Latency Verifiers ----
+
+  (def check-mem-budget ((exit-code i64) (peak-bytes i64) (limit-bytes i64)) -> str
+    (cond
+      ((not (fx= exit-code 0)) (PG-ERR-CMD-FAILED))
+      ((not (valid-pos? limit-bytes)) (PG-ERR-NO-LIMIT))
+      ((not (valid-pos? peak-bytes)) (PG-ERR-NO-MEASURE))
+      ((fx> peak-bytes limit-bytes) (PG-ERR-MEM-OVER))
+      (t (PG-OK))))
+
+  (def check-latency-budget ((exit-code i64) (median-us i64) (limit-us i64)) -> str
+    (cond
+      ((not (fx= exit-code 0)) (PG-ERR-CMD-FAILED))
+      ((not (valid-pos? limit-us)) (PG-ERR-NO-LIMIT))
+      ((not (valid-pos? median-us)) (PG-ERR-NO-MEASURE))
+      ((fx> median-us limit-us) (PG-ERR-PERF-OVER))
+      (t (PG-OK))))
+
+  ;; Combined gate verdict across exit status, anti-loosening cap, RSS ceiling, latency ceiling, and 3-size growth.
+  (def check-full-gate ((exit-code i64) (peak-bytes i64)
+                        (committed-mem-bytes i64) (requested-mem-bytes i64)
+                        (median-us i64) (limit-us i64)
+                        (n0 i64) (n1 i64) (n2 i64)
+                        (p0 i64) (p1 i64) (p2 i64)
+                        (expected-growth str)) -> GateVerdict
+    (let* ((eff-limit (effective-limit-bytes committed-mem-bytes requested-mem-bytes))
+           (growth (classify-growth n0 n1 n2 p0 p1 p2))
+           (mem-code (if (limit-loosened? committed-mem-bytes requested-mem-bytes)
+                       (PG-ERR-BUDGET-LOOSENED)
+                       (check-mem-budget exit-code peak-bytes eff-limit)))
+           (lat-code (check-latency-budget exit-code median-us limit-us))
+           (g-ok (growth-allowed? growth expected-growth))
+           (code (cond
+                   ((not (equal mem-code (PG-OK))) mem-code)
+                   ((not (equal lat-code (PG-OK))) lat-code)
+                   ((not g-ok) (PG-ERR-GROWTH-FAIL))
+                   (t (PG-OK))))
+           (hr-bytes (if (and (valid-pos? eff-limit) (valid-pos? peak-bytes))
+                       (fx- eff-limit peak-bytes)
+                       0))
+           (hr-us (if (and (valid-pos? limit-us) (valid-pos? median-us))
+                    (fx- limit-us median-us)
+                    0)))
+      (make-GateVerdict (equal code (PG-OK)) code growth eff-limit hr-bytes hr-us))))

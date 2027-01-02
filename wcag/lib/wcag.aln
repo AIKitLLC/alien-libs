@@ -82,15 +82,17 @@
           (l2 (relative-luminance-u bg-rgb24)))
       (if (or (fx< l1 0) (fx< l2 0))
         -1
-        (let ((hi (if (fx>= l1 l2) l1 l2))
-              (lo (if (fx<= l1 l2) l1 l2)))
+        (let* ((diff (fx- l1 l2))
+               (adj (fxand diff (fxshr diff 60)))
+               (hi (fx- l1 adj))
+               (lo (fx+ l2 adj)))
           (fx/ (fx* (fx+ hi 50000) 100) (fx+ lo 50000))))))
 
   ;; level-code: 0=AA_normal (450), 1=AA_large (300), 2=AAA_normal (700), 3=AAA_large (450).
   (def wcag-passes? ((fg-rgb24 i64) (bg-rgb24 i64) (level-code i64)) -> i64
     (let ((ratio (wcag-contrast-x100 fg-rgb24 bg-rgb24)))
       (cond
-        ((fx< ratio 0) -1)
+        ((fx= ratio -1) -1)
         ((fx= level-code 0) (if (fx>= ratio 450) 1 0))
         ((fx= level-code 1) (if (fx>= ratio 300) 1 0))
         ((fx= level-code 2) (if (fx>= ratio 700) 1 0))

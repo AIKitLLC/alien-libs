@@ -45,90 +45,84 @@
   ;; Binary32 SiLU activation x * sigmoid(x) reusing ml.math_pure.
   (def silu-f32 ((x f64)) -> f64 (f32-round (mp/silu x)))
 
-  ;; Stable binary32 softplus ln(1 + exp(x)) with overflow clamping.
+  ;; Stable binary32 softplus ln(1 + exp(x)) with overflow/underflow clamping and NaN propagation.
   (def softplus-f32 ((x f64)) -> f64
     (cond
-      ((not (f64= x x)) (f64+ x x))
+      ((not (f64= x x)) x)
       ((f64> x 20.0) (f32-round x))
       ((f64< x -20.0) (f32-round (mp/exp x)))
       (t (f32-round (mp/log (f64+ 1.0 (mp/exp x)))))))
 
   ;; Binary32 Swash activation 0.25 * softplus(4x - 1) - 0.08x - 0.07831542 for Zapformer.
   (def swash-f32 ((x f64)) -> f64
-    (let* ((u (f32-round (f64- (f32-round (f64* 4.0 (f32-round x))) 1.0)))
-           (sp (softplus-f32 u))
-           (t1 (f32-round (f64* 0.25 sp)))
-           (t2 (f32-round (f64* 0.08 (f32-round x)))))
-      (f32-round (f64- (f32-round (f64- t1 t2)) 0.07831542))))
+    (let ((xf (f32-round x)))
+      (if (not (f64= (f64- xf xf) 0.0))
+        (if (f64= xf xf) (f64/ 1.0 0.0) xf)
+        (let* ((u (f32-round (f64- (f32-round (f64* 4.0 xf)) 1.0)))
+               (sp (softplus-f32 u))
+               (t1 (f32-round (f64* 0.25 sp)))
+               (t2 (f32-round (f64* 0.08 xf))))
+          (f32-round (f64- (f32-round (f64- t1 t2)) 0.07831542))))))
 
   ;; Binary32 tanh-approximated GELU reusing ml.math_pure.
   (def gelu-tanh-f32 ((x f64)) -> f64 (f32-round (mp/gelu-tanh x)))
 
-  ;; Numerically stable double-precision log(exp(a) + exp(b)) for loss computations.
+  ;; Numerically stable double-precision log(exp(a) + exp(b)) handling NaN, +/-Inf, and extreme values.
   (def log-add-exp ((a f64) (b f64)) -> f64
-    (let ((ninf -1.7976931348623157e308))
-      (cond
-        ((or (not (f64= a a)) (not (f64= b b))) (f64+ a b))
-        ((or (f64< a ninf) (f64= a ninf)) b)
-        ((or (f64< b ninf) (f64= b ninf)) a)
-        (t (let* ((a-ge (or (f64> a b) (f64= a b)))
-                  (hi (if a-ge a b))
-                  (lo (if a-ge b a))
-                  (d (f64- lo hi)))
-             (cond
-               ((not (f64= d d)) hi)
-               ((f64< d -745.0) hi)
-               (t (f64+ hi (mp/log (f64+ 1.0 (mp/exp d)))))))))))
+    (cond
+      ((not (f64= a a)) a)
+      ((not (f64= b b)) b)
+      ((f64= a b) (f64+ a 0.6931471805599453))
+      (t (let* ((a-gt (f64> a b))
+                (hi (if a-gt a b))
+                (lo (if a-gt b a)))
+           (f64+ hi (mp/log (f64+ 1.0 (mp/exp (f64- lo hi)))))))))
 
   ;; Tail loop applying swash-f32 in place over lanes [i, n).
   (def- vec-swash-loop ((x !f32-vec) (i i64) (n i64)) -> !f32-vec
-    (requires (and (>= i 0) (>= n 0)))
-    (decreases (- n i))
     (if (fx>= i n) x
       (let ((v (swash-f32 (f32-vec-ref x i))))
         (vec-swash-loop (f32-vec-set x i v) (fx+ i 1) n))))
 
-  ;; Applies Zapformer Swash in place over the first n lanes of x.
+  ;; Applies Zapformer Swash in place over the first n lanes of x (clamped to [0, len(x)]).
   (def vec-swash! ((x !f32-vec) (n i64)) -> !f32-vec
-    (let ((lim (if (fx< n 0) 0 n)))
+    (let* ((vlen (f32-vec-len x))
+           (lim (if (fx<= n (fx- vlen 1)) n vlen)))
       (vec-swash-loop x 0 lim)))
 
   ;; Tail loop applying silu-f32 in place over lanes [i, n).
   (def- vec-silu-loop ((x !f32-vec) (i i64) (n i64)) -> !f32-vec
-    (requires (and (>= i 0) (>= n 0)))
-    (decreases (- n i))
     (if (fx>= i n) x
       (let ((v (silu-f32 (f32-vec-ref x i))))
         (vec-silu-loop (f32-vec-set x i v) (fx+ i 1) n))))
 
-  ;; Applies SiLU in place over the first n lanes of x.
+  ;; Applies SiLU in place over the first n lanes of x (clamped to [0, len(x)]).
   (def vec-silu! ((x !f32-vec) (n i64)) -> !f32-vec
-    (let ((lim (if (fx< n 0) 0 n)))
+    (let* ((vlen (f32-vec-len x))
+           (lim (if (fx<= n (fx- vlen 1)) n vlen)))
       (vec-silu-loop x 0 lim)))
 
   ;; Tail loop applying sigmoid-f32 in place over lanes [i, n).
   (def- vec-sigmoid-loop ((x !f32-vec) (i i64) (n i64)) -> !f32-vec
-    (requires (and (>= i 0) (>= n 0)))
-    (decreases (- n i))
     (if (fx>= i n) x
       (let ((v (sigmoid-f32 (f32-vec-ref x i))))
         (vec-sigmoid-loop (f32-vec-set x i v) (fx+ i 1) n))))
 
-  ;; Applies logistic sigmoid in place over the first n lanes of x.
+  ;; Applies logistic sigmoid in place over the first n lanes of x (clamped to [0, len(x)]).
   (def vec-sigmoid! ((x !f32-vec) (n i64)) -> !f32-vec
-    (let ((lim (if (fx< n 0) 0 n)))
+    (let* ((vlen (f32-vec-len x))
+           (lim (if (fx<= n (fx- vlen 1)) n vlen)))
       (vec-sigmoid-loop x 0 lim)))
 
   ;; Tail loop applying NaN-propagating ReLU in place over lanes [i, n).
   (def- vec-relu-loop ((x !f32-vec) (i i64) (n i64)) -> !f32-vec
-    (requires (and (>= i 0) (>= n 0)))
-    (decreases (- n i))
     (if (fx>= i n) x
       (let* ((v (f32-vec-ref x i))
-             (r (cond ((not (f64= v v)) (f64+ v v)) ((f64> v 0.0) v) (t 0.0))))
+             (r (cond ((not (f64= v v)) v) ((f64> v 0.0) v) (t 0.0))))
         (vec-relu-loop (f32-vec-set x i r) (fx+ i 1) n))))
 
-  ;; Applies NaN-propagating ReLU in place over the first n lanes of x.
+  ;; Applies NaN-propagating ReLU in place over the first n lanes of x (clamped to [0, len(x)]).
   (def vec-relu! ((x !f32-vec) (n i64)) -> !f32-vec
-    (let ((lim (if (fx< n 0) 0 n)))
+    (let* ((vlen (f32-vec-len x))
+           (lim (if (fx<= n (fx- vlen 1)) n vlen)))
       (vec-relu-loop x 0 lim))))

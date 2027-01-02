@@ -48,6 +48,9 @@
 (def- is-err-i64? ((res (or (tuple 'ok i64) (tuple 'err str)))) -> bool
   (equal (at res 0) 'err))
 
+(def- is-exact-err-i64? ((res (or (tuple 'ok i64) (tuple 'err str))) (want str)) -> bool
+  (and (equal (at res 0) 'err) (equal (at res 1) want)))
+
 (def- is-err-f64? ((res (or (tuple 'ok f64) (tuple 'err str)))) -> bool
   (equal (at res 0) 'err))
 
@@ -358,12 +361,14 @@
          ((v1 !f32-vec) (fill-block-const v0 64 0 1.0)))
     (fill-block-const v1 128 0 3.0)))
 
-;; Builds multi-superblock vector with non-uniform block scales across 300 blocks (2 superblocks: 256 + 44).
+;; Builds multi-superblock vector with distinct superblock scale ranges across 300 blocks (256 + 44):
+;; superblock 0 stays <= 2.45, while superblock 1 has a large block (50.0) so superblock boundaries matter.
 (def- fill-multi-sb-loop ((out !f32-vec) (b i64) (nb i64) (seed i64)) -> f32-vec
   (if (fx>= b nb)
     out
     (let* ((s1 (lcg-next seed))
-           (amp (f64+ 0.05 (f64* (f64 (fxmod b 17)) 0.15)))
+           (base-amp (f64+ 0.05 (f64* (f64 (fxmod b 17)) 0.15)))
+           (amp (if (fx= b 256) 50.0 base-amp))
            (val (if (fx= (fxand b 3) 0) (f64- 0.0 amp) amp))
            ((o1 !f32-vec) (fill-block-const out (fxshl b 6) 0 val))
            ((o2 !f32-vec) (f32-vec-set o1 (fx+ (fxshl b 6) 7) (f64* val 0.25))))
@@ -456,6 +461,8 @@
                          (fx= (nf4/NF4DQTensor-n-superblocks dq300) 2)
                          (fx= (nf4/NF4DQTensor-n-blocks dq300) 300)
                          (fx= (nf4/NF4DQTensor-n-weights dq300) 19200)
+                         (f64< (f32-vec-ref (nf4/NF4DQTensor-super-scales dq300) 0) 10.0)
+                         (f64> (f32-vec-ref (nf4/NF4DQTensor-super-scales dq300) 1) 40.0)
                          (f32-bits-exact-loop dec300 (nf4/nf4-decode nf300) 0 19200)
                          (f64-le? (nf4/NF4Metrics-rel-l2 m300) 0.02)
                          (fx= (u8-vec-ref (nf4/NF4DQTensor-q-scales dq-hi) 2) 255)
@@ -646,9 +653,11 @@
                          (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-storage-bytes 63))))
                          (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-dq-storage-bytes 0))))
                          (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-dq-storage-bytes 65))))
-                         (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-matrix-bytes 0 64))))
+                         (is-exact-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-matrix-bytes 0 64)))
+                                            "quant.nf4: matrix element overflow 0 64")
                          (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-matrix-bytes -1 64))))
-                         (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-matrix-bytes 64 0))))
+                         (is-exact-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-matrix-bytes 64 0)))
+                                            "quant.nf4: matrix element overflow 64 0")
                          (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-matrix-bytes 64 -1))))
                          (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-matrix-bytes maxfx 64))))
                          (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-dq-matrix-bytes (fx+ (fx/ maxfx 64) 1) 64))))
@@ -695,6 +704,7 @@
          (dq-bad-nsb (nf4/make-NF4DQTensor 128 2 2 0.5 ss128 qs128 pk128))
          (dq-neg-off (nf4/make-NF4DQTensor 128 2 1 -0.01 ss128 qs128 pk128))
          (dq-nan-off (nf4/make-NF4DQTensor 128 2 1 nan ss128 qs128 pk128))
+         (dq-ovf-off (nf4/make-NF4DQTensor 128 2 1 1e200 ss128 qs128 pk128))
          (dq-trunc-ss (nf4/make-NF4DQTensor 128 2 1 0.5 (f32-vec-make 0 0.0) qs128 pk128))
          (dq-trunc-qs (nf4/make-NF4DQTensor 128 2 1 0.5 ss128 (u8-vec-make 1 128) pk128))
          (dq-trunc-pk (nf4/make-NF4DQTensor 128 2 1 0.5 ss128 qs128 (u8-vec-make 63 0)))
@@ -707,23 +717,32 @@
                          (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-dq-validate dq-bad-nsb))))
                          (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-dq-validate dq-neg-off))))
                          (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-dq-validate dq-nan-off))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-dq-validate dq-ovf-off))))
                          (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-dq-validate dq-trunc-ss))))
                          (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-dq-validate dq-trunc-qs))))
                          (is-err-i64? (xa-try (lambda () -> i64 (nf4/nf4-dq-validate dq-trunc-pk))))
                          (is-err-f32v? (xa-try (lambda () -> f32-vec (nf4/nf4-dq-decode dq-neg-ss))))
                          (is-err-f64? (xa-try (lambda () -> f64 (nf4/nf4-dq-dot dq-inf-ss x128)))))))
-         ;; Bad dot activations (len mismatch, NaN, +Inf, -Inf, mixed +-Inf even on all-zero weights!)
+         ;; Bad dot activations (len mismatch both short AND long, NaN, +Inf, -Inf, mixed +-Inf on zero & nonzero weights!)
          (x-nan (f32-vec-set (clone-f32 x64) 63 nan))
          (x-pinf (f32-vec-set (clone-f32 x64) 7 pinf))
+         (x-ninf (f32-vec-set (clone-f32 x64) 15 ninf))
          (x-mix (f32-vec-set (f32-vec-set (clone-f32 x64) 0 pinf) 63 ninf))
+         (x128-mix (f32-vec-set (f32-vec-set (clone-f32 x128) 0 pinf) 127 ninf))
          (ok-dot-act
            (all-ok (list (is-err-f64? (xa-try (lambda () -> f64 (nf4/nf4-dot qt128 x64))))
+                         (is-err-f64? (xa-try (lambda () -> f64 (nf4/nf4-dot qz64 x128))))
                          (is-err-f64? (xa-try (lambda () -> f64 (nf4/nf4-dq-dot dq128 x64))))
+                         (is-err-f64? (xa-try (lambda () -> f64 (nf4/nf4-dq-dot dqz64 x128))))
                          (is-err-f64? (xa-try (lambda () -> f64 (nf4/nf4-dot qz64 x-nan))))
                          (is-err-f64? (xa-try (lambda () -> f64 (nf4/nf4-dot qz64 x-pinf))))
+                         (is-err-f64? (xa-try (lambda () -> f64 (nf4/nf4-dot qz64 x-ninf))))
                          (is-err-f64? (xa-try (lambda () -> f64 (nf4/nf4-dot qz64 x-mix))))
+                         (is-err-f64? (xa-try (lambda () -> f64 (nf4/nf4-dot qt128 x128-mix))))
                          (is-err-f64? (xa-try (lambda () -> f64 (nf4/nf4-dq-dot dqz64 x-nan))))
-                         (is-err-f64? (xa-try (lambda () -> f64 (nf4/nf4-dq-dot dqz64 x-mix)))))))
+                         (is-err-f64? (xa-try (lambda () -> f64 (nf4/nf4-dq-dot dqz64 x-pinf))))
+                         (is-err-f64? (xa-try (lambda () -> f64 (nf4/nf4-dq-dot dqz64 x-mix))))
+                         (is-err-f64? (xa-try (lambda () -> f64 (nf4/nf4-dq-dot dq128 x128-mix)))))))
          ;; Bad metrics & verifier inputs
          (ok-met
            (all-ok (list (is-err-met? (xa-try (lambda () -> nf4/NF4Metrics (nf4/nf4-eval-metrics (f32-vec-make 0 0.0) (f32-vec-make 0 0.0)))))

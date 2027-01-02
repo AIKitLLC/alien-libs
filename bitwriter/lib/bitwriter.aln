@@ -11,10 +11,11 @@
     (if (fx>= v 2147483648) (fx- v 4294967296) v))
 
   (def bits-reset ((st !i32-vec) (first i64) (end i64)) -> !i32-vec
-    (i32-vec-set (i32-vec-set (i32-vec-set (i32-vec-set (i32-vec-set st 0 0) 1 0) 2 first) 3 end) 4 0))
+    (i32-vec-set (i32-vec-set (i32-vec-set (i32-vec-set (i32-vec-set (i32-vec-set st 0 0) 1 0) 2 first) 3 end) 4 0) 5 0))
 
-  ;; Append the low n bits of v for 1 <= n <= 16. With pending <= 31, (pending + n) <= 47 bits,
-  ;; staying strictly inside 61-bit signed fixnum range with zero wraparound.
+  ;; Append the low n bits of v for 1 <= n <= 30. With pending <= 31, (pending + n) <= 61 bits:
+  ;; bit 60 lands in the 61-bit fixnum sign bit, and arithmetic shift right by rest=29 places
+  ;; it directly at i32 bit 31 with zero bit loss.
   (def- put-bits-small ((st !i32-vec) (n i64) (v i64)) -> !i32-vec
     (let* ((mask (fx- (fxshl 1 n) 1))
            (acc (fxor (fxshl (fxand (i32-vec-ref st 0) 4294967295) n) (fxand v mask)))
@@ -31,22 +32,23 @@
             (i32-vec-set b 4 1)
             (i32-vec-set (i32-vec-set b at word) 2 (fx+ at 1)))))))
 
-  ;; Append the low n bits of v, 0 <= n <= 32. Writes wider than 16 bits are split so pending + n
-  ;; never exceeds 47 bits. A full buffer sets the overflow cell instead of writing.
+  ;; Append the low n bits of v, 0 <= n <= 61. Writes wider than 30 bits are split so pending + n
+  ;; never exceeds 61 bits. A full buffer sets the overflow cell instead of writing.
   (def put-bits ((st !i32-vec) (n i64) (v i64)) -> !i32-vec
     (cond
-      ((fx<= n 0) st)
-      ((fx> n 16)
-       (let ((lo (fx- n 16)))
-         (put-bits (put-bits-small st 16 (fxshr v lo)) lo (fxand v (fx- (fxshl 1 lo) 1)))))
-      (t (put-bits-small st n v))))
+      ((fx< n 1) st)
+      ((fx< n 31) (put-bits-small st n v))
+      (t (let ((lo (fx- n 30)))
+           (put-bits (put-bits-small st 30 (fxshr v lo)) lo v)))))
 
   (def- bit-len ((v i64) (n i64)) -> i64
     (if (fx= v 0) n (bit-len (fxshr v 1) (fx+ n 1))))
 
   (def put-ue ((st !i32-vec) (v i64)) -> !i32-vec
-    (let* ((k (fx+ v 1)) (n (bit-len k 0)))
-      (put-bits (put-bits st (fx- n 1) 0) n k)))
+    (if (fx< v 0)
+      st
+      (let* ((k (fx+ v 1)) (n (bit-len k 0)))
+        (put-bits (put-bits st (fx- n 1) 0) n k))))
 
   (def put-se ((st !i32-vec) (v i64)) -> !i32-vec
     (put-ue st (if (fx> v 0) (fx- (fx* 2 v) 1) (fx* -2 v))))

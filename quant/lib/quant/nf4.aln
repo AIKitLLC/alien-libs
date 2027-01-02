@@ -116,15 +116,21 @@
       ((not (fx= (fxand n 63) 0)) (error what n))
       (t (fxshr n 6))))
 
-  ;; Pure-Alien natural log for finite positive normal f64 (~1e-15 accuracy).
-  (def- ln-pos-f64 ((x f64)) -> f64
+  ;; Pure-Alien ln(r2 / d2) for finite positive normal f64 (~1e-15 accuracy).
+  ;; Subtracts IEEE-754 biased exponents directly so the 1023 bias cancels without precision loss.
+  (def- f64-reduced-m ((x f64)) -> f64
     (let* ((b (f64->bits x))
-           (e-raw (f64- (f64 (u64-and (u64-shr b 52) 2047)) 1023.0))
-           (m-raw (bits->f64 (u64-or (u64-and b 4503599627370495) 4607182418800017408)))
-           (hi-m (f64> m-raw 1.4142135623730951))
-           (m (if hi-m (f64* m-raw 0.5) m-raw))
-           (e (if hi-m (f64+ e-raw 1.0) e-raw))
-           (t1 (f64/ (f64- m 1.0) (f64+ m 1.0)))
+           (m-raw (bits->f64 (u64-or (u64-and b 4503599627370495) 4607182418800017408))))
+      (if (f64> m-raw 1.4142135623730951) (f64* m-raw 0.5) m-raw)))
+
+  (def- f64-reduced-e ((x f64)) -> f64
+    (let* ((b (f64->bits x))
+           (e-raw (f64 (u64-and (u64-shr b 52) 2047)))
+           (m-raw (bits->f64 (u64-or (u64-and b 4503599627370495) 4607182418800017408))))
+      (if (f64> m-raw 1.4142135623730951) (f64+ e-raw 1.0) e-raw)))
+
+  (def- ln-mantissa-f64 ((m f64)) -> f64
+    (let* ((t1 (f64/ (f64- m 1.0) (f64+ m 1.0)))
            (t2 (f64* t1 t1))
            (p (f64-fma t2 0.058823529411764705 0.066666666666666666))
            (p (f64-fma t2 p 0.076923076923076927))
@@ -132,9 +138,13 @@
            (p (f64-fma t2 p 0.1111111111111111))
            (p (f64-fma t2 p 0.14285714285714285))
            (p (f64-fma t2 p 0.2))
-           (p (f64-fma t2 p 0.33333333333333331))
-           (lm (f64* (f64+ t1 t1) (f64-fma t2 p 1.0))))
-      (f64-fma e 0.6931471803691238 (f64-fma e 1.9082149292705877e-10 lm))))
+           (p (f64-fma t2 p 0.33333333333333331)))
+      (f64* (f64+ t1 t1) (f64-fma t2 p 1.0))))
+
+  (def- ln-ratio-pos-f64 ((a f64) (b f64)) -> f64
+    (let* ((de (f64- (f64-reduced-e a) (f64-reduced-e b)))
+           (dlm (f64- (ln-mantissa-f64 (f64-reduced-m a)) (ln-mantissa-f64 (f64-reduced-m b)))))
+      (f64-fma de 0.6931471803691238 (f64-fma de 1.9082149292705877e-10 dlm))))
 
   ;; ---- Exact 16-Level NF4 Codebook & 4-Comparison Binary-Search Quantizer ----
 
@@ -263,7 +273,8 @@
            (exp-nw (safe-mul-pos nb 64 "quant.nf4: dq n-blocks overflow"))
            (exp-nsb (fxshr (fx+ nb 255) 8))
            (exp-packed (fxshl nb 5))
-           (_off (require-nonneg-finite (NF4DQTensor-offset dq) "quant.nf4: invalid dq offset"))
+           (off (require-nonneg-finite (NF4DQTensor-offset dq) "quant.nf4: invalid dq offset"))
+           (_off32 (require-finite (f32-bits->f64 (f64->f32-bits off)) "quant.nf4: dq offset overflows f32"))
            (ss (NF4DQTensor-super-scales dq))
            (qs (NF4DQTensor-q-scales dq))
            (pk (NF4DQTensor-packed dq)))
@@ -355,21 +366,21 @@
       (decode-blocks-loop (NF4BlockTensor-packed qt) (NF4BlockTensor-scales qt)
                           0 nb lut (f32-vec-make nw 0.0))))
 
-  ;; Direct single-pass NF4 dot product: 4-way FMA over 8 weights/iter, zero weight materialization,
-  ;; and zero-branch single-pass finiteness tracking via f64 sum of f32 activations (|sum| <= 3.9e56).
+  ;; Direct single-pass NF4 dot product: 4-way FMA over 8 weights/iter, zero weight materialization.
+  ;; By IEEE-754 FMA semantics (0.0 * +/-Inf = NaN, NaN propagates, and finite f32 sums stay <= 1.4e95 << DBL_MAX),
+  ;; nacc is non-finite iff at least one activation element is NaN or +/-Inf (zero extra per-iter xsum ops!).
   (def- nf4-dot-loop ((packed u8-vec) (scales f32-vec) (x f32-vec) (lut f64-vec)
                       (b i64) (nb i64) (j i64) (s f64)
-                      (a0 f64) (a1 f64) (a2 f64) (a3 f64)
-                      (acc f64) (xsum f64)) -> f64
+                      (a0 f64) (a1 f64) (a2 f64) (a3 f64) (acc f64)) -> f64
     (if (fx>= j 32)
       (let ((nacc (f64-fma s (f64+ (f64+ a0 a1) (f64+ a2 a3)) acc))
             (nb1 (fx+ b 1)))
         (if (fx>= nb1 nb)
-          (if (finite-f64? xsum)
+          (if (finite-f64? nacc)
             nacc
             (error "quant.nf4: non-finite activation in nf4-dot"))
           (nf4-dot-loop packed scales x lut nb1 nb 0 (f32-vec-ref scales nb1)
-                        0.0 0.0 0.0 0.0 nacc xsum)))
+                        0.0 0.0 0.0 0.0 nacc)))
       (let* ((poff (fx+ (fxshl b 5) j))
              (b0 (u8-vec-ref packed poff))
              (b1 (u8-vec-ref packed (fx+ poff 1)))
@@ -391,10 +402,8 @@
              (na2 (f64-fma (f64-vec-ref lut (fxshr b2 4)) x5
                            (f64-fma (f64-vec-ref lut (fxand b2 15)) x4 a2)))
              (na3 (f64-fma (f64-vec-ref lut (fxshr b3 4)) x7
-                           (f64-fma (f64-vec-ref lut (fxand b3 15)) x6 a3)))
-             (nxsum (f64+ xsum (f64+ (f64+ (f64+ x0 x1) (f64+ x2 x3))
-                                     (f64+ (f64+ x4 x5) (f64+ x6 x7))))))
-        (nf4-dot-loop packed scales x lut b nb (fx+ j 4) s na0 na1 na2 na3 acc nxsum))))
+                           (f64-fma (f64-vec-ref lut (fxand b3 15)) x6 a3))))
+        (nf4-dot-loop packed scales x lut b nb (fx+ j 4) s na0 na1 na2 na3 acc))))
 
   (def nf4-dot ((qt NF4BlockTensor) (x f32-vec)) -> f64
     (let ((nw (nf4-validate qt)))
@@ -405,7 +414,7 @@
                (nb (NF4BlockTensor-n-blocks qt))
                (lut (nf4-codebook-vec)))
           (nf4-dot-loop packed scales x lut 0 nb 0 (f32-vec-ref scales 0)
-                        0.0 0.0 0.0 0.0 0.0 0.0)))))
+                        0.0 0.0 0.0 0.0 0.0)))))
 
   ;; ---- Double Quantization (NF4-DQ: Super-Blocks of 256 Blocks) ----
 
@@ -443,8 +452,7 @@
     (if (fx>= sb nsb)
       (make-NF4DQTensor nw nb nsb offset ss qs packed)
       (let* ((b0 (fxshl sb 8))
-             (b1-raw (fx+ b0 256))
-             (b1 (if (fx< b1-raw nb) b1-raw nb))
+             (b1 (if (fx< (fx+ sb 1) nsb) (fx+ b0 256) nb))
              (smax (sb-amax-centered sc b0 b1 offset 0.0))
              ;; Round super_scale to exact stored f32 before computing inv so encode matches decode.
              (sscale (f32-bits->f64 (f64->f32-bits smax)))
@@ -507,18 +515,17 @@
   ;; in a register (zero scales array allocation, zero full weight materialization).
   (def- nf4-dq-dot-loop ((packed u8-vec) (offset f64) (ss f32-vec) (qs u8-vec)
                          (x f32-vec) (lut f64-vec) (b i64) (nb i64) (j i64) (s f64)
-                         (a0 f64) (a1 f64) (a2 f64) (a3 f64)
-                         (acc f64) (xsum f64)) -> f64
+                         (a0 f64) (a1 f64) (a2 f64) (a3 f64) (acc f64)) -> f64
     (if (fx>= j 32)
       (let ((nacc (f64-fma s (f64+ (f64+ a0 a1) (f64+ a2 a3)) acc))
             (nb1 (fx+ b 1)))
         (if (fx>= nb1 nb)
-          (if (finite-f64? xsum)
+          (if (finite-f64? nacc)
             nacc
             (error "quant.nf4: non-finite activation in nf4-dq-dot"))
           (nf4-dq-dot-loop packed offset ss qs x lut nb1 nb 0
                            (dq-block-scale offset ss qs nb1)
-                           0.0 0.0 0.0 0.0 nacc xsum)))
+                           0.0 0.0 0.0 0.0 nacc)))
       (let* ((poff (fx+ (fxshl b 5) j))
              (b0 (u8-vec-ref packed poff))
              (b1 (u8-vec-ref packed (fx+ poff 1)))
@@ -540,11 +547,9 @@
              (na2 (f64-fma (f64-vec-ref lut (fxshr b2 4)) x5
                            (f64-fma (f64-vec-ref lut (fxand b2 15)) x4 a2)))
              (na3 (f64-fma (f64-vec-ref lut (fxshr b3 4)) x7
-                           (f64-fma (f64-vec-ref lut (fxand b3 15)) x6 a3)))
-             (nxsum (f64+ xsum (f64+ (f64+ (f64+ x0 x1) (f64+ x2 x3))
-                                     (f64+ (f64+ x4 x5) (f64+ x6 x7))))))
+                           (f64-fma (f64-vec-ref lut (fxand b3 15)) x6 a3))))
         (nf4-dq-dot-loop packed offset ss qs x lut b nb (fx+ j 4) s
-                         na0 na1 na2 na3 acc nxsum))))
+                         na0 na1 na2 na3 acc))))
 
   (def nf4-dq-dot ((dq NF4DQTensor) (x f32-vec)) -> f64
     (let ((nw (nf4-dq-validate dq)))
@@ -558,7 +563,7 @@
                (lut (nf4-codebook-vec)))
           (nf4-dq-dot-loop packed offset ss qs x lut 0 nb 0
                            (dq-block-scale offset ss qs 0)
-                           0.0 0.0 0.0 0.0 0.0 0.0)))))
+                           0.0 0.0 0.0 0.0 0.0)))))
 
   ;; ---- WebLLM-Style Group Quantization Accuracy Metrics & Verifier ----
 
@@ -572,11 +577,11 @@
                 ((and (f64> r2 0.0) (f64> g2 0.0))
                  (f64/ rg (f64* (f64sqrt r2) (f64sqrt g2))))
                 (t 0.0)))
-            ;; 10 / ln(10) = 4.342944819032518; ln(r2) - ln(d2) avoids ratio underflow/overflow.
+            ;; 10 / ln(10) = 4.342944819032518; ln(r2 / d2) avoids ratio underflow/overflow.
             (sqnr-db
               (cond
                 ((f64= d2 0.0) 120.0)
-                ((f64> r2 0.0) (f64* 4.342944819032518 (f64- (ln-pos-f64 r2) (ln-pos-f64 d2))))
+                ((f64> r2 0.0) (f64* 4.342944819032518 (ln-ratio-pos-f64 r2 d2)))
                 (t -120.0))))
         (make-NF4Metrics rel-l2 mx cos sqnr-db))
       (let* ((rv (require-finite (f32-vec-ref ref i) "quant.nf4: non-finite ref in metrics"))

@@ -22,15 +22,6 @@
 
   ;; ---- Private pure helpers (no external codec dependency) ----
 
-  (def- MAX-SAFE-FX () -> i64 1152921504606846975)
-
-  (def- checked-mul ((a i64) (b i64)) -> (res/Option i64)
-    (cond
-      ((or (fx< a 0) (fx< b 0)) (res/None))
-      ((or (fx= a 0) (fx= b 0)) (res/Some 0))
-      ((fx> a (fx/ (MAX-SAFE-FX) b)) (res/None))
-      (t (res/Some (fx* a b)))))
-
   (def- f64-finite-p ((x f64)) -> bool
     (f64= (f64- x x) 0.0))
 
@@ -171,7 +162,7 @@
       (list-to-vec (rev-strs acc nil))
       (let* ((b0 (byte s i))
              (w (cond
-                  ((fx< b0 128) 1)
+                  ((fx< b0 194) 1)
                   ((fx< b0 224) 2)
                   ((fx< b0 240) 3)
                   (t 4))))
@@ -183,76 +174,58 @@
       (res/Err "metrics: invalid utf-8 input")
       (res/Ok (tok-chars-loop s 0 (len s) nil))))
 
-  ;; ---- Exact Levenshtein DP + S/D/I backtrace ----
+  ;; ---- Exact O(m)-Space Single-Row Packed Levenshtein S/D/I DP ----
+  ;; Each i64 cell packs (cost << 32) | (subs << 16) | dels (ins = cost - subs - dels).
+  ;; Tie-breaking matches canonical backtrace priority: match/sub > del > ins.
 
-  ;; Initializes first row dp[0][j] = j for j in 0..m.
-  (def- init-row0 ((dp !i32-vec) (j i64) (m i64)) -> !i32-vec
+  (def- init-dp-row ((row !i64-vec) (j i64) (m i64)) -> !i64-vec
     (if (fx> j m)
-      dp
-      (init-row0 (i32-vec-set dp j j) (fx+ j 1) m)))
+      row
+      (init-dp-row (i64-vec-set row j (fxshl j 32)) (fx+ j 1) m)))
 
-  ;; Initializes first column dp[i][0] = i for i in 0..n.
-  (def- init-col0 ((dp !i32-vec) (i i64) (n i64) (cols i64)) -> !i32-vec
+  (def- fill-dp-row ((ri str) (hyp (vec str)) (m i64) (j i64)
+                     (diag-prev i64) (cur i64) (row !i64-vec)) -> !i64-vec
+    (if (fx> j m)
+      row
+      (let* ((up (i64-vec-ref row j))
+             (diag-v (if (equal ri (vec-ref hyp (fx- j 1))) diag-prev (fx+ diag-prev 4295032832)))
+             (del-v (fx+ up 4294967297))
+             (ins-v (fx+ cur 4294967296))
+             (dc (fxshr diag-v 32))
+             (uc (fxshr del-v 32))
+             (ic (fxshr ins-v 32))
+             (b1 (if (fx< uc dc) del-v diag-v))
+             (bc1 (fxshr b1 32))
+             (best (if (fx< ic bc1) ins-v b1)))
+        (fill-dp-row ri hyp m (fx+ j 1) up best (i64-vec-set row j best)))))
+
+  (def- run-dp-rows ((ref (vec str)) (hyp (vec str)) (n i64) (m i64) (i i64)
+                     (row !i64-vec)) -> i64-vec
     (if (fx> i n)
-      dp
-      (init-col0 (i32-vec-set dp (fx* i cols) i) (fx+ i 1) n cols)))
-
-  ;; Fills DP table cells for i in 1..n, j in 1..m.
-  (def- fill-dp ((ref (vec str)) (hyp (vec str)) (n i64) (m i64) (cols i64)
-                 (i i64) (j i64) (dp !i32-vec)) -> i32-vec
-    (cond
-      ((fx> i n) dp)
-      ((fx> j m) (fill-dp ref hyp n m cols (fx+ i 1) 1 dp))
-      (t
-       (let* ((eq-cost (if (equal (vec-ref ref (fx- i 1)) (vec-ref hyp (fx- j 1))) 0 1))
-              (diag (fx+ (i32-vec-ref dp (fx+ (fx* (fx- i 1) cols) (fx- j 1))) eq-cost))
-              (del-c (fx+ (i32-vec-ref dp (fx+ (fx* (fx- i 1) cols) j)) 1))
-              (ins-c (fx+ (i32-vec-ref dp (fx+ (fx* i cols) (fx- j 1))) 1))
-              (best (if (fx< del-c diag) del-c diag))
-              (best2 (if (fx< ins-c best) ins-c best)))
-         (fill-dp ref hyp n m cols i (fx+ j 1)
-                  (i32-vec-set dp (fx+ (fx* i cols) j) best2))))))
-
-  ;; Backtraces minimal-cost S/D/I edit counts (ties: match/sub > del > ins).
-  (def- backtrace-dp ((ref (vec str)) (hyp (vec str)) (dp i32-vec) (cols i64)
-                      (i i64) (j i64) (s i64) (d i64) (ins i64)) -> EditCounts
-    (cond
-      ((and (fx= i 0) (fx= j 0)) (make-editcounts s d ins (vec-len ref) (vec-len hyp)))
-      ((fx= i 0) (backtrace-dp ref hyp dp cols 0 (fx- j 1) s d (fx+ ins 1)))
-      ((fx= j 0) (backtrace-dp ref hyp dp cols (fx- i 1) 0 s (fx+ d 1) ins))
-      (t
-       (let* ((cur (i32-vec-ref dp (fx+ (fx* i cols) j)))
-              (eq-cost (if (equal (vec-ref ref (fx- i 1)) (vec-ref hyp (fx- j 1))) 0 1))
-              (diag (fx+ (i32-vec-ref dp (fx+ (fx* (fx- i 1) cols) (fx- j 1))) eq-cost))
-              (del-c (fx+ (i32-vec-ref dp (fx+ (fx* (fx- i 1) cols) j)) 1)))
-         (cond
-           ((fx= cur diag)
-            (backtrace-dp ref hyp dp cols (fx- i 1) (fx- j 1) (fx+ s eq-cost) d ins))
-           ((fx= cur del-c)
-            (backtrace-dp ref hyp dp cols (fx- i 1) j s (fx+ d 1) ins))
-           (t
-            (backtrace-dp ref hyp dp cols i (fx- j 1) s d (fx+ ins 1))))))))
+      row
+      (let* ((diag0 (i64-vec-ref row 0))
+             (cur0 (fx+ (fxshl i 32) i))
+             ((row1 !i64-vec) (i64-vec-set row 0 cur0))
+             ((row2 !i64-vec) (fill-dp-row (vec-ref ref (fx- i 1)) hyp m 1 diag0 cur0 row1)))
+        (run-dp-rows ref hyp n m (fx+ i 1) row2))))
 
   ;; Computes exact Levenshtein S/D/I edit counts between token vectors ref and hyp.
   (def token-edit-counts ((ref (vec str)) (hyp (vec str))) -> (res/Result EditCounts str)
     (let ((n (vec-len ref))
           (m (vec-len hyp)))
-      (cond
-        ((or (fx> n (MAX-SEQ-LEN)) (fx> m (MAX-SEQ-LEN)))
-         (res/Err "metrics: sequence exceeds MAX-SEQ-LEN"))
-        (t
-         (let ((rows (fx+ n 1))
-               (cols (fx+ m 1)))
-           (match (checked-mul rows cols)
-             ((res/None) (res/Err "metrics: dp size overflow"))
-             ((res/Some cells)
-              (if (fx> cells (MAX-DP-CELLS))
-                (res/Err "metrics: dp table exceeds MAX-DP-CELLS")
-                (let* (((d0 !i32-vec) (i32-vec-make cells 0))
-                       ((d1 !i32-vec) (init-row0 d0 0 m))
-                       ((d2 !i32-vec) (init-col0 d1 0 n cols))
-                       (dp (fill-dp ref hyp n m cols 1 1 d2)))
-                  (res/Ok (backtrace-dp ref hyp dp cols n m 0 0 0)))))))))))
+      (if (or (fx> n (MAX-SEQ-LEN)) (fx> m (MAX-SEQ-LEN)))
+        (res/Err "metrics: sequence exceeds MAX-SEQ-LEN")
+        (let ((cells (fx* (fx+ n 1) (fx+ m 1))))
+          (if (fx> cells (MAX-DP-CELLS))
+            (res/Err "metrics: dp table exceeds MAX-DP-CELLS")
+            (let* (((r0 !i64-vec) (init-dp-row (i64-vec-make (fx+ m 1) 0) 0 m))
+                   (fin (run-dp-rows ref hyp n m 1 r0))
+                   (last (i64-vec-ref fin m))
+                   (cost (fxshr last 32))
+                   (subs (fxand (fxshr last 16) 65535))
+                   (dels (fxand last 65535))
+                   (ins (fx- cost (fx+ subs dels))))
+              (res/Ok (make-editcounts subs dels ins n m))))))))
 
   ;; Computes exact word-level S/D/I edit counts between ref and hyp strings.
   (def word-edit-counts ((ref str) (hyp str)) -> (res/Result EditCounts str)
@@ -341,26 +314,13 @@
   (def- fabs-f64 ((x f64)) -> f64
     (if (f64< x 0.0) (f64- 0.0 x) x))
 
-  ;; Newton iteration computing sqrt(x) for non-negative finite x.
-  (def- sqrt-iter ((x f64) (g f64) (k i64)) -> f64
-    (requires (>= k 0))
-    (decreases k)
-    (if (fx= k 0) g (sqrt-iter x (f64* 0.5 (f64+ g (f64/ x g))) (fx- k 1))))
-
-  ;; Pure square root returning 0.0 for x <= 0.0.
-  (def- sqrt-f64 ((x f64)) -> f64
-    (if (not (f64> x 0.0))
-      0.0
-      (let ((init (if (f64> x 1.0) x 1.0)))
-        (sqrt-iter x init 32))))
-
   ;; Accumulates MAE, squared error, and max abs error over start and end word bounds.
   (def- ts-loop ((rs (vec f64)) (re (vec f64)) (hs (vec f64)) (he (vec f64))
                  (i i64) (n i64) (ae f64) (se f64) (mx f64))
     -> (res/Result TimestampStats str)
     (if (fx>= i n)
       (let ((nb (f64 (fx* 2 n))))
-        (res/Ok (make-timestampstats (f64/ ae nb) (sqrt-f64 (f64/ se nb)) mx n)))
+        (res/Ok (make-timestampstats (f64/ ae nb) (f64sqrt (f64/ se nb)) mx n)))
       (let ((a (vec-ref rs i))
             (b0 (vec-ref re i))
             (c (vec-ref hs i))
@@ -432,15 +392,15 @@
   ;; Normalizes arbitrary integer seed into valid MINSTD range [1, 2147483646].
   (def- rng-init ((seed i64)) -> i64
     (ensures (and (>= result 1) (< result 2147483647)))
-    (let* ((m (fxmod seed 2147483647))
-           (s (if (fx< m 0) (fx+ m 2147483647) m)))
-      (if (fx= s 0) 1 s)))
+    (let ((m (fxmod seed 2147483647)))
+      (if (fx= m 0) 1 m)))
 
-  ;; Validates paired EditCounts vectors share non-negative counts and matching ref-len.
-  (def- check-paired ((a (vec EditCounts)) (b (vec EditCounts)) (i i64) (n i64)
-                      (ea i64) (eb i64) (rt i64)) -> (res/Result f64 str)
+  ;; Validates paired EditCounts vectors and fills flat diff/ref-len i64-vecs in one pass.
+  (def- prep-paired ((a (vec EditCounts)) (b (vec EditCounts)) (i i64) (n i64)
+                     (ea i64) (eb i64) (rt i64) (dd !i64-vec) (rl !i64-vec))
+    -> (res/Result (tuple f64 i64-vec i64-vec) str)
     (if (fx>= i n)
-      (res/Ok (if (fx= rt 0) 0.0 (f64/ (f64 (fx- ea eb)) (f64 rt))))
+      (res/Ok (vec (if (fx= rt 0) 0.0 (f64/ (f64 (fx- ea eb)) (f64 rt))) dd rl))
       (let ((xa (vec-ref a i))
             (xb (vec-ref b i)))
         (cond
@@ -450,55 +410,54 @@
            (res/Err "metrics: paired ref-len mismatch"))
           (t
            (let ((da (fx+ (editcounts-subs xa) (fx+ (editcounts-dels xa) (editcounts-ins xa))))
-                 (db (fx+ (editcounts-subs xb) (fx+ (editcounts-dels xb) (editcounts-ins xb)))))
-             (check-paired a b (fx+ i 1) n (fx+ ea da) (fx+ eb db)
-                           (fx+ rt (editcounts-ref-len xa)))))))))
+                 (db (fx+ (editcounts-subs xb) (fx+ (editcounts-dels xb) (editcounts-ins xb))))
+                 (rlen (editcounts-ref-len xa)))
+             (prep-paired a b (fx+ i 1) n (fx+ ea da) (fx+ eb db) (fx+ rt rlen)
+                          (i64-vec-set dd i (fx- da db))
+                          (i64-vec-set rl i rlen))))))))
 
-  ;; Draws one bootstrap resample micro-rate difference (sysA - sysB).
-  (def- resample-once ((a (vec EditCounts)) (b (vec EditCounts)) (n i64)
-                       (k i64) (rng i64) (ea i64) (eb i64) (rt i64))
-    -> (pair f64 i64)
-    (if (fx>= k n)
-      (cons (if (fx= rt 0) 0.0 (f64/ (f64 (fx- ea eb)) (f64 rt))) rng)
-      (let* ((r2 (rng-step rng))
-             (idx (fxmod r2 n))
-             (xa (vec-ref a idx))
-             (xb (vec-ref b idx))
-             (da (fx+ (editcounts-subs xa) (fx+ (editcounts-dels xa) (editcounts-ins xa))))
-             (db (fx+ (editcounts-subs xb) (fx+ (editcounts-dels xb) (editcounts-ins xb)))))
-        (resample-once a b n (fx+ k 1) r2 (fx+ ea da) (fx+ eb db)
-                       (fx+ rt (editcounts-ref-len xa))))))
-
-  ;; Runs n-resamples paired bootstrap trials.
-  (def- bootstrap-loop ((a (vec EditCounts)) (b (vec EditCounts)) (n i64)
-                        (r i64) (nr i64) (rng i64) (acc (list f64))) -> (list f64)
-    (if (fx>= r nr)
-      acc
-      (let ((res-p (resample-once a b n 0 rng 0 0 0)))
-        (bootstrap-loop a b n (fx+ r 1) nr (cdr res-p) (cons (car res-p) acc)))))
-
-  ;; Reverses a list of f64 tail-recursively.
-  (def- rev-f64 ((xs (list f64)) (acc (list f64))) -> (list f64)
-    (if (null xs) acc (rev-f64 (cdr xs) (cons (car xs) acc))))
-
-  ;; Splits f64 list into alternating halves.
-  (def- split-f64 ((xs (list f64)) (a (list f64)) (b (list f64))) -> (pair (list f64) (list f64))
-    (if (null xs) (cons a b) (split-f64 (cdr xs) b (cons (car xs) a))))
-
-  ;; Merges two ascending f64 lists tail-recursively.
-  (def- merge-f64 ((a (list f64)) (b (list f64)) (acc (list f64))) -> (list f64)
+  ;; Zero-allocation paired bootstrap loop writing directly into !f64-vec.
+  (def- bootstrap-loop ((dd &i64-vec) (rl &i64-vec) (n i64) (k i64) (r i64) (nr i64)
+                        (rng i64) (ed i64) (rt i64) (out !f64-vec)) -> !f64-vec
     (cond
-      ((null a) (rev-f64 acc b))
-      ((null b) (rev-f64 acc a))
-      ((not (f64> (car a) (car b))) (merge-f64 (cdr a) b (cons (car a) acc)))
-      (t (merge-f64 a (cdr b) (cons (car b) acc)))))
+      ((fx>= r nr) out)
+      ((fx>= k n)
+       (let ((v (if (fx= rt 0) 0.0 (f64/ (f64 ed) (f64 rt)))))
+         (bootstrap-loop dd rl n 0 (fx+ r 1) nr rng 0 0 (f64-vec-set out r v))))
+      (t
+       (let* ((r2 (rng-step rng))
+              (idx (fxmod r2 n)))
+         (bootstrap-loop dd rl n (fx+ k 1) r nr r2
+                         (fx+ ed (i64-vec-ref dd idx))
+                         (fx+ rt (i64-vec-ref rl idx))
+                         out)))))
 
-  ;; Deterministic O(B log B) merge sort for bootstrap differences.
-  (def- sort-f64 ((xs (list f64))) -> (list f64)
-    (if (or (null xs) (null (cdr xs)))
-      xs
-      (let ((hp (split-f64 xs nil nil)))
-        (merge-f64 (sort-f64 (car hp)) (sort-f64 (cdr hp)) nil))))
+  ;; In-place Tony Hoare quicksort over !f64-vec (zero heap allocation).
+  (def- hoare-l ((a &f64-vec) (i i64) (piv f64)) -> i64
+    (let ((i1 (fx+ i 1)))
+      (if (f64< (f64-vec-ref a i1) piv) (hoare-l a i1 piv) i1)))
+
+  (def- hoare-r ((a &f64-vec) (j i64) (piv f64)) -> i64
+    (let ((j1 (fx- j 1)))
+      (if (f64> (f64-vec-ref a j1) piv) (hoare-r a j1 piv) j1)))
+
+  (def- qsort-part ((a !f64-vec) (lo i64) (hi i64) (i i64) (j i64) (piv f64)) -> !f64-vec
+    (let ((i1 (hoare-l a i piv))
+          (j1 (hoare-r a j piv)))
+      (if (fx< i1 j1)
+        (let* ((vi (f64-vec-ref a i1))
+               (vj (f64-vec-ref a j1))
+               ((a1 !f64-vec) (f64-vec-set a i1 vj))
+               ((a2 !f64-vec) (f64-vec-set a1 j1 vi)))
+          (qsort-part a2 lo hi i1 j1 piv))
+        (let* (((a1 !f64-vec) (qsort-f64 a lo j1)))
+          (qsort-f64 a1 (fx+ j1 1) hi)))))
+
+  (def- qsort-f64 ((a !f64-vec) (lo i64) (hi i64)) -> !f64-vec
+    (if (fx>= lo hi)
+      a
+      (let ((piv (f64-vec-ref a (fxshr (fx+ lo hi) 1))))
+        (qsort-part a lo hi (fx- lo 1) (fx+ hi 1) piv))))
 
   ;; Computes deterministic paired bootstrap 95% CI for micro-rate(sys-a) - micro-rate(sys-b).
   (def paired-bootstrap-ci ((sys-a (vec EditCounts)) (sys-b (vec EditCounts))
@@ -511,12 +470,16 @@
         ((or (fx<= n-resamples 0) (fx> n-resamples (MAX-RESAMPLES)))
          (res/Err "metrics: n-resamples out of range"))
         (t
-         (match (check-paired sys-a sys-b 0 n 0 0 0)
+         (match (prep-paired sys-a sys-b 0 n 0 0 0 (i64-vec-make n 0) (i64-vec-make n 0))
            ((res/Err e) (res/Err e))
-           ((res/Ok obs-diff)
-            (let* ((diffs (sort-f64 (bootstrap-loop sys-a sys-b n 0 n-resamples (rng-init seed) nil)))
-                   (dv (list-to-vec diffs))
+           ((res/Ok prep)
+            (let* ((obs-diff (at prep 0))
+                   (dd (at prep 1))
+                   (rl (at prep 2))
+                   ((raw !f64-vec) (bootstrap-loop dd rl n 0 0 n-resamples (rng-init seed) 0 0
+                                                   (f64-vec-make n-resamples 0.0)))
+                   (dv (qsort-f64 raw 0 (fx- n-resamples 1)))
                    (span (fx- n-resamples 1))
                    (lo-i (fx/ (fx* 25 span) 1000))
                    (hi-i (fx/ (fx* 975 span) 1000)))
-              (res/Ok (make-bootstrapci obs-diff (vec-ref dv lo-i) (vec-ref dv hi-i) n-resamples))))))))))
+              (res/Ok (make-bootstrapci obs-diff (f64-vec-ref dv lo-i) (f64-vec-ref dv hi-i) n-resamples))))))))))

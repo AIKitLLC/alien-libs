@@ -44,70 +44,61 @@
     (ContextOk (remaining i64))
     (ContextOverflow (total i64) (max-ctx i64)))
 
-  ;; ---- String Prefix / Substring Helpers ----
+  ;; ---- Single-Pass Streaming State Machine ----
 
-  ;; True iff s[pos .. pos+tlen) equals tag.
-  (def- match-at-loop ((s str) (pos i64) (tag str) (i i64) (tlen i64)) -> bool
+  ;; Matches tag[i..tlen) against s[pos+i..slen) assuming s[pos] == tag[0] ('<').
+  ;; Returns tlen for a full match, (slen - pos) for a trailing partial match at EOF, or 0 on mismatch.
+  (def- match-tag-at ((s str) (pos i64) (slen i64) (tag str) (i i64) (tlen i64)) -> i64
     (cond
-      ((fx= i tlen) t)
+      ((fx= i tlen) tlen)
+      ((fx= (fx+ pos i) slen) i)
       ((fx= (byte s (fx+ pos i)) (byte tag i))
-       (match-at-loop s pos tag (fx+ i 1) tlen))
-      (t nil)))
-
-  ;; Returns largest k in [0, min(rem, tlen-1)] such that s[slen-k .. slen) == tag[0 .. k).
-  (def- suffix-prefix-len ((s str) (start i64) (slen i64) (tag str) (k i64)) -> i64
-    (cond
-      ((fx= k 0) 0)
-      ((match-at-loop s (fx- slen k) tag 0 k) k)
-      (t (suffix-prefix-len s start slen tag (fx- k 1)))))
-
-  (def- trailing-partial-len ((s str) (start i64) (slen i64) (tag str)) -> i64
-    (let* ((rem (fx- slen start))
-           (max-k (fx- (len tag) 1))
-           (k0 (if (fx< rem max-k) rem max-k)))
-      (suffix-prefix-len s start slen tag k0)))
-
-  ;; Scans s from pos looking for tag; returns index of first match, or -1 if none.
-  (def- find-tag-loop ((s str) (pos i64) (slen i64) (tag str) (tlen i64) (first-b i64)) -> i64
-    (cond
-      ((fx> (fx+ pos tlen) slen) -1)
-      ((and (fx= (byte s pos) first-b) (match-at-loop s pos tag 1 tlen)) pos)
-      (t (find-tag-loop s (fx+ pos 1) slen tag tlen first-b))))
-
-  (def- find-tag ((s str) (pos i64) (slen i64) (tag str)) -> i64
-    (find-tag-loop s pos slen tag (len tag) (byte tag 0)))
-
-  ;; ---- Streaming State Machine ----
+       (match-tag-at s pos slen tag (fx+ i 1) tlen))
+      (t 0)))
 
   ;; Creates an initial ThinkState (outside <think>, empty pending buffer).
   (def tp-init () -> ThinkState
     (make-ThinkState nil ""))
 
-  (def- str-sub ((s str) (lo i64) (hi i64)) -> str
-    (strbuf-to-str (strbuf-push-slice! (strbuf-new (fx- hi lo)) s lo hi)))
-
-  (def- feed-loop ((s str) (pos i64) (slen i64) (in-think bool)
-                   (c-acc str) (r-acc str)) -> ThinkChunk
-    (let* ((tag (if in-think "</think>" "<think>"))
-           (idx (find-tag s pos slen tag)))
-      (if (fx>= idx 0)
-        (let* ((seg (str-sub s pos idx))
-               (c1 (if in-think c-acc (cat c-acc seg)))
-               (r1 (if in-think (cat r-acc seg) r-acc))
-               (next-pos (fx+ idx (len tag))))
-          (feed-loop s next-pos slen (not in-think) c1 r1))
-        (let* ((keep (trailing-partial-len s pos slen tag))
-               (emit-end (fx- slen keep))
-               (seg (str-sub s pos emit-end))
-               (pend (str-sub s emit-end slen))
-               (c1 (if in-think c-acc (cat c-acc seg)))
-               (r1 (if in-think (cat r-acc seg) r-acc)))
-          (make-ThinkChunk (make-ThinkState in-think pend) c1 r1)))))
+  (def- feed-loop ((s str) (emit i64) (scan i64) (slen i64) (in-think bool)
+                   (tag str) (tlen i64) (c-buf !strbuf) (r-buf !strbuf)) -> ThinkChunk
+    (cond
+      ((fx>= scan slen)
+       (let* (((cb !strbuf) (if in-think c-buf (strbuf-push-slice! c-buf s emit slen)))
+              ((rb !strbuf) (if in-think (strbuf-push-slice! r-buf s emit slen) r-buf)))
+         (make-ThinkChunk (make-ThinkState in-think "")
+                          (strbuf-to-str cb)
+                          (strbuf-to-str rb))))
+      ((fx= (byte s scan) 60)
+       (let ((m (match-tag-at s scan slen tag 1 tlen)))
+         (cond
+           ((fx= m tlen)
+            (let* (((cb !strbuf) (if in-think c-buf (strbuf-push-slice! c-buf s emit scan)))
+                   ((rb !strbuf) (if in-think (strbuf-push-slice! r-buf s emit scan) r-buf))
+                   (nxt (fx+ scan tlen))
+                   (in2 (not in-think)))
+              (feed-loop s nxt nxt slen in2
+                         (if in2 "</think>" "<think>")
+                         (if in2 8 7)
+                         cb rb)))
+           ((fx> m 0)
+            (let* (((cb !strbuf) (if in-think c-buf (strbuf-push-slice! c-buf s emit scan)))
+                   ((rb !strbuf) (if in-think (strbuf-push-slice! r-buf s emit scan) r-buf)))
+              (make-ThinkChunk (make-ThinkState in-think (sub s scan slen))
+                               (strbuf-to-str cb)
+                               (strbuf-to-str rb))))
+           (t
+            (feed-loop s emit (fx+ scan 1) slen in-think tag tlen c-buf r-buf)))))
+      (t (feed-loop s emit (fx+ scan 1) slen in-think tag tlen c-buf r-buf))))
 
   ;; Feeds the next text chunk into the streaming <think>...</think> parser.
   (def tp-feed ((st ThinkState) (chunk str)) -> ThinkChunk
-    (let ((combined (cat (ThinkState-pending st) chunk)))
-      (feed-loop combined 0 (len combined) (ThinkState-in-think st) "" "")))
+    (let* ((combined (cat (ThinkState-pending st) chunk))
+           (in-t (ThinkState-in-think st)))
+      (feed-loop combined 0 0 (len combined) in-t
+                 (if in-t "</think>" "<think>")
+                 (if in-t 8 7)
+                 (strbuf-new 0) (strbuf-new 0))))
 
   ;; Flushes any buffered partial tag at end-of-stream to the active channel.
   (def tp-finish ((st ThinkState)) -> ThinkChunk
@@ -166,6 +157,8 @@
       ((fx<= max-ctx 0)
        (error "think: max-ctx must be > 0" max-ctx))
       ((or (fx> prompt-tokens max-ctx) (fx> max-tokens (fx- max-ctx prompt-tokens)))
-       (ContextOverflow (fx+ prompt-tokens max-tokens) max-ctx))
+       (let* ((raw (fx+ prompt-tokens max-tokens))
+              (tot (if (fx= (fxshr raw 60) 0) raw 1152921504606846975)))
+         (ContextOverflow tot max-ctx)))
       (t
        (ContextOk (fx- max-ctx (fx+ prompt-tokens max-tokens)))))))

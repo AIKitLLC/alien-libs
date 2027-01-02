@@ -6,11 +6,15 @@ own.
 | Folder | Package | What it does |
 |---|---|---|
 | [`bitwriter/`](bitwriter/) | `alien-bitwriter` | Big-endian bit writer with Exp-Golomb codes over a caller buffer |
+| [`coreprinciples/`](coreprinciples/) | `alien-coreprinciples` | Core Principles v1.0 (`#8033`) SKY/WHY gate, `I*C/E` math, and `studio://principles/core` MCP envelope |
+| [`cropdiff/`](cropdiff/) | `alien-cropdiff` | Deterministic 5-crop diagnostic refiner & region-preserving visual diff kernel |
 | [`easing/`](easing/) | `alien-easing` | Deterministic Q16 fixed-point animation easing and interpolation |
 | [`fbank/`](fbank/) | `alien-fbank` | Kaldi/Whisper log-mel filterbanks, real FFT/STFT, resampler and VAD DSP |
 | [`flowmatch/`](flowmatch/) | `alien-flowmatch` | Flow-matching schedule for few-step image models |
 | [`gaussian/`](gaussian/) | `alien-gaussian` | Repeatable Box-Muller Gaussian noise from a seed (`xoshiro128++`) |
+| [`isodiorama/`](isodiorama/) | `alien-isodiorama` | Isometric 3D dollhouse camera, 2-wall cutaway culling, 3-mood lighting, and ray-AABB picking |
 | [`membudget/`](membudget/) | `alien-membudget` | Will a model fit in memory, and how fast can it run at best |
+| [`pose14/`](pose14/) | `alien-pose14` | Physics-constrained 14-bone procedural pose & analytic 2-bone IK solver |
 | [`quant/`](quant/) | `alien-quant` | Weight quantization kernels (`Q4_0`/`Q4_K`, `Q8_0`, `NF4`/`NF4-DQ`) |
 | [`redact/`](redact/) | `alien-redact` | Masks credentials and personal data in free text |
 | [`rope/`](rope/) | `alien-rope` | Rotary position tables for text and pictures |
@@ -21,6 +25,7 @@ own.
 | [`tokenizer/`](tokenizer/) | `alien-tokenizer` | Hugging Face `tokenizer.json` reader and BPE codec |
 | [`topk/`](topk/) | `alien-topk` | Stable min-heap top-k selection over `f64-vec` scores |
 | [`wcag/`](wcag/) | `alien-wcag` | Exact WCAG 2.1 sRGB luminance and contrast ratio via integer LUT |
+| [`weightedaxes/`](weightedaxes/) | `alien-weightedaxes` | Deterministic 30-axis (5×6) multi-level weighted benchmark & ICE priority scorer |
 | [`wer/`](wer/) | `alien-wer` | Exact Levenshtein S/D/I edit counts, WER, CER, RTFx and bootstrap CI |
 
 ## Use one package
@@ -46,6 +51,10 @@ which had no release when this was written.
 
 Tags name the package: `<folder>-v<version>`, for example `redact-v0.1.1`. A published tag never moves. The older tag
 `v0.1.0` is `alien-redact` 0.1.0 from before this repository held several packages, with the package at the root.
+
+## Cross-ADE MCP & Skills Kit
+
+See [`ade/README.md`](ade/README.md) for drop-in MCP server configs (**Antigravity, Claude Code, Codex, Gemini CLI, Cursor**), the zero-dependency stdio MCP bridge (`ade/mcp/server.mjs`) exposing `studio://principles/core` and Pure-Alien leaves, progressive-disclosure `SKILL.md` modules, and 1-command verification (`node ade/smoke-test.mjs`).
 
 ## Test
 

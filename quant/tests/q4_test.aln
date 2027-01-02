@@ -48,8 +48,14 @@
 (def- is-err-i64? ((res (or (tuple 'ok i64) (tuple 'err str)))) -> bool
   (not (equal (at res 0) 'ok)))
 
+(def- is-exact-err-i64? ((res (or (tuple 'ok i64) (tuple 'err str))) (want str)) -> bool
+  (and (equal (at res 0) 'err) (equal (at res 1) want)))
+
 (def- is-err-f64? ((res (or (tuple 'ok f64) (tuple 'err str)))) -> bool
   (not (equal (at res 0) 'ok)))
+
+(def- is-exact-err-f64? ((res (or (tuple 'ok f64) (tuple 'err str))) (want str)) -> bool
+  (and (equal (at res 0) 'err) (equal (at res 1) want)))
 
 (def- is-err-f32v? ((res (or (tuple 'ok f32-vec) (tuple 'err str)))) -> bool
   (not (equal (at res 0) 'ok)))
@@ -269,11 +275,15 @@
                              (fx= (q4/q4-k-row-bytes 512) 288)
                              (fx= (q4/q4-k-row-bytes 1024) 576))))
          (b40 (gen-q4-0-buf 5 64 7 3 11))
+         (b40-exact (gen-q4-0-buf 5 64 0 0 13))
          (b4k (gen-q4-k-buf 3 256 9 5 23))
+         (b4k-exact (gen-q4-k-buf 3 256 0 0 29))
          (v40 (q4/q4-0-pack-view b40 7 5 64))
          (v4k (q4/q4-k-pack-view b4k 9 3 256))
          (ok-v (all-ok (list (fx= (q4/q4-0-validate-raw b40 7 5 64) 180)
+                             (fx= (q4/q4-0-validate-raw b40-exact 0 5 64) 180)
                              (fx= (q4/q4-k-validate-raw b4k 9 3 256) 432)
+                             (fx= (q4/q4-k-validate-raw b4k-exact 0 3 256) 432)
                              (fx= (q4/q4-0-validate-view v40) 320)
                              (fx= (q4/q4-k-validate-view v4k) 768)
                              (fx= (q4/Q4_0View-rows v40) 5)
@@ -300,10 +310,11 @@
          ((v6 !u8-vec) (u8-vec-set v5 (fx+ off 5) 134))
          ((v7 !u8-vec) (u8-vec-set v6 (fx+ off 6) 71))
          ((v8 !u8-vec) (u8-vec-set v7 (fx+ off 7) 8))
-         ((v9 !u8-vec) (u8-vec-set v8 (fx+ off 8) 249))
-         ((v10 !u8-vec) (u8-vec-set v9 (fx+ off 9) 170))
-         ((v11 !u8-vec) (u8-vec-set v10 (fx+ off 10) 91)))
-    (u8-vec-set v11 (fx+ off 11) 12)))
+         ;; Distinct high-2-bit patterns vs bytes 0..3 (0,1,2,3 vs 3,2,1,0) so j-4 vs j+4 is distinguishable.
+         ((v9 !u8-vec) (u8-vec-set v8 (fx+ off 8) 57))
+         ((v10 !u8-vec) (u8-vec-set v9 (fx+ off 9) 106))
+         ((v11 !u8-vec) (u8-vec-set v10 (fx+ off 10) 155)))
+    (u8-vec-set v11 (fx+ off 11) 204)))
 
 (def- sm-eq? ((buf u8-vec) (off i64) (j i64) (exp-s i64) (exp-m i64)) -> bool
   (let ((p (q4/q4-k-get-scale-min buf off j)))
@@ -317,10 +328,10 @@
                              (sm-eq? s12 5 1 2 6)
                              (sm-eq? s12 5 2 3 7)
                              (sm-eq? s12 5 3 4 8)
-                             (sm-eq? s12 5 4 57 63)
-                             (sm-eq? s12 5 5 42 42)
-                             (sm-eq? s12 5 6 27 21)
-                             (sm-eq? s12 5 7 12 0))))
+                             (sm-eq? s12 5 4 57 51)
+                             (sm-eq? s12 5 5 42 38)
+                             (sm-eq? s12 5 6 27 25)
+                             (sm-eq? s12 5 7 12 12))))
          (ok-z (all-ok (list (sm-eq? z12 0 0 0 0)
                              (sm-eq? z12 0 3 0 0)
                              (sm-eq? z12 0 4 0 0)
@@ -492,8 +503,16 @@
          (p3 (test-q4-k-parity-shape "Q4_K GEMV 7x512 (4+3)" 7 512 1 11 203))
          (p4 (test-q4-k-parity-shape "Q4_K GEMV 12x512" 12 512 1 0 204))
          (p5 (test-q4-k-parity-shape "Q4_K GEMM 9x256 m=4" 9 256 4 4 205))
-         (p6 (test-q4-k-parity-shape "Q4_K GEMM 9x256 m=32" 9 256 32 8 206)))
-    (fx+ (fx+ p1 p2) (fx+ (fx+ p3 p4) (fx+ p5 p6)))))
+         (p6 (test-q4-k-parity-shape "Q4_K GEMM 9x256 m=32" 9 256 32 8 206))
+         ;; Multi-superblock oracle with non-zero xoff verifies xoff + (b << 8) across 3 blocks.
+         (b768 (gen-q4-k-buf 1 768 6 2 207))
+         (x800 (gen-f32 800 208 0.5))
+         (dec768 (q4/q4-k-decode-row b768 6 768))
+         (ora768 (q4/q4-k-dot-oracle b768 6 x800 17 768))
+         (ref768 (dot-f32-slice dec768 0 x800 17 0 768 0.0))
+         (p7 (check "Q4_K dot-oracle 3-superblock non-zero xoff=17"
+                    (f64-le? (abs-f64 (f64- ora768 ref768)) 1e-6))))
+    (fx+ (fx+ (fx+ p1 p2) (fx+ p3 p4)) (fx+ (fx+ p5 p6) p7))))
 
 ;; ---- 5. Pre-Unpacked Fast View + A8_32 v.sdot Kernels ----
 
@@ -539,12 +558,40 @@
                (f64-le? (at m4k 0) 0.02)
                (f64-ge? (at m4k 2) 0.9998)
                (f64-ge? (at m4k-m32 2) 0.9998))))
-         ;; Zero activation exercises amax == 0.0 branch in quant-act-scales/bytes/sums.
+         ;; Zero activation exercises amax == 0.0 branch, plus per-lane/per-block spike & subnormal clamping checks.
          (xz40 (f32-vec-make 128 0.0))
          (xz4k (f32-vec-make 512 0.0))
-         (p3 (check "sdot zero activation yields exact zeros"
+         ;; Multi-block spikes at lane 1 (idx 29) and lane 2 (idx 30) plus distinct per-block scales
+         ;; verify block-amax32 lane offsets (+1/+2) and quant-act-scales block indexing.
+         (xspike1 (f32-vec-set (f32-vec-make 128 0.05) 29 100.0))
+         (xspike2 (f32-vec-set (f32-vec-make 128 0.05) 30 -100.0))
+         (xblk-vary (f32-vec-set (f32-vec-set (f32-vec-make 128 0.01) 32 100.0) 64 -50.0))
+         (ms1 (vec-metrics (q4/q4-0-gemv-4way b40 0 13 128 xspike1) (q4/q4-0-view-gemv-sdot-4way v40 xspike1)))
+         (ms2 (vec-metrics (q4/q4-0-gemv-4way b40 0 13 128 xspike2) (q4/q4-0-view-gemv-sdot-4way v40 xspike2)))
+         (msv (vec-metrics (q4/q4-0-gemv-4way b40 0 13 128 xblk-vary) (q4/q4-0-view-gemv-sdot-4way v40 xblk-vary)))
+         ;; Subnormal activations force round-clamp-q8-u8 +/-127.0 saturation (scale rounds down to subn(1)).
+         (sub-hi (f32-bits->f64 178))
+         (xsub (f32-vec-set (f32-vec-set (f32-vec-make 128 0.0) 0 sub-hi) 1 (f64- 0.0 sub-hi)))
+         (ysub-1 (q4/q4-0-view-gemv-sdot-1way v40 xsub))
+         (ysub-4 (q4/q4-0-view-gemv-sdot-4way v40 xsub))
+         ;; Rows = 7 (4 + 3 tail) for both Q4_0View and Q4_KView verifies 4way quad/tail boundary.
+         (b40-7 (gen-q4-0-buf 7 64 0 0 407))
+         (v40-7 (q4/q4-0-pack-view b40-7 0 7 64))
+         (x64-7 (gen-f32 64 408 1.0))
+         (b4k-7 (gen-q4-k-buf 7 256 0 0 507))
+         (v4k-7 (q4/q4-k-pack-view b4k-7 0 7 256))
+         (x256-7 (gen-f32 256 508 1.0))
+         (p3 (check "sdot zero, per-lane/block spikes, subnormal clamp & rows=7 tail parity"
                     (and (f32-all-exact-val? (q4/q4-0-view-gemv-sdot-4way v40 xz40) 0.0)
-                         (f32-all-exact-val? (q4/q4-k-view-gemv-sdot-4way v4k xz4k) 0.0)))))
+                         (f32-all-exact-val? (q4/q4-k-view-gemv-sdot-4way v4k xz4k) 0.0)
+                         (f64-le? (at ms1 0) 0.02)
+                         (f64-le? (at ms2 0) 0.02)
+                         (f64-le? (at msv 0) 0.02)
+                         (f32-bits-exact? ysub-1 ysub-4)
+                         (f32-bits-exact? (q4/q4-0-view-gemv-sdot-1way v40-7 x64-7)
+                                          (q4/q4-0-view-gemv-sdot-4way v40-7 x64-7))
+                         (f32-bits-exact? (q4/q4-k-view-gemv-sdot-1way v4k-7 x256-7)
+                                          (q4/q4-k-view-gemv-sdot-4way v4k-7 x256-7))))))
     (fx+ p1 (fx+ p2 p3))))
 
 ;; ---- 6. Hostile Fuzz & Fail-Closed Validation ----
@@ -560,22 +607,31 @@
          (x257 (gen-f32 257 608 0.5))
          (maxfx (q4/Q4-MAX-FX))
          (ok-align
-           (all-ok (list (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-0-row-bytes 0))))
+           (all-ok (list (is-exact-err-i64? (xa-try (lambda () -> i64 (q4/q4-0-row-bytes 0)))
+                                            "q4_0: cols must be > 0 0")
                          (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-0-row-bytes -32))))
                          (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-0-row-bytes 1))))
                          (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-0-row-bytes 31))))
                          (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-0-row-bytes 33))))
-                         (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-k-row-bytes 0))))
+                         (is-exact-err-i64? (xa-try (lambda () -> i64 (q4/q4-k-row-bytes 0)))
+                                            "q4_k: cols must be > 0 0")
                          (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-k-row-bytes -256))))
                          (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-k-row-bytes 128))))
                          (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-k-row-bytes 576))))
                          (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-k-row-bytes 896))))
                          (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-k-row-bytes 255))))
                          (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-k-row-bytes 257)))))))
+         (max-rows-18 (fx/ maxfx 18))
          (ok-ovf
            (all-ok (list (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-0-validate-raw b40 0 maxfx 32))))
                          (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-k-validate-raw b4k 0 maxfx 256))))
-                         (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-0-validate-raw b40 0 (fx+ (fx/ maxfx 18) 1) 32))))
+                         ;; Exact boundary a == MAX_FX / b succeeds safe-mul-pos and hits raw buffer OOB, not overflow.
+                         (is-exact-err-i64?
+                           (xa-try (lambda () -> i64 (q4/q4-0-validate-raw b40 0 max-rows-18 32)))
+                           (cat "q4_0: raw buffer OOB 0 " (str (fx* max-rows-18 18)) " 72"))
+                         (is-exact-err-i64?
+                           (xa-try (lambda () -> i64 (q4/q4-0-validate-raw b40 0 (fx+ max-rows-18 1) 32)))
+                           (cat "q4_0: total byte overflow " (str (fx+ max-rows-18 1)) " 18"))
                          (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-k-validate-raw b4k 0 (fx+ (fx/ maxfx 144) 1) 256))))
                          (is-err-f32v? (xa-try (lambda () -> f32-vec (q4/q4-0-gemm-4way b40 0 4 32 x32 maxfx))))
                          (is-err-f32v? (xa-try (lambda () -> f32-vec (q4/q4-k-gemm-4way b4k 0 4 256 x256 maxfx))))
@@ -621,8 +677,15 @@
          (b4k-nan-d (write-u16-le (clone-u8 b4k-base) (fx* 4 144) 32257))
          (b4k-pinf-dm (write-u16-le (clone-u8 b4k-base) (fx+ (fx* 4 144) 2) 31744))
          (b4k-ninf-d (write-u16-le (clone-u8 b4k-base) 144 64512))
+         ;; Offset=8 buffer with finite pad before off and +Inf at off+2 kills boff+2 -> boff-2.
+         (b4k-off8-base (write-u16-le (clone-u8 (gen-q4-k-buf 2 256 8 0 709)) 6 15360))
+         (b4k-off8-dm (write-u16-le (clone-u8 b4k-off8-base) 10 31744))
+         ;; 3x512 (6 superblocks) with NaN in block 5 kills fx* -> fx/ in q4-k-validate-raw.
+         (b4k-3x512 (gen-q4-k-buf 3 512 0 0 710))
+         (b4k-3x512-nan (write-u16-le (clone-u8 b4k-3x512) (fx* 5 144) 32257))
          (x64 (gen-f32 64 703 0.5))
          (x64-nan (f32-vec-set (clone-f32 x64) 63 nan))
+         (x64-nan11 (f32-vec-set (clone-f32 x64) 11 nan))
          (x64-pinf (f32-vec-set (clone-f32 x64) 17 pinf))
          (x256 (gen-f32 256 704 0.5))
          (x256-ninf (f32-vec-set (clone-f32 x256) 255 ninf))
@@ -649,6 +712,8 @@
                          (is-err-q40v? (xa-try (lambda () -> q4/Q4_0View (q4/q4-0-pack-view b40-nan 0 5 64))))
                          (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-k-validate-raw b4k-nan-d 0 5 256))))
                          (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-k-validate-raw b4k-pinf-dm 0 5 256))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-k-validate-raw b4k-off8-dm 8 2 256))))
+                         (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-k-validate-raw b4k-3x512-nan 0 3 512))))
                          (is-err-i64? (xa-try (lambda () -> i64 (q4/q4-k-validate-raw b4k-ninf-d 0 5 256))))
                          (is-err-f32v? (xa-try (lambda () -> f32-vec (q4/q4-k-gemv-4way b4k-nan-d 0 5 256 x256))))
                          (is-err-f32v? (xa-try (lambda () -> f32-vec (q4/q4-k-gemv-4way b4k-pinf-dm 0 5 256 x256))))
@@ -656,6 +721,8 @@
                          (is-err-q4kv? (xa-try (lambda () -> q4/Q4_KView (q4/q4-k-pack-view b4k-pinf-dm 0 5 256)))))))
          (ok-act
            (all-ok (list (is-err-f32v? (xa-try (lambda () -> f32-vec (q4/q4-0-gemv-4way b40-base 0 5 64 x64-nan))))
+                         (is-exact-err-f64? (xa-try (lambda () -> f64 (q4/q4-0-dot-oracle b40-base 0 x64-nan11 10 32)))
+                                            "q4_0: non-finite activation 11")
                          (is-err-f32v? (xa-try (lambda () -> f32-vec (q4/q4-0-gemv-scalar b40-base 0 5 64 x64-pinf))))
                          (is-err-f32v? (xa-try (lambda () -> f32-vec (q4/q4-0-view-gemv-sdot-4way v40 x64-nan))))
                          (is-err-f32v? (xa-try (lambda () -> f32-vec (q4/q4-k-gemv-4way b4k-base 0 5 256 x256-ninf))))
@@ -688,7 +755,7 @@
          (p7 (test-sdot-views))
          (p8 (test-hostile-dims-and-oob))
          (p9 (test-hostile-nan-inf-and-views))
-         (total 21)
+         (total 22)
          (passed (fx+ (fx+ (fx+ p1 p2) (fx+ p3 p4))
                       (fx+ (fx+ p5 p6) (fx+ p7 (fx+ p8 p9))))))
     (print (cat "SUMMARY: " (str passed) "/" (str total) " checks passed"))

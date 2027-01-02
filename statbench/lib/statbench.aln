@@ -61,15 +61,18 @@
   (def- abs-f64 ((x f64)) -> f64
     (if (f64< x 0.0) (f64- 0.0 x) x))
 
+  ;; SplitMix64 bit-mixing finalizer (pure u64, zero allocation).
+  (def- splitmix-mix ((s1 int)) -> int
+    (let* ((z1 (u64* (u64-xor s1 (u64-shr s1 30)) (u64 13787848793156543929)))
+           (z2 (u64* (u64-xor z1 (u64-shr z1 27)) (u64 10723151780598845931))))
+      (u64-xor z2 (u64-shr z2 31))))
+
   ;; SplitMix64 step: returns (next-state, output-u64).
   (def sb-splitmix64 ((state int)) -> (tuple int int)
-    (let* ((s1 (u64+ state (u64 11400714819323198485)))
-           (z1 (u64* (u64-xor s1 (u64-shr s1 30)) (u64 13787848793156543929)))
-           (z2 (u64* (u64-xor z1 (u64-shr z1 27)) (u64 10723151780598845931)))
-           (z3 (u64-xor z2 (u64-shr z2 31))))
-      (vec s1 z3)))
+    (let ((s1 (u64+ state (u64 11400714819323198485))))
+      (vec s1 (splitmix-mix s1))))
 
-  ;; ---- O(n log n) In-Place Heapsort over !f64-vec ----
+  ;; ---- In-Place Hoare Quicksort over !f64-vec ----
 
   (def- validate-copy-loop ((src &f64-vec) (i i64) (n i64) (dst !f64-vec)) -> !f64-vec
     (if (fx= i n)
@@ -79,47 +82,43 @@
           (error "statbench: non-finite sample value" i v)
           (validate-copy-loop src (fx+ i 1) n (f64-vec-set dst i v))))))
 
-  (def- sift-down-max ((a !f64-vec) (idx i64) (end i64)) -> !f64-vec
-    (let ((left (fx+ (fx* idx 2) 1))
-          (right (fx+ (fx* idx 2) 2)))
-      (if (fx>= left end)
-        a
-        (let* ((cur (f64-vec-ref a idx))
-               (lv (f64-vec-ref a left))
-               (best (if (f64> lv cur) left idx))
-               (bv (f64-vec-ref a best))
-               (best2 (if (and (fx< right end) (f64> (f64-vec-ref a right) bv)) right best)))
-          (if (fx= best2 idx)
-            a
-            (let* ((sv (f64-vec-ref a best2))
-                   ((a1 !f64-vec) (f64-vec-set a idx sv))
-                   ((a2 !f64-vec) (f64-vec-set a1 best2 cur)))
-              (sift-down-max a2 best2 end)))))))
+  (def- hoare-scan-l ((a &f64-vec) (i i64) (piv f64)) -> i64
+    (let ((i1 (fx+ i 1)))
+      (if (f64< (f64-vec-ref a i1) piv)
+        (hoare-scan-l a i1 piv)
+        i1)))
 
-  (def- heapify-loop ((a !f64-vec) (i i64) (n i64)) -> !f64-vec
-    (if (fx< i 0)
-      a
-      (heapify-loop (sift-down-max a i n) (fx- i 1) n)))
+  (def- hoare-scan-r ((a &f64-vec) (j i64) (piv f64)) -> i64
+    (let ((j1 (fx- j 1)))
+      (if (f64> (f64-vec-ref a j1) piv)
+        (hoare-scan-r a j1 piv)
+        j1)))
 
-  (def- heapsort-pop-loop ((a !f64-vec) (end i64)) -> f64-vec
-    (if (fx= end 1)
+  (def- qsort-part ((a !f64-vec) (lo i64) (hi i64) (i i64) (j i64) (piv f64)) -> !f64-vec
+    (let ((i1 (hoare-scan-l a i piv))
+          (j1 (hoare-scan-r a j piv)))
+      (if (fx< i1 j1)
+        (let* ((vi (f64-vec-ref a i1))
+               (vj (f64-vec-ref a j1))
+               ((a1 !f64-vec) (f64-vec-set a i1 vj))
+               ((a2 !f64-vec) (f64-vec-set a1 j1 vi)))
+          (qsort-part a2 lo hi i1 j1 piv))
+        (let* (((a1 !f64-vec) (qsort-range a lo j1)))
+          (qsort-range a1 (fx+ j1 1) hi)))))
+
+  (def- qsort-range ((a !f64-vec) (lo i64) (hi i64)) -> !f64-vec
+    (if (fx>= lo hi)
       a
-      (let* ((last (fx- end 1))
-             (top (f64-vec-ref a 0))
-             (lv (f64-vec-ref a last))
-             ((a1 !f64-vec) (f64-vec-set a 0 lv))
-             ((a2 !f64-vec) (f64-vec-set a1 last top))
-             ((a3 !f64-vec) (sift-down-max a2 0 last)))
-        (heapsort-pop-loop a3 last))))
+      (let ((piv (f64-vec-ref a (fxshr (fx+ lo hi) 1))))
+        (qsort-part a lo hi (fx- lo 1) (fx+ hi 1) piv))))
 
   ;; Returns a sorted copy of xs (ascending); fail-closed on empty or non-finite values.
   (def sb-sort-f64 ((xs &f64-vec)) -> f64-vec
     (let ((n (f64-vec-len xs)))
       (if (fx< n 1)
         (error "statbench: sample vector must be non-empty" n)
-        (let* (((a0 !f64-vec) (validate-copy-loop xs 0 n (f64-vec-make n 0.0)))
-               ((a1 !f64-vec) (heapify-loop a0 (fx- (fxshr n 1) 1) n)))
-          (heapsort-pop-loop a1 n)))))
+        (let* (((a0 !f64-vec) (validate-copy-loop xs 0 n (f64-vec-make n 0.0))))
+          (qsort-range a0 0 (fx- n 1))))))
 
   ;; ---- Quantiles & Summary Statistics ----
 
@@ -134,8 +133,7 @@
         (t
          (let* ((pos (f64* q (f64 (fx- n 1))))
                 (lo-f (f64-floor pos))
-                (lo-raw (u64->i64 (u64- (f64->bits (f64+ lo-f 6755399441055744.0)) 4843621399236968448)))
-                (lo (if (fixnump lo-raw) lo-raw 0))
+                (lo (f64->int lo-f))
                 (hi (if (fx< (fx+ lo 1) n) (fx+ lo 1) lo))
                 (frac (f64- pos lo-f))
                 (v0 (f64-vec-ref sorted lo))
@@ -179,27 +177,23 @@
         ((not (fx= na nb)) (error "statbench: paired sample lengths must match" na nb))
         (t (build-diffs-loop a b 0 na (f64-vec-make na 0.0))))))
 
-  ;; ---- Deterministic Paired Bootstrap CI ----
+  ;; ---- Deterministic Paired Bootstrap CI (Zero-Alloc Hot Loop) ----
 
-  (def- boot-draw-sum ((diffs &f64-vec) (i i64) (n i64) (st int) (acc f64)) -> (tuple int f64)
-    (if (fx= i n)
-      (vec st acc)
-      (let* ((r (sb-splitmix64 st))
-             (st1 (at r 0))
-             (z (at r 1))
-             (z31 (u64->i64 (u64-and z (u64 2147483647))))
-             (zv (if (fixnump z31) z31 0))
-             (idx (fx- zv (fx* (fx/ zv n) n))))
-        (boot-draw-sum diffs (fx+ i 1) n st1 (f64+ acc (f64-vec-ref diffs idx))))))
-
-  (def- boot-loop ((diffs &f64-vec) (n i64) (inv-n f64) (r i64) (resamples i64)
-                   (st int) (out !f64-vec)) -> f64-vec
-    (if (fx= r resamples)
-      out
-      (let* ((draw (boot-draw-sum diffs 0 n st 0.0))
-             (st1 (at draw 0))
-             (mean-r (f64* (at draw 1) inv-n)))
-        (boot-loop diffs n inv-n (fx+ r 1) resamples st1 (f64-vec-set out r mean-r)))))
+  (def- boot-loop ((diffs &f64-vec) (i i64) (n i64) (inv-n f64) (r i64) (resamples i64)
+                   (st int) (acc f64) (out !f64-vec)) -> !f64-vec
+    (cond
+      ((fx= r resamples) out)
+      ((fx= i n)
+       (boot-loop diffs 0 n inv-n (fx+ r 1) resamples st 0.0
+                  (f64-vec-set out r (f64* acc inv-n))))
+      (t
+       (let* ((st1 (u64+ st (u64 11400714819323198485)))
+              (z (splitmix-mix st1))
+              (z31 (u64->i64 (u64-and z (u64 2147483647))))
+              (zv (if (fixnump z31) z31 0))
+              (idx (fxmod zv n)))
+         (boot-loop diffs (fx+ i 1) n inv-n r resamples st1
+                    (f64+ acc (f64-vec-ref diffs idx)) out)))))
 
   ;; Paired bootstrap confidence interval on mean(b - a) at level (1 - alpha).
   (def sb-paired-bootstrap-ci ((a &f64-vec) (b &f64-vec) (resamples i64)
@@ -214,39 +208,37 @@
               (n (f64-vec-len diffs))
               (inv-n (f64/ 1.0 (f64 n)))
               (obs-mean (f64* (sum-loop diffs 0 n 0.0) inv-n))
-              (means (boot-loop diffs n inv-n 0 resamples seed (f64-vec-make resamples 0.0)))
-              (sorted (sb-sort-f64 means))
+              ((means !f64-vec) (boot-loop diffs 0 n inv-n 0 resamples seed 0.0
+                                           (f64-vec-make resamples 0.0)))
+              (sorted (qsort-range means 0 (fx- resamples 1)))
               (half-a (f64* 0.5 alpha))
               (lo (sb-quantile sorted half-a))
               (hi (sb-quantile sorted (f64- 1.0 half-a))))
          (make-BootstrapCi obs-mean lo hi resamples)))))
 
-  ;; ---- Deterministic Two-Sided Paired Sign-Flip Permutation Test ----
+  ;; ---- Deterministic Two-Sided Paired Sign-Flip Permutation Test (Zero-Alloc Hot Loop) ----
 
-  (def- perm-draw-sum ((diffs &f64-vec) (i i64) (n i64) (st int) (bits int) (rem i64)
-                       (acc f64)) -> (tuple int f64)
-    (if (fx= i n)
-      (vec st acc)
-      (let* ((need (fx= rem 0))
-             (r (if need (sb-splitmix64 st) (vec st bits)))
-             (st1 (at r 0))
-             (b1 (at r 1))
-             (rem1 (if need 64 rem))
-             (neg (u64= (u64-and b1 (u64 1)) (u64 1)))
-             (d (f64-vec-ref diffs i))
-             (acc1 (if neg (f64- acc d) (f64+ acc d))))
-        (perm-draw-sum diffs (fx+ i 1) n st1 (u64-shr b1 1) (fx- rem1 1) acc1))))
+  (def- perm-apply ((diffs &f64-vec) (i i64) (n i64) (obs-abs-sum f64) (p i64) (perms i64)
+                    (st int) (word int) (rem-next i64) (acc f64) (extreme i64)) -> i64
+    (let* ((neg (u64= (u64-and word (u64 1)) (u64 1)))
+           (d (f64-vec-ref diffs i))
+           (acc1 (if neg (f64- acc d) (f64+ acc d))))
+      (perm-loop diffs (fx+ i 1) n obs-abs-sum p perms st (u64-shr word 1) rem-next acc1 extreme)))
 
-  (def- perm-loop ((diffs &f64-vec) (n i64) (obs-abs-sum f64) (p i64) (perms i64)
-                   (st int) (extreme i64)) -> i64
-    (if (fx= p perms)
-      extreme
-      (let* ((draw (perm-draw-sum diffs 0 n st (u64 0) 0 0.0))
-             (st1 (at draw 0))
-             (s-abs (abs-f64 (at draw 1)))
-             (hit (not (f64< s-abs (f64- obs-abs-sum 1e-12)))))
-        (perm-loop diffs n obs-abs-sum (fx+ p 1) perms st1
-                   (if hit (fx+ extreme 1) extreme)))))
+  (def- perm-loop ((diffs &f64-vec) (i i64) (n i64) (obs-abs-sum f64) (p i64) (perms i64)
+                   (st int) (bits int) (rem i64) (acc f64) (extreme i64)) -> i64
+    (cond
+      ((fx= p perms) extreme)
+      ((fx= i n)
+       (let* ((s-abs (abs-f64 acc))
+              (hit (not (f64< s-abs (f64- obs-abs-sum 1e-12)))))
+         (perm-loop diffs 0 n obs-abs-sum (fx+ p 1) perms st (u64 0) 0 0.0
+                    (if hit (fx+ extreme 1) extreme))))
+      ((fx= rem 0)
+       (let ((st1 (u64+ st (u64 11400714819323198485))))
+         (perm-apply diffs i n obs-abs-sum p perms st1 (splitmix-mix st1) 63 acc extreme)))
+      (t
+       (perm-apply diffs i n obs-abs-sum p perms st bits (fx- rem 1) acc extreme))))
 
   ;; Two-sided paired sign-flip permutation test on mean(b - a).
   ;; Uses conservative Phipson-Smyth p = (extreme + 1) / (perms + 1).
@@ -257,6 +249,6 @@
              (n (f64-vec-len diffs))
              (obs-sum (sum-loop diffs 0 n 0.0))
              (obs-mean (f64/ obs-sum (f64 n)))
-             (extreme (perm-loop diffs n (abs-f64 obs-sum) 0 perms seed 0))
+             (extreme (perm-loop diffs 0 n (abs-f64 obs-sum) 0 perms seed (u64 0) 0 0.0 0))
              (pval (f64/ (f64 (fx+ extreme 1)) (f64 (fx+ perms 1)))))
         (make-PermTestResult obs-mean pval perms extreme)))))

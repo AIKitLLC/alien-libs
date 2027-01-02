@@ -48,182 +48,165 @@
   (def- kaldi-mel-scale ((f f64)) -> f64
     (f64* 1127.0 (mp/log (f64+ 1.0 (f64/ f 700.0)))))
 
-  ;; Builds the Povey window (0.5 - 0.5*cos(2*pi*i/(win-len-1)))^0.85 rounded to binary32.
-  (def- build-povey ((w !f32-vec) (i i64) (win-len i64)) -> f32-vec
+  ;; Builds the Povey window (0.5 - 0.5*cos(2*pi*i/denom))^0.85 rounded to binary32.
+  (def- build-povey ((w !f32-vec) (i i64) (win-len i64) (denom f64)) -> f32-vec
     (if (fx>= i win-len) w
-      (let* ((denom (if (fx> win-len 1) (f64 (fx- win-len 1)) 1.0))
-             (a (f64/ (f64* (f64* 2.0 (am/pi-f64)) (f64 i)) denom))
-             (h (f64- 0.5 (f64* 0.5 (mp/cos a))))
-             (v (f32-round (mp/pow (if (f64< h 0.0) 0.0 h) 0.85))))
-        (build-povey (f32-vec-set w i v) (fx+ i 1) win-len))))
+      (let* ((a (f64/ (f64* (f64* 2.0 (am/pi-f64)) (f64 i)) denom))
+             (h (f64- 0.5 (f64* 0.5 (mp/cos a)))))
+        (build-povey (f32-vec-set w i (mp/pow h 0.85)) (fx+ i 1) win-len denom))))
 
-  ;; Counts nonzero mel filterbank weights across all bins to size the packed sparse array.
-  (def- count-mel-nnz ((b i64) (n-mels i64) (lo f64) (delta f64) (half-fft i64)
-                       (f-step f64) (i i64) (acc i64)) -> i64
+  ;; Precomputes Kaldi mel frequencies for FFT bins [0, half-fft) once per plan.
+  (def- fill-bin-mels ((out !f64-vec) (i i64) (half-fft i64) (f-step f64)) -> f64-vec
+    (if (fx>= i half-fft) out
+      (fill-bin-mels (f64-vec-set out i (kaldi-mel-scale (f64* (f64 i) f-step))) (fx+ i 1) half-fft f-step)))
+
+  ;; Finds the first FFT bin index i with bin-mels[i] > lo-mel, or half-fft if none.
+  (def- scan-band-first ((bin-mels f64-vec) (lo-mel f64) (half-fft i64) (i i64)) -> i64
     (cond
-      ((fx>= b n-mels) acc)
-      ((fx>= i half-fft) (count-mel-nnz (fx+ b 1) n-mels lo delta half-fft f-step 0 acc))
-      (t (let* ((l (f64+ lo (f64* (f64 b) delta)))
-                (r (f64+ lo (f64* (f64 (fx+ b 2)) delta)))
-                (m (kaldi-mel-scale (f64* (f64 i) f-step)))
-                (hit (if (and (f64> m l) (f64< m r)) 1 0)))
-           (count-mel-nnz b n-mels lo delta half-fft f-step (fx+ i 1) (fx+ acc hit))))))
+      ((fx>= i half-fft) half-fft)
+      ((f64> (f64-vec-ref bin-mels i) lo-mel) i)
+      (t (scan-band-first bin-mels lo-mel half-fft (fx+ i 1)))))
 
-  ;; Finds the first nonzero FFT bin index for a triangular mel band.
-  (def- band-first ((l f64) (r f64) (half-fft i64) (f-step f64) (i i64)) -> i64
+  ;; Finds the first FFT bin index i >= start with bin-mels[i] >= hi-mel, or half-fft if none.
+  (def- scan-band-end ((bin-mels f64-vec) (hi-mel f64) (half-fft i64) (i i64)) -> i64
     (cond
-      ((fx>= i half-fft) 0)
-      ((let ((m (kaldi-mel-scale (f64* (f64 i) f-step)))) (and (f64> m l) (f64< m r))) i)
-      (t (band-first l r half-fft f-step (fx+ i 1)))))
+      ((fx>= i half-fft) half-fft)
+      ((f64< (f64-vec-ref bin-mels i) hi-mel) (scan-band-end bin-mels hi-mel half-fft (fx+ i 1)))
+      (t i)))
 
-  ;; Counts nonzero FFT bins inside a single triangular mel band.
-  (def- band-count ((l f64) (r f64) (half-fft i64) (f-step f64) (i i64) (acc i64)) -> i64
-    (if (fx>= i half-fft) acc
-      (let* ((m (kaldi-mel-scale (f64* (f64 i) f-step)))
-             (hit (if (and (f64> m l) (f64< m r)) 1 0)))
-        (band-count l r half-fft f-step (fx+ i 1) (fx+ acc hit)))))
-
-  ;; Writes one triangular mel band's weights into mw starting at write offset off.
-  (def- write-mel-band ((l f64) (c f64) (r f64) (half-fft i64) (f-step f64)
-                        (i i64) (off i64) (mw !f32-vec)) -> !f32-vec
-    (if (fx>= i half-fft) mw
-      (let ((m (kaldi-mel-scale (f64* (f64 i) f-step))))
-        (if (and (f64> m l) (f64< m r))
-          (let ((wt (f32-round (if (or (f64< m c) (f64= m c))
-                                 (f64/ (f64- m l) (f64- c l))
-                                 (f64/ (f64- r m) (f64- r c))))))
-            (write-mel-band l c r half-fft f-step (fx+ i 1) (fx+ off 1) (f32-vec-set mw off wt)))
-          (write-mel-band l c r half-fft f-step (fx+ i 1) off mw)))))
-
-  ;; Fills mel-first vector for all n-mels bands.
-  (def- fill-mel-first ((b i64) (n-mels i64) (lo f64) (delta f64) (half-fft i64)
-                        (f-step f64) (mf !i32-vec)) -> i32-vec
-    (if (fx>= b n-mels) mf
+  ;; Populates mel-first, mel-len, mel-off in one pass over precomputed bin-mels and returns total nnz.
+  (def- fill-mel-meta ((bin-mels f64-vec) (b i64) (n-mels i64) (lo f64) (delta f64) (half-fft i64)
+                       (mf !i32-vec) (ml !i32-vec) (mo !i32-vec) (acc i64))
+      -> (values i32-vec i32-vec i32-vec i64)
+    (if (fx>= b n-mels)
+      (values mf ml mo acc)
       (let* ((l (f64+ lo (f64* (f64 b) delta)))
-             (r (f64+ lo (f64* (f64 (fx+ b 2)) delta))))
-        (fill-mel-first (fx+ b 1) n-mels lo delta half-fft f-step
-                        (i32-vec-set mf b (band-first l r half-fft f-step 0))))))
+             (r (f64+ lo (f64* (f64 (fx+ b 2)) delta)))
+             (first (scan-band-first bin-mels l half-fft 0))
+             (end (scan-band-end bin-mels r half-fft first))
+             (cnt (fx- end first)))
+        (fill-mel-meta bin-mels (fx+ b 1) n-mels lo delta half-fft
+                       (i32-vec-set mf b first) (i32-vec-set ml b cnt) (i32-vec-set mo b acc)
+                       (fx+ acc cnt)))))
 
-  ;; Fills mel-len vector for all n-mels bands.
-  (def- fill-mel-len ((b i64) (n-mels i64) (lo f64) (delta f64) (half-fft i64)
-                      (f-step f64) (ml !i32-vec)) -> i32-vec
-    (if (fx>= b n-mels) ml
-      (let* ((l (f64+ lo (f64* (f64 b) delta)))
-             (r (f64+ lo (f64* (f64 (fx+ b 2)) delta))))
-        (fill-mel-len (fx+ b 1) n-mels lo delta half-fft f-step
-                      (i32-vec-set ml b (band-count l r half-fft f-step 0 0))))))
+  ;; Writes one triangular mel band's cnt weights from bin-mels[first..first+cnt) into mw[off..off+cnt).
+  (def- write-mel-band ((bin-mels f64-vec) (l f64) (c f64) (r f64)
+                        (first i64) (off i64) (j i64) (cnt i64) (mw !f32-vec)) -> !f32-vec
+    (if (fx>= j cnt) mw
+      (let* ((m (f64-vec-ref bin-mels (fx+ first j)))
+             (wt (if (f64< m c)
+                   (f64/ (f64- m l) (f64- c l))
+                   (f64/ (f64- r m) (f64- r c)))))
+        (write-mel-band bin-mels l c r first off (fx+ j 1) cnt (f32-vec-set mw (fx+ off j) wt)))))
 
-  ;; Computes exclusive prefix-sum offsets into the packed mel weight vector.
-  (def- fill-mel-off ((b i64) (n-mels i64) (ml i32-vec) (mo !i32-vec) (acc i64)) -> i32-vec
-    (if (fx>= b n-mels) mo
-      (fill-mel-off (fx+ b 1) n-mels ml (i32-vec-set mo b acc) (fx+ acc (i32-vec-ref ml b)))))
-
-  ;; Populates the packed mel weight vector mw for all bands.
-  (def- fill-mel-w ((b i64) (n-mels i64) (lo f64) (delta f64) (half-fft i64)
-                    (f-step f64) (mo i32-vec) (mw !f32-vec)) -> f32-vec
+  ;; Populates the packed mel weight vector mw for all bands using precomputed bin-mels and bounds.
+  (def- fill-mel-w ((bin-mels f64-vec) (b i64) (n-mels i64) (lo f64) (delta f64)
+                    (mf i32-vec) (ml i32-vec) (mo i32-vec) (mw !f32-vec)) -> f32-vec
     (if (fx>= b n-mels) mw
       (let* ((l (f64+ lo (f64* (f64 b) delta)))
              (c (f64+ lo (f64* (f64 (fx+ b 1)) delta)))
              (r (f64+ lo (f64* (f64 (fx+ b 2)) delta)))
-             ((mw1 !f32-vec) (write-mel-band l c r half-fft f-step 0 (i32-vec-ref mo b) mw)))
-        (fill-mel-w (fx+ b 1) n-mels lo delta half-fft f-step mo mw1))))
+             ((mw1 !f32-vec) (write-mel-band bin-mels l c r (i32-vec-ref mf b) (i32-vec-ref mo b)
+                                             0 (i32-vec-ref ml b) mw)))
+        (fill-mel-w bin-mels (fx+ b 1) n-mels lo delta mf ml mo mw1))))
 
-  ;; Builds a reusable FbankPlan from cfg, rejecting unsupported FFT or window sizes.
+  ;; Builds a reusable FbankPlan from cfg, validating all integer and floating-point config fields.
   (def make-fbank-plan ((cfg FbankCfg)) -> (res/Result FbankPlan str)
     (let ((n-mels (fbankcfg-n-mels cfg))
           (win-len (fbankcfg-win-len cfg))
           (fft-len (fbankcfg-fft-len cfg))
           (shift (fbankcfg-shift cfg))
-          (sr-i (fbankcfg-sample-rate cfg)))
+          (sr-i (fbankcfg-sample-rate cfg))
+          (f-lo (fbankcfg-f-lo cfg))
+          (f-hi (fbankcfg-f-hi cfg))
+          (pre (fbankcfg-preemph cfg)))
       (cond
         ((not (fx= fft-len 512)) (res/Err "fbank: fft-len must be 512"))
-        ((or (fx<= win-len 0) (fx> win-len 512)) (res/Err "fbank: win-len must be in 1..512"))
-        ((fx<= shift 0) (res/Err "fbank: shift must be >= 1"))
-        ((fx<= n-mels 0) (res/Err "fbank: n-mels must be >= 1"))
-        ((fx<= sr-i 0) (res/Err "fbank: sample-rate must be >= 1"))
-        (t (let* ((half-fft (fx/ fft-len 2))
+        ((or (fx< win-len 1) (fx> win-len 512)) (res/Err "fbank: win-len must be in 1..512"))
+        ((fx< shift 1) (res/Err "fbank: shift must be >= 1"))
+        ((fx< n-mels 1) (res/Err "fbank: n-mels must be >= 1"))
+        ((fx< sr-i 1) (res/Err "fbank: sample-rate must be >= 1"))
+        ((or (not (f64= (f64- f-lo f-lo) 0.0)) (f64< f-lo 0.0))
+         (res/Err "fbank: f-lo must be finite and >= 0"))
+        ((or (not (f64= (f64- f-hi f-hi) 0.0))
+             (not (f64> f-hi f-lo))
+             (f64> f-hi (f64* 0.5 (f64 sr-i))))
+         (res/Err "fbank: f-hi must be finite and in (f-lo, sample-rate/2]"))
+        ((or (not (f64= (f64- pre pre) 0.0)) (f64< pre 0.0) (f64> pre 1.0))
+         (res/Err "fbank: preemph must be finite and in [0, 1]"))
+        (t (let* ((half-fft 256)
                   (sr (f64 sr-i))
-                  (lo (kaldi-mel-scale (fbankcfg-f-lo cfg)))
-                  (hi (kaldi-mel-scale (fbankcfg-f-hi cfg)))
+                  (lo (kaldi-mel-scale f-lo))
+                  (hi (kaldi-mel-scale f-hi))
                   (delta (f64/ (f64- hi lo) (f64 (fx+ n-mels 1))))
                   (f-step (f64/ sr (f64 fft-len)))
-                  (nnz (count-mel-nnz 0 n-mels lo delta half-fft f-step 0 0))
-                  (win (build-povey (f32-vec-make win-len 0.0) 0 win-len))
-                  (mf (fill-mel-first 0 n-mels lo delta half-fft f-step (i32-vec-make n-mels 0)))
-                  (ml (fill-mel-len 0 n-mels lo delta half-fft f-step (i32-vec-make n-mels 0)))
-                  (mo (fill-mel-off 0 n-mels ml (i32-vec-make n-mels 0) 0))
-                  (mw (fill-mel-w 0 n-mels lo delta half-fft f-step mo (f32-vec-make nnz 0.0))))
-             (res/Ok (make-fbankplan cfg win mf ml mo mw (af/make-fft512-plan))))))))
+                  (denom (if (fx> win-len 1) (f64 (fx- win-len 1)) 1.0))
+                  (win (build-povey (f32-vec-make win-len 0.0) 0 win-len denom))
+                  (bin-mels (fill-bin-mels (f64-vec-make half-fft 0.0) 0 half-fft f-step)))
+             (bind (mf ml mo nnz)
+               (fill-mel-meta bin-mels 0 n-mels lo delta half-fft
+                              (i32-vec-make n-mels 0) (i32-vec-make n-mels 0) (i32-vec-make n-mels 0) 0)
+               (let ((mw (fill-mel-w bin-mels 0 n-mels lo delta mf ml mo (f32-vec-make nnz 0.0))))
+                 (res/Ok (make-fbankplan cfg win mf ml mo mw (af/make-fft512-plan))))))))))
 
   ;; Total completed frames for n-samples under snip_edges=false with shift=160.
   (def fbank-num-frames ((n-samples i64)) -> i64
     (ensures (>= result 0))
-    (if (fx<= n-samples 0) 0 (fx/ (fx+ n-samples 80) 160)))
+    (if (fx< n-samples 80) 0 (fx/ (fx+ n-samples 80) 160)))
 
   ;; Streaming frame count whose entire 400-sample window falls within [0, n-samples).
   (def fbank-num-ready ((n-samples i64)) -> i64
     (ensures (and (>= result 0) (<= result (fbank-num-frames n-samples))))
     (if (fx< n-samples 280) 0 (fx+ (fx/ (fx- n-samples 280) 160) 1)))
 
-  ;; Reflects an out-of-range sample index into [0, n-total) matching Kaldi mirror padding.
+  ;; O(1) periodic Kaldi mirror reflection of arbitrary index s into [0, n-total).
   (def- mirror-index ((s i64) (n-total i64)) -> i64
     (requires (> n-total 0))
     (ensures (and (>= result 0) (< result n-total)))
-    (cond
-      ((fx< s 0) (mirror-index (fx- -1 s) n-total))
-      ((fx>= s n-total) (mirror-index (fx- (fx- (fx* 2 n-total) 1) s) n-total))
-      (t s)))
+    (let* ((period (fx* 2 n-total))
+           (r (fxmod s period)))
+      (if (fx< r n-total) r (fx- (fx- period 1) r))))
 
-  ;; Computes the binary32 sum of win-len samples stored in w.
+  ;; Computes the f64 sum of win-len samples stored in w.
   (def- sum-f32 ((w &f32-vec) (j i64) (win-len i64) (acc f64)) -> f64
-    (requires (and (>= j 0) (>= win-len 0)))
-    (decreases (- win-len j))
     (if (fx>= j win-len) acc
-      (sum-f32 w (fx+ j 1) win-len (f32-round (f64+ acc (f32-vec-ref w j))))))
+      (sum-f32 w (fx+ j 1) win-len (f64+ acc (f32-vec-ref w j)))))
 
-  ;; Copies a contiguous unmirrored frame window from pcm[s0..s0+win-len).
-  (def- copy-frame-fast ((pcm f32-vec) (s0 i64) (dst !f32-vec) (j i64) (win-len i64)) -> !f32-vec
-    (if (fx>= j win-len) dst
-      (copy-frame-fast pcm s0 (f32-vec-set dst j (f32-vec-ref pcm (fx+ s0 j))) (fx+ j 1) win-len)))
-
-  ;; Copies a frame window with Kaldi end-mirroring relative to global sample offset off.
+  ;; Copies a frame window with Kaldi end-mirroring relative to global sample offset off into a 512-pt FFT buffer.
   (def- copy-frame-mirror ((pcm f32-vec) (off i64) (n-total i64) (start i64)
                            (dst !f32-vec) (j i64) (win-len i64)) -> !f32-vec
     (if (fx>= j win-len) dst
       (let* ((s (mirror-index (fx+ start j) n-total))
              (li (fx- s off))
-             (v (if (and (fx>= li 0) (fx< li (f32-vec-len pcm))) (f32-vec-ref pcm li) 0.0)))
+             (v (if (fx< li 0) 0.0 (f32-vec-ref pcm li))))
         (copy-frame-mirror pcm off n-total start (f32-vec-set dst j v) (fx+ j 1) win-len))))
 
-  ;; Removes DC mean across the frame window in binary32 precision.
+  ;; Removes DC mean across the frame window in place.
   (def- sub-mean ((w !f32-vec) (mean f64) (j i64) (win-len i64)) -> !f32-vec
     (if (fx>= j win-len) w
-      (let ((v (f32-round (f64- (f32-vec-ref w j) mean))))
-        (sub-mean (f32-vec-set w j v) mean (fx+ j 1) win-len))))
+      (sub-mean (f32-vec-set w j (f64- (f32-vec-ref w j) mean)) mean (fx+ j 1) win-len)))
 
   ;; Applies causal pre-emphasis y[j] = x[j] - alpha*x[j-1] backwards, y[0] = (1 - alpha)*x[0].
   (def- apply-preemph ((w !f32-vec) (alpha f64) (j i64)) -> !f32-vec
-    (if (fx<= j 0)
-      (let* ((x0 (f32-vec-ref w 0))
-             (v (f32-round (f64- x0 (f32-round (f64* alpha x0))))))
-        (f32-vec-set w 0 v))
-      (let* ((xj (f32-vec-ref w j))
-             (xp (f32-vec-ref w (fx- j 1)))
-             (v (f32-round (f64- xj (f32-round (f64* alpha xp))))))
-        (apply-preemph (f32-vec-set w j v) alpha (fx- j 1)))))
+    (if (fx= j 0)
+      (let ((x0 (f32-vec-ref w 0)))
+        (f32-vec-set w 0 (f64- x0 (f64* alpha x0))))
+      (let ((xj (f32-vec-ref w j))
+            (xp (f32-vec-ref w (fx- j 1))))
+        (apply-preemph (f32-vec-set w j (f64- xj (f64* alpha xp))) alpha (fx- j 1)))))
 
-  ;; Multiplies pre-emphasized frame samples by the Povey window into a 512-sample FFT buffer.
-  (def- apply-window ((w f32-vec) (win f32-vec) (dst !f32-vec) (j i64) (win-len i64)) -> f32-vec
-    (if (fx>= j win-len) dst
-      (let ((v (f32-round (f64* (f32-vec-ref w j) (f32-vec-ref win j)))))
-        (apply-window w win (f32-vec-set dst j v) (fx+ j 1) win-len))))
+  ;; Multiplies pre-emphasized frame samples by the Povey window in place inside the 512-sample FFT buffer.
+  (def- apply-window! ((w !f32-vec) (win f32-vec) (j i64) (win-len i64)) -> f32-vec
+    (if (fx>= j win-len) w
+      (let ((v (f64* (f32-vec-ref w j) (f32-vec-ref win j))))
+        (apply-window! (f32-vec-set w j v) win (fx+ j 1) win-len))))
 
-  ;; Computes dot product of one sparse mel band against the FFT power spectrum.
+  ;; Computes dot product of one sparse mel band against the FFT power spectrum in f64 precision.
   (def- mel-dot ((pow f32-vec) (mw f32-vec) (first i64) (off i64) (j i64) (cnt i64) (acc f64)) -> f64
     (if (fx>= j cnt) acc
-      (let ((p (f32-round (f64* (f32-vec-ref mw (fx+ off j))
-                                (f32-vec-ref pow (fx+ first j))))))
-        (mel-dot pow mw first off (fx+ j 1) cnt (f32-round (f64+ acc p))))))
+      (let ((p (f64* (f32-vec-ref mw (fx+ off j))
+                     (f32-vec-ref pow (fx+ first j)))))
+        (mel-dot pow mw first off (fx+ j 1) cnt (f64+ acc p)))))
 
   ;; Writes log(max(mel_energy, f32_eps)) for all mel bands into dst starting at dst-off.
   (def- integrate-mels ((plan FbankPlan) (pow f32-vec) (dst !f32-vec) (dst-off i64) (b i64) (n-mels i64))
@@ -238,7 +221,7 @@
              (lv (am/logf clamped)))
         (integrate-mels plan pow (f32-vec-set dst (fx+ dst-off b) lv) dst-off (fx+ b 1) n-mels))))
 
-  ;; Extracts one Kaldi log-mel frame directly into dst at offset dst-off.
+  ;; Extracts one Kaldi log-mel frame directly into dst at offset dst-off using a single 512-float FFT buffer.
   (def- fbank-frame-into ((plan FbankPlan) (pcm f32-vec) (off i64) (frame-idx i64)
                           (dst !f32-vec) (dst-off i64)) -> !f32-vec
     (let* ((cfg (fbankplan-cfg plan))
@@ -248,26 +231,23 @@
            (alpha (f32-round (fbankcfg-preemph cfg)))
            (pcm-len (f32-vec-len pcm))
            (n-total (fx+ off pcm-len)))
-      (if (or (fx<= pcm-len 0) (fx< off 0) (fx< frame-idx 0)
-              (fx<= win-len 0) (fx> win-len 512) (fx<= shift 0)
+      (if (or (fx= pcm-len 0) (fx< off 0) (fx< frame-idx 0)
+              (fx< win-len 1) (fx> win-len 512) (fx< shift 1)
               (not (fx= (fbankcfg-fft-len cfg) 512)))
         dst
         (let* ((start (fx- (fx+ (fx* frame-idx shift) (fx/ shift 2)) (fx/ win-len 2)))
-               ((buf0 !f32-vec) (f32-vec-make win-len 0.0))
-               ((raw !f32-vec) (if (and (fx>= start off) (fx<= (fx+ start win-len) n-total))
-                                 (copy-frame-fast pcm (fx- start off) buf0 0 win-len)
-                                 (copy-frame-mirror pcm off n-total start buf0 0 win-len)))
-               (mean (f32-round (f64/ (sum-f32 raw 0 win-len 0.0) (f64 win-len))))
+               ((raw !f32-vec) (copy-frame-mirror pcm off n-total start (f32-vec-make 512 0.0) 0 win-len))
+               (mean (f64/ (sum-f32 raw 0 win-len 0.0) (f64 win-len)))
                ((dc0 !f32-vec) (sub-mean raw mean 0 win-len))
                ((pe0 !f32-vec) (apply-preemph dc0 alpha (fx- win-len 1)))
-               (fft-in (apply-window pe0 (fbankplan-window plan) (f32-vec-make 512 0.0) 0 win-len))
+               (fft-in (apply-window! pe0 (fbankplan-window plan) 0 win-len))
                (pow (af/rfft512-power (fbankplan-fft plan) fft-in)))
           (integrate-mels plan pow dst dst-off 0 n-mels)))))
 
   ;; Computes one Kaldi 80-mel log-fbank frame for audio starting at global offset off.
   (def fbank-frame ((plan FbankPlan) (pcm f32-vec) (off i64) (frame-idx i64)) -> f32-vec
     (let ((n-mels (fbankcfg-n-mels (fbankplan-cfg plan))))
-      (if (fx<= n-mels 0)
+      (if (fx< n-mels 1)
         (f32-vec-make 0 0.0)
         (fbank-frame-into plan pcm off frame-idx (f32-vec-make n-mels 0.0) 0))))
 
@@ -283,7 +263,7 @@
   (def fbank-frames ((plan FbankPlan) (pcm f32-vec) (off i64) (lo i64) (hi i64)) -> f32-vec
     (let* ((n-mels (fbankcfg-n-mels (fbankplan-cfg plan)))
            (cnt (fx- hi lo)))
-      (if (or (fx<= cnt 0) (fx<= n-mels 0) (fx<= (f32-vec-len pcm) 0) (fx< off 0) (fx< lo 0))
+      (if (or (fx< cnt 1) (fx< n-mels 1) (fx= (f32-vec-len pcm) 0) (fx< off 0) (fx< lo 0))
         (f32-vec-make 0 0.0)
         (fbank-frames-loop plan pcm off lo hi n-mels (f32-vec-make (fx* cnt n-mels) 0.0) 0))))
 
@@ -291,21 +271,19 @@
   (def fbank-compute ((plan FbankPlan) (pcm f32-vec)) -> f32-vec
     (fbank-frames plan pcm 0 0 (fbank-num-frames (f32-vec-len pcm))))
 
-  ;; Extracts one reflect-padded 400-sample Whisper frame centered at t*160.
+  ;; Extracts one reflect-padded 400-sample Whisper frame centered at t*160 (n >= 160 guarantees 0 <= i2 < n).
   (def- whisper-fill-win ((pcm f32-vec) (n i64) (last i64) (start i64) (win !f32-vec) (k i64)) -> f32-vec
     (if (fx>= k 400) win
       (let* ((i0 (fx+ start k))
-             (i1 (if (fx< i0 0) (fx- 0 i0) i0))
-             (i2 (if (fx> i1 last) (fx- (fx* 2 last) i1) i1))
-             (ic (cond ((fx< i2 0) 0) ((fx> i2 last) last) (t i2)))
-             (v (if (fx< ic n) (f32-vec-ref pcm ic) 0.0)))
-        (whisper-fill-win pcm n last start (f32-vec-set win k v) (fx+ k 1)))))
+             (i1 (if (fx<= i0 -1) (fx- 0 i0) i0))
+             (i2 (if (fx>= i1 n) (fx- (fx* 2 last) i1) i1)))
+        (whisper-fill-win pcm n last start (f32-vec-set win k (f32-vec-ref pcm i2)) (fx+ k 1)))))
 
-  ;; Dot product of 201 Whisper power bins with one mel filterbank row.
+  ;; Dot product of 201 Whisper power bins with one mel filterbank row in f64 precision.
   (def- whisper-mel-dot ((pow f32-vec) (mel-filters f32-vec) (m-off i64) (b i64) (acc f64)) -> f64
     (if (fx>= b 201) acc
-      (let ((p (f32-round (f64* (f32-vec-ref pow b) (f32-vec-ref mel-filters (fx+ m-off b))))))
-        (whisper-mel-dot pow mel-filters m-off (fx+ b 1) (f32-round (f64+ acc p))))))
+      (let ((p (f64* (f32-vec-ref pow b) (f32-vec-ref mel-filters (fx+ m-off b)))))
+        (whisper-mel-dot pow mel-filters m-off (fx+ b 1) (f64+ acc p)))))
 
   ;; Projects one 201-bin power frame through n-mels filters and applies log10(max(v, 1e-10)).
   (def- whisper-mel-row ((pow f32-vec) (mel-filters f32-vec) (n-mels i64)
@@ -313,7 +291,7 @@
     (if (fx>= m n-mels) out
       (let* ((e (whisper-mel-dot pow mel-filters (fx* m 201) 0 0.0))
              (clamped (if (f64> e 1.0e-10) e 1.0e-10))
-             (lv (f32-round (f64* (am/logf clamped) (am/log10-e-f64)))))
+             (lv (f64* (mp/log clamped) (am/log10-e-f64))))
         (whisper-mel-row pow mel-filters n-mels (f32-vec-set out (fx+ base m) lv) base (fx+ m 1)))))
 
   ;; Computes raw log10 mel frames [0..frames) into flat output buffer.
@@ -337,7 +315,7 @@
     (if (fx>= i total) out
       (let* ((v (f32-vec-ref out i))
              (c (if (f64> v floor-v) v floor-v))
-             (s (f32-round (f64* (f32-round (f64+ c 4.0)) 0.25))))
+             (s (f64* (f64+ c 4.0) 0.25)))
         (whisper-mel-norm (f32-vec-set out i s) floor-v (fx+ i 1) total))))
 
   ;; Computes Whisper log-mel features [frames, n-mels] matching Whisper log-mel scaling.
@@ -345,10 +323,10 @@
       -> f32-vec
     (let* ((n (f32-vec-len pcm))
            (frames (fx/ n 160)))
-      (if (or (fx<= frames 0) (fx<= n-mels 0) (fx< (f32-vec-len mel-filters) (fx* n-mels 201)))
+      (if (or (fx< frames 1) (fx< n-mels 1) (fx< (f32-vec-len mel-filters) (fx* n-mels 201)))
         (f32-vec-make 0 0.0)
         (let* ((total (fx* frames n-mels))
                ((raw !f32-vec) (whisper-mel-frames fft mel-filters pcm n n-mels frames 0 (f32-vec-make total 0.0)))
                (mx (vec-max-f32 raw 1 total (f32-vec-ref raw 0)))
-               (floor-v (f32-round (f64- mx 8.0))))
+               (floor-v (f64- mx 8.0)))
           (whisper-mel-norm raw floor-v 0 total))))))

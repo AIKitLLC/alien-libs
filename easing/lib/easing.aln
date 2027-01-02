@@ -2,23 +2,36 @@
 (module easing
   (export progress ease swing mix between q16)
 
-  ;; Position of time t inside [start, start + dur], as 0..ONE.
-  (def progress ((t i64) (start i64) (dur i64)) -> i64
+  ;; Position of time now inside [start, start + dur], as 0..ONE.
+  (def progress ((now i64) (start i64) (dur i64)) -> i64
     (cond
-      ((fx<= t start) 0) ;; pit:ignore[boundary]
-      ((fx>= t (fx+ start dur)) 65536) ;; pit:ignore[boundary]
-      (t (fx/ (fx* (fx- t start) 65536) dur))))
+      ((fx<= now start) 0)
+      ((fx>= now (fx+ start dur)) 65536)
+      (t (fx/ (fx* (fx- now start) 65536) dur))))
+
+  ;; Branchless max(v, 0) for 61-bit signed fixnums.
+  (def- clamp-nonneg ((v i64)) -> i64
+    (fxand v (fxxor (fxshr v 60) -1)))
 
   (def- mul ((a i64) (b i64)) -> i64 (fxshr (fx* a b) 16))
 
   ;; Fast front, long release, zero velocity at both ends: 1 - (1-x)^4 (1+4x).
+  ;; Uses Q24/Q32 intermediates with half-LSB rounding for strict monotonicity across [0, 65536].
   (def ease ((x i64)) -> i64
-    (let* ((r (fx- 65536 x)) (r2 (mul r r)))
-      (fx- 65536 (mul (mul r2 r2) (fx+ 65536 (fx* 4 x))))))
+    (let* ((r (clamp-nonneg (fx- 65536 (clamp-nonneg x))))
+           (cx (fx- 65536 r))
+           (r2 (fxshr (fx* r r) 8))
+           (r4 (fxshr (fx* r2 r2) 16)))
+      (fx- 65536 (fxshr (fx+ (fx* r4 (fx+ 65536 (fx* 4 cx))) 2147483648) 32))))
 
   ;; Smootherstep: x^3 (x (6x - 15) + 10).
+  ;; Uses Q24/Q28 intermediates with half-LSB rounding for strict monotonicity across [0, 65536].
   (def swing ((x i64)) -> i64
-    (mul (mul (mul x x) x) (fx+ (mul (fx- (fx* 6 x) 983040) x) 655360)))
+    (let* ((cx (fx- 65536 (clamp-nonneg (fx- 65536 (clamp-nonneg x)))))
+           (x2 (fxshr (fx* cx cx) 8))
+           (x3 (fxshr (fx* x2 cx) 12))
+           (poly (fx+ (fxshr (fx* (fx- (fx* 6 cx) 983040) cx) 8) 167772160)))
+      (fxshr (fx+ (fx* x3 poly) 34359738368) 36)))
 
   (def mix ((a i64) (b i64) (u i64)) -> i64 (fx+ a (mul (fx- b a) u)))
 

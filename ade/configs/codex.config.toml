@@ -1,0 +1,12 @@
+# OpenAI Codex CLI MCP configuration (~/.codex/config.toml)
+# Set ALIEN_LIBS_DIR to your local checkout of AIKitLLC/alien-libs
+# and export AIKIT_STUDIO_MCP_TOKEN in your shell before launching codex.
+
+[mcp_servers.aikit-alien-libs]
+command = "node"
+args = ["ade/mcp/server.mjs"]
+env_vars = ["ALIEN_LIBS_DIR", "ALIEN_BIN_DIR", "AIKIT_ORG_PRINCIPLES"]
+
+[mcp_servers.aikit-studio]
+url = "https://studio.ai-kit.net/mcp/v2"
+bearer_token_env_var = "AIKIT_STUDIO_MCP_TOKEN"

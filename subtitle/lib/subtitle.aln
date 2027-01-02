@@ -29,11 +29,7 @@
       ((not (f64= (f64- sec sec) 0.0)) 0)
       ((f64< sec 0.0) 0)
       ((f64> sec 359999.999) 359999999)
-      (t (let* ((ms (f64->int (f64+ (f64* sec 1000.0) 0.5))))
-           (cond
-             ((fx< ms 0) 0)
-             ((fx> ms 359999999) 359999999)
-             (t ms))))))
+      (t (f64->int (f64+ (f64* sec 1000.0) 0.5)))))
 
   ;; Converts seconds to non-negative rounded centiseconds clamped to 99:59.99.
   (def- clamp-time-cs ((sec f64)) -> i64
@@ -42,11 +38,7 @@
       ((not (f64= (f64- sec sec) 0.0)) 0)
       ((f64< sec 0.0) 0)
       ((f64> sec 5999.99) 599999)
-      (t (let ((cs (f64->int (f64+ (f64* sec 100.0) 0.5))))
-           (cond
-             ((fx< cs 0) 0)
-             ((fx> cs 599999) 599999)
-             (t cs))))))
+      (t (f64->int (f64+ (f64* sec 100.0) 0.5)))))
 
   ;; Pushes integer n zero-padded to exact width w (2 or 3 digits) into out.
   (def- push-pad-dig ((out !strbuf) (n i64) (w i64)) -> !strbuf
@@ -63,8 +55,8 @@
            (fx+ 48 (fxmod (fx/ n 10) 10)))
          (fx+ 48 (fxmod n 10))))))
 
-  ;; Formats seconds as HH:MM:SS<sep>mmm using byte separator sep (44=',' or 46='.').
-  (def- format-ts-hms ((sec f64) (sep i64)) -> str
+  ;; Appends HH:MM:SS<sep>mmm directly into out without intermediate string allocation.
+  (def- push-ts-hms! ((out !strbuf) (sec f64) (sep i64)) -> !strbuf
     (let* ((tot-ms (clamp-time-ms sec))
            (ms (fxmod tot-ms 1000))
            (tot-s (fx/ tot-ms 1000))
@@ -72,31 +64,34 @@
            (tot-m (fx/ tot-s 60))
            (m (fxmod tot-m 60))
            (h (fx/ tot-m 60))
-           ((o0 !strbuf) (strbuf-new 16))
-           ((o1 !strbuf) (strbuf-push-byte! (push-pad-dig o0 h 2) 58))
+           ((o1 !strbuf) (strbuf-push-byte! (push-pad-dig out h 2) 58))
            ((o2 !strbuf) (strbuf-push-byte! (push-pad-dig o1 m 2) 58))
            ((o3 !strbuf) (strbuf-push-byte! (push-pad-dig o2 s 2) sep)))
-      (strbuf-to-str (push-pad-dig o3 ms 3))))
+      (push-pad-dig o3 ms 3)))
 
   ;; Formats seconds as SRT timestamp HH:MM:SS,mmm.
   (def format-ts-srt ((sec f64)) -> str
-    (format-ts-hms sec 44))
+    (strbuf-to-str (push-ts-hms! (strbuf-new 12) sec 44)))
 
   ;; Formats seconds as WebVTT timestamp HH:MM:SS.mmm.
   (def format-ts-vtt ((sec f64)) -> str
-    (format-ts-hms sec 46))
+    (strbuf-to-str (push-ts-hms! (strbuf-new 12) sec 46)))
 
-  ;; Formats seconds as LRC timestamp [MM:SS.xx].
-  (def format-ts-lrc ((sec f64)) -> str
+  ;; Appends [MM:SS.xx] directly into out without intermediate string allocation.
+  (def- push-ts-lrc! ((out !strbuf) (sec f64)) -> !strbuf
     (let* ((tot-cs (clamp-time-cs sec))
            (cs (fxmod tot-cs 100))
            (tot-s (fx/ tot-cs 100))
            (s (fxmod tot-s 60))
            (m (fx/ tot-s 60))
-           ((o0 !strbuf) (strbuf-push-byte! (strbuf-new 12) 91))
+           ((o0 !strbuf) (strbuf-push-byte! out 91))
            ((o1 !strbuf) (strbuf-push-byte! (push-pad-dig o0 m 2) 58))
            ((o2 !strbuf) (strbuf-push-byte! (push-pad-dig o1 s 2) 46)))
-      (strbuf-to-str (strbuf-push-byte! (push-pad-dig o2 cs 2) 93))))
+      (strbuf-push-byte! (push-pad-dig o2 cs 2) 93)))
+
+  ;; Formats seconds as LRC timestamp [MM:SS.xx].
+  (def format-ts-lrc ((sec f64)) -> str
+    (strbuf-to-str (push-ts-lrc! (strbuf-new 10) sec)))
 
   ;; Formats a finite f64 for JSON output (falls back to "0" for non-finite values).
   (def- json-f64 ((x f64)) -> str
@@ -110,13 +105,11 @@
       ((f64< lp -20.0) 0.0)
       (t (mp/exp lp))))
 
-  ;; True when word ends with ASCII sentence-end punctuation '.', '?', or '!'.
+  ;; True when non-empty word ends with ASCII sentence-end punctuation '.', '?', or '!'.
   (def- ends-sentence? ((w str)) -> bool
-    (let ((n (len w)))
-      (if (fx<= n 0)
-        nil
-        (let ((b (byte w (fx- n 1))))
-          (or (fx= b 46) (fx= b 63) (fx= b 33))))))
+    (requires (fx> (len w) 0))
+    (let ((b (byte w (fx- (len w) 1))))
+      (or (fx= b 46) (fx= b 63) (fx= b 33))))
 
   ;; Appends one WordSpan text onto cue buffer out, prepending space if non-empty.
   (def- push-cue-word ((out !strbuf) (w WordSpan) (count i64)) -> !strbuf
@@ -154,43 +147,77 @@
 
   ;; Groups WordSpan vector into timed subtitle cues with safe parameter clamps.
   (def words-to-cues ((ws (vec WordSpan)) (max-words i64) (max-dur-s f64)) -> (vec Cue)
-    (let* ((mw (if (fx< max-words 1) 1 max-words))
-           (md (if (or (not (f64= (f64- max-dur-s max-dur-s) 0.0)) (f64< max-dur-s 0.1))
+    (let* ((md (if (or (not (f64= (f64- max-dur-s max-dur-s) 0.0)) (f64< max-dur-s 0.1))
                  5.0
                  max-dur-s))
            ((empty (vec Cue)) (vec)))
-      (group-cues-loop ws (vec-len ws) 0 mw md 1 0.0 0.0 0 (strbuf-new 64) empty)))
+      (group-cues-loop ws (vec-len ws) 0 max-words md 1 0.0 0.0 0 (strbuf-new 64) empty)))
+
+  ;; Appends SRT cue payload stripping CR and collapsing blank lines ("\n\n" -> "\n") so cues cannot split.
+  (def- push-srt-text! ((s str) (n i64) (i i64) (prev-nl bool) (out !strbuf)) -> !strbuf
+    (if (fx>= i n)
+      out
+      (let ((b (byte s i)))
+        (cond
+          ((fx= b 13) (push-srt-text! s n (fx+ i 1) prev-nl out))
+          ((fx= b 10)
+           (if prev-nl
+             (push-srt-text! s n (fx+ i 1) t out)
+             (push-srt-text! s n (fx+ i 1) t (strbuf-push-byte! out 10))))
+          (t
+           (push-srt-text! s n (fx+ i 1) nil (strbuf-push-byte! out b)))))))
 
   ;; Formats cue list as SubRip (.srt) text.
   (def- srt-loop ((cues (vec Cue)) (n i64) (i i64) (out !strbuf)) -> str
     (if (fx>= i n)
       (strbuf-to-str out)
       (let* ((c (vec-ref cues i))
+             (txt (cue-text c))
              ((o1 !strbuf) (if (fx> i 0) (strbuf-push-byte! out 10) out))
              ((o2 !strbuf) (strbuf-push-str! o1 (str (cue-idx c))))
              ((o3 !strbuf) (strbuf-push-byte! o2 10))
-             ((o4 !strbuf) (strbuf-push-str! o3 (format-ts-srt (cue-start-s c))))
+             ((o4 !strbuf) (push-ts-hms! o3 (cue-start-s c) 44))
              ((o5 !strbuf) (strbuf-push-str! o4 " --> "))
-             ((o6 !strbuf) (strbuf-push-str! o5 (format-ts-srt (cue-end-s c))))
+             ((o6 !strbuf) (push-ts-hms! o5 (cue-end-s c) 44))
              ((o7 !strbuf) (strbuf-push-byte! o6 10))
-             ((o8 !strbuf) (strbuf-push-str! o7 (cue-text c))))
+             ((o8 !strbuf) (push-srt-text! txt (len txt) 0 t o7)))
         (srt-loop cues n (fx+ i 1) (strbuf-push-byte! o8 10)))))
 
   ;; Exports cues as SubRip (.srt) subtitle string.
   (def cues-to-srt ((cues (vec Cue))) -> str
     (srt-loop cues (vec-len cues) 0 (strbuf-new 128)))
 
+  ;; Appends WebVTT cue payload collapsing blank lines ("\n\n" -> "\n") and escaping "-->" as "--&gt;".
+  (def- push-vtt-text! ((s str) (n i64) (i i64) (prev-nl bool) (out !strbuf)) -> !strbuf
+    (if (fx>= i n)
+      out
+      (let ((b (byte s i)))
+        (cond
+          ((fx= b 13) (push-vtt-text! s n (fx+ i 1) prev-nl out))
+          ((fx= b 10)
+           (if prev-nl
+             (push-vtt-text! s n (fx+ i 1) t out)
+             (push-vtt-text! s n (fx+ i 1) t (strbuf-push-byte! out 10))))
+          ((and (fx< (fx+ i 2) n)
+                (fx= b 45)
+                (fx= (byte s (fx+ i 1)) 45)
+                (fx= (byte s (fx+ i 2)) 62))
+           (push-vtt-text! s n (fx+ i 3) nil (strbuf-push-str! out "--&gt;")))
+          (t
+           (push-vtt-text! s n (fx+ i 1) nil (strbuf-push-byte! out b)))))))
+
   ;; Formats cue list as WebVTT (.vtt) text.
   (def- vtt-loop ((cues (vec Cue)) (n i64) (i i64) (out !strbuf)) -> str
     (if (fx>= i n)
       (strbuf-to-str out)
       (let* ((c (vec-ref cues i))
+             (txt (cue-text c))
              ((o1 !strbuf) (strbuf-push-byte! out 10))
-             ((o2 !strbuf) (strbuf-push-str! o1 (format-ts-vtt (cue-start-s c))))
+             ((o2 !strbuf) (push-ts-hms! o1 (cue-start-s c) 46))
              ((o3 !strbuf) (strbuf-push-str! o2 " --> "))
-             ((o4 !strbuf) (strbuf-push-str! o3 (format-ts-vtt (cue-end-s c))))
+             ((o4 !strbuf) (push-ts-hms! o3 (cue-end-s c) 46))
              ((o5 !strbuf) (strbuf-push-byte! o4 10))
-             ((o6 !strbuf) (strbuf-push-str! o5 (cue-text c))))
+             ((o6 !strbuf) (push-vtt-text! txt (len txt) 0 t o5)))
         (vtt-loop cues n (fx+ i 1) (strbuf-push-byte! o6 10)))))
 
   ;; Exports cues as WebVTT (.vtt) subtitle string with WEBVTT header.
@@ -227,7 +254,7 @@
     (if (fx>= i n)
       (strbuf-to-str out)
       (let* ((c (vec-ref cues i))
-             ((o1 !strbuf) (strbuf-push-str! out (format-ts-lrc (cue-start-s c))))
+             ((o1 !strbuf) (push-ts-lrc! out (cue-start-s c)))
              ((o2 !strbuf) (strbuf-push-str! o1 (cue-text c))))
         (lrc-loop cues n (fx+ i 1) (strbuf-push-byte! o2 10)))))
 
@@ -313,9 +340,9 @@
       ((fx>= i n) (vec tags (strbuf-to-str out)))
       ((and (fx< (fx+ i 1) n) (fx= (byte s i) 60) (fx= (byte s (fx+ i 1)) 124))
        (let ((end (find-tag-end s n (fx+ i 2))))
-         (if (fx> end 0)
-           (scan-tags-loop s n end (vec-push tags (sub s i end)) out)
-           (scan-tags-loop s n (fx+ i 1) tags (strbuf-push-byte! out (byte s i))))))
+         (if (fx= end -1)
+           (scan-tags-loop s n (fx+ i 1) tags (strbuf-push-byte! out (byte s i)))
+           (scan-tags-loop s n end (vec-push tags (sub s i end)) out))))
       (t
        (scan-tags-loop s n (fx+ i 1) tags (strbuf-push-byte! out (byte s i))))))
 

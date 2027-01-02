@@ -1,0 +1,65 @@
+;;; lib/cropdiff/guards.aln -- Bounds, DoS caps, IEEE-754 NaN/Inf guards & exact integer math
+;;; Zero-import pure leaf (--caps none --strict-types).
+
+(module cropdiff.guards
+  (export max-frame-side min-frame-side max-payload-bytes
+          valid-dims? valid-payload-bytes? valid-threshold-bps?
+          finite-f64? safe-f64-to-bps
+          abs-i64 min-i64 max-i64 clamp-bps isqrt-u8)
+
+  ;; ---- DoS & Bounds Guards ----
+
+  (def max-frame-side () -> i64 2048)
+  (def min-frame-side () -> i64 16)
+  (def max-payload-bytes () -> i64 8388608)
+
+  (def valid-dims? ((w i64) (h i64)) -> bool
+    (and (fx>= w 16) (fx<= w 2048) (fx>= h 16) (fx<= h 2048)))
+
+  (def valid-payload-bytes? ((bytes i64)) -> bool
+    (and (fx> bytes 0) (fx<= bytes 8388608)))
+
+  (def valid-threshold-bps? ((bps i64)) -> bool
+    (and (fx>= bps 0) (fx<= bps 10000)))
+
+  ;; Rejects IEEE-754 NaN, +Inf, and -Inf cleanly in pure arithmetic.
+  (def finite-f64? ((x f64)) -> bool
+    (and (f64= x x) (f64< x 1.0e308) (f64> x -1.0e308)))
+
+  ;; Converts normalized [0.0..1.0] f64 into [0..10000] bps; returns fallback on NaN/Inf/out-of-range.
+  (def safe-f64-to-bps ((x f64) (fallback i64)) -> i64
+    (if (and (finite-f64? x) (not (f64< x 0.0)) (not (f64> x 1.0)))
+      (f64->int (f64+ (f64* x 10000.0) 0.5))
+      fallback))
+
+  ;; ---- Integer Math Helpers ----
+
+  (def abs-i64 ((x i64)) -> i64
+    (if (fx< x 0) (fx- 0 x) x))
+
+  (def min-i64 ((a i64) (b i64)) -> i64
+    (if (fx< a b) a b))
+
+  (def max-i64 ((a i64) (b i64)) -> i64
+    (if (fx> a b) a b))
+
+  (def clamp-bps ((v i64)) -> i64
+    (cond
+      ((fx< v 0) 0)
+      ((fx> v 10000) 10000)
+      (t v)))
+
+  ;; Exact floor integer square root for variance in [0..65025], returning [0..255].
+  (def- isqrt-loop ((n i64) (lo i64) (hi i64) (ans i64)) -> i64
+    (if (fx> lo hi)
+      ans
+      (let* ((mid (fx/ (fx+ lo hi) 2))
+             (sq (fx* mid mid)))
+        (if (fx<= sq n)
+          (isqrt-loop n (fx+ mid 1) hi mid)
+          (isqrt-loop n lo (fx- mid 1) ans)))))
+
+  (def isqrt-u8 ((n i64)) -> i64
+    (if (fx<= n 0)
+      0
+      (isqrt-loop n 1 255 0))))

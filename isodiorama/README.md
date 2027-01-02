@@ -1,6 +1,6 @@
 # alien-isodiorama
 
-Isometric 3D dollhouse camera, 2-wall front-cutaway culling, 3-mood lighting presets, and ray-AABB hotspot picking in pure [Alien](https://github.com/alienlang/alien). No I/O, no capabilities (`--caps none --strict-types`), depending only on Alien stdlib `ml.math_pure`.
+Isometric 3D dollhouse camera, 2-wall front-cutaway culling, 3-mood lighting presets, and ray-AABB hotspot picking in pure [Alien](https://github.com/alienlang/alien). No I/O, no capabilities (`--caps none --strict-types`), composed from 3 zero-import pure sub-leaves (`isodiorama.vec3`, `isodiorama.lighting`, `isodiorama.picking`) plus Alien stdlib `ml.math_pure` for camera trigonometry.
 
 ```lisp
 (import isodiorama :as iso)
@@ -25,6 +25,7 @@ alien-run --lib-dir alien-libs/isodiorama/lib --lib-dir ~/.alien/lib your_progra
 
 ```bash
 make test
+make mutation PIT=/path/to/alien-pit
 ```
 
 ## License

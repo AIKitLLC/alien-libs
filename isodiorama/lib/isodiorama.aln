@@ -1,10 +1,9 @@
-;;; alien/iso_diorama.aln -- Pure-Alien (--caps none) Isometric Dollhouse Diorama Leaf Library
-;;; Exports:
-;;;   1. NaN/Inf-safe scalar & f64->i64 conversion guards
-;;;   2. Isometric orthographic camera basis, parallel ray generation & world->px projection
-;;;   3. Open-front 2-wall dollhouse cutaway culling (rotates cleanly across 360 deg)
-;;;   4. 3-mood lighting palette & ambient/emissive curves (day=0.0, sunset=0.5, night=1.0)
-;;;   5. Deterministic ray-AABB hotspot hit-testing & pixel coordinate bounds validation
+;;; lib/isodiorama.aln -- Pure-Alien (--caps none) Isometric Dollhouse Diorama Library Facade
+;;; Composed from 3 zero-import pure leaves + Alien stdlib `ml.math_pure`:
+;;;   - isodiorama.vec3     : Zero-import NaN/Inf-safe scalar & V3 vector primitives
+;;;   - isodiorama.lighting : Zero-import 2-wall dollhouse cutaway culling & 3-mood lighting
+;;;   - isodiorama.picking  : Zero-import zero-alloc ray-AABB hotspot hit-testing & pixel bounds
+;;;   - isodiorama          : Isometric orthographic camera basis, parallel rays & world->px projection
 
 (module isodiorama
   (export V3
@@ -48,6 +47,9 @@
           ray-aabb-t
           pick-hotspot-aabb)
 
+  (import isodiorama.vec3 :as v)
+  (import isodiorama.lighting :as lt)
+  (import isodiorama.picking :as pk)
   (import ml.math_pure :as mp)
 
   ;; -------------------- Types --------------------
@@ -57,77 +59,45 @@
   (type MoodPalette (tuple V3 V3 V3 V3))
   (type HotspotSpec (tuple i64 V3 V3))
 
-  ;; -------------------- Safe Scalar & Vector Math --------------------
-  (def fabs ((x f64)) -> f64
-    (if (f64< x 0.0) (f64- 0.0 x) x))
+  ;; -------------------- Private Unboxed Helpers for Camera Hot Path --------------------
+  (def- fin-u? ((x f64)) -> bool
+    (and (f64= x x) (f64< x 1000000000.0) (f64> x -1000000000.0)))
 
-  (def fmin ((a f64) (b f64)) -> f64
-    (if (f64< a b) a b))
+  (def- safe-u ((x f64) (fb f64)) -> f64
+    (if (fin-u? x) x fb))
 
-  (def fmax ((a f64) (b f64)) -> f64
-    (if (f64> a b) a b))
-
-  (def f64le ((a f64) (b f64)) -> bool
-    (or (f64< a b) (f64= a b)))
-
-  (def f64ge ((a f64) (b f64)) -> bool
-    (or (f64> a b) (f64= a b)))
-
-  (def is-finite-f64 ((x f64)) -> bool
-    (and (f64= x x) (f64le (fabs x) 1000000000.0)))
-
-  (def safe-f64 ((x f64) (fallback f64)) -> f64
-    (if (is-finite-f64 x) x fallback))
-
-  (def safe-clamp ((x f64) (lo f64) (hi f64)) -> f64
-    (if (is-finite-f64 x)
-      (fmin hi (fmax lo x))
+  (def- clamp-u ((x f64) (lo f64) (hi f64)) -> f64
+    (if (fin-u? x)
+      (let ((m (if (f64> lo x) lo x)))
+        (if (f64< hi m) hi m))
       lo))
 
-  (def safe-f64->i64 ((x f64) (lo i64) (hi i64)) -> i64
-    (if (not (is-finite-f64 x))
-      lo
-      (let* ((cx (fmin (f64 hi) (fmax (f64 lo) x)))
-             (iv (f64->int cx)))
-        (if (fixnump iv) (fx+ iv 0) lo))))
+  (def- vnorm-xy ((x f64) (y f64)) -> V3
+    (let ((inv (f64/ 1.0 (f64sqrt (f64+ (f64* x x) (f64* y y))))))
+      (vec (f64* x inv) (f64* y inv) 0.0)))
 
-  (def lerp ((a f64) (b f64) (t0 f64)) -> f64
-    (f64+ a (f64* (f64- b a) t0)))
-
-  (def v3 ((x f64) (y f64) (z f64)) -> V3
-    (vec x y z))
-
-  (def vx ((a V3)) -> f64 (at a 0))
-  (def vy ((a V3)) -> f64 (at a 1))
-  (def vz ((a V3)) -> f64 (at a 2))
-
-  (def vadd ((a V3) (b V3)) -> V3
-    (v3 (f64+ (vx a) (vx b)) (f64+ (vy a) (vy b)) (f64+ (vz a) (vz b))))
-
-  (def vsub ((a V3) (b V3)) -> V3
-    (v3 (f64- (vx a) (vx b)) (f64- (vy a) (vy b)) (f64- (vz a) (vz b))))
-
-  (def vmul ((a V3) (s f64)) -> V3
-    (v3 (f64* (vx a) s) (f64* (vy a) s) (f64* (vz a) s)))
-
-  (def vdot ((a V3) (b V3)) -> f64
-    (f64+ (f64* (vx a) (vx b)) (f64+ (f64* (vy a) (vy b)) (f64* (vz a) (vz b)))))
-
-  (def vcross ((a V3) (b V3)) -> V3
-    (v3 (f64- (f64* (vy a) (vz b)) (f64* (vz a) (vy b)))
-        (f64- (f64* (vz a) (vx b)) (f64* (vx a) (vz b)))
-        (f64- (f64* (vx a) (vy b)) (f64* (vy a) (vx b)))))
-
-  (def vnorm ((a V3)) -> V3
-    (let ((l (f64sqrt (vdot a a))))
-      (if (f64> l 0.000001)
-        (vmul a (f64/ 1.0 l))
-        (v3 0.0 0.0 1.0))))
-
-  (def lerp-v3 ((a V3) (b V3) (t0 f64)) -> V3
-    (v3 (lerp (vx a) (vx b) t0)
-        (lerp (vy a) (vy b) t0)
-        (lerp (vz a) (vz b) t0)))
+  ;; -------------------- Re-exported Scalar & Vector Math --------------------
+  (def fabs ((x f64)) -> f64 (v/fabs x))
+  (def fmin ((a f64) (b f64)) -> f64 (v/fmin a b))
+  (def fmax ((a f64) (b f64)) -> f64 (v/fmax a b))
+  (def f64le ((a f64) (b f64)) -> bool (v/f64le a b))
+  (def f64ge ((a f64) (b f64)) -> bool (v/f64ge a b))
+  (def is-finite-f64 ((x f64)) -> bool (v/is-finite-f64 x))
+  (def safe-f64 ((x f64) (fallback f64)) -> f64 (v/safe-f64 x fallback))
+  (def safe-clamp ((x f64) (lo f64) (hi f64)) -> f64 (v/safe-clamp x lo hi))
+  (def safe-f64->i64 ((x f64) (lo i64) (hi i64)) -> i64 (v/safe-f64->i64 x lo hi))
+  (def lerp ((a f64) (b f64) (t0 f64)) -> f64 (v/lerp a b t0))
+  (def v3 ((x f64) (y f64) (z f64)) -> V3 (v/v3 x y z))
+  (def vx ((a V3)) -> f64 (v/vx a))
+  (def vy ((a V3)) -> f64 (v/vy a))
+  (def vz ((a V3)) -> f64 (v/vz a))
+  (def vadd ((a V3) (b V3)) -> V3 (v/vadd a b))
+  (def vsub ((a V3) (b V3)) -> V3 (v/vsub a b))
+  (def vmul ((a V3) (s f64)) -> V3 (v/vmul a s))
+  (def vdot ((a V3) (b V3)) -> f64 (v/vdot a b))
+  (def vcross ((a V3) (b V3)) -> V3 (v/vcross a b))
+  (def vnorm ((a V3)) -> V3 (v/vnorm a))
+  (def lerp-v3 ((a V3) (b V3) (t0 f64)) -> V3 (v/lerp-v3 a b t0))
 
   ;; -------------------- Isometric Orthographic Camera --------------------
   ;; Classic isometric angles: yaw = 45 deg (pi/4), pitch = 35.26439 deg (atan(1/sqrt(2)))
@@ -135,22 +105,27 @@
   (def iso-default-pitch () -> f64 0.6154797086703874)
 
   ;; Builds orthonormal isometric basis (ro, fwd, rgt, upv) looking at `look`.
-  ;; At yaw=45 deg, pitch=35.264 deg, camera sits in (-X, -Y, +Z) octant looking toward (+X, +Y, -Z).
+  ;; Computes exact analytical trig vectors directly with zero intermediate V3 allocations.
   (def build-iso-basis ((look V3) (yaw f64) (pitch f64) (dist f64)) -> IsoBasis
-    (let* ((syaw (safe-f64 yaw 0.7853981633974483))
-           (spitch (safe-clamp pitch 0.15 1.35))
-           (sdist (safe-clamp dist 1.5 40.0))
+    (let* ((syaw (safe-u yaw 0.7853981633974483))
+           (spitch (clamp-u pitch 0.15 1.35))
+           (sdist (clamp-u dist 1.5 40.0))
            (cy (mp/cos syaw))
            (sy (mp/sin syaw))
            (cp (mp/cos spitch))
            (sp (mp/sin spitch))
-           (ox (f64* (f64* sdist cp) (f64- 0.0 sy)))
-           (oy (f64* (f64* sdist cp) (f64- 0.0 cy)))
-           (oz (f64* sdist sp))
-           (ro (vadd look (v3 ox oy oz)))
-           (fwd (vnorm (vsub look ro)))
-           (rgt (vnorm (vcross fwd (v3 0.0 0.0 1.0))))
-           (upv (vcross rgt fwd)))
+           (fx (f64* cp sy))
+           (fy (f64* cp cy))
+           (fz (f64- 0.0 sp))
+           (ro (vec (f64- (at look 0) (f64* sdist fx))
+                    (f64- (at look 1) (f64* sdist fy))
+                    (f64+ (at look 2) (f64* sdist sp))))
+           (fwd (vec fx fy fz))
+           (rgt (vnorm-xy fy (f64- 0.0 fx)))
+           (rx (at rgt 0)) (ry (at rgt 1))
+           (upv (vec (f64* ry fz)
+                     (f64- 0.0 (f64* rx fz))
+                     (f64- (f64* rx fy) (f64* ry fx)))))
       (vec ro fwd rgt upv)))
 
   ;; Parallel orthographic ray for pixel (px, py) in [0..w-1] x [0..h-1].
@@ -158,16 +133,21 @@
                      (ro V3) (fwd V3) (rgt V3) (upv V3) (ortho-scale f64)) -> Ray
     (let* ((sw (if (fx> w 0) w 1))
            (sh (if (fx> h 0) h 1))
-           (spx (safe-f64 px 0.0))
-           (spy (safe-f64 py 0.0))
-           (sz (safe-clamp zoom 0.35 4.0))
-           (os (safe-clamp ortho-scale 0.5 20.0))
-           (nx (f64- (f64* (f64/ (f64+ spx 0.5) (f64 sw)) 2.0) 1.0))
-           (ny (f64- 1.0 (f64* (f64/ (f64+ spy 0.5) (f64 sh)) 2.0)))
-           (asp (f64/ (f64 sw) (f64 sh)))
+           (fsw (f64 sw))
+           (fsh (f64 sh))
+           (spx (safe-u px 0.0))
+           (spy (safe-u py 0.0))
+           (sz (clamp-u zoom 0.35 4.0))
+           (os (clamp-u ortho-scale 0.5 20.0))
+           (nx (f64- (f64* (f64/ (f64+ spx 0.5) fsw) 2.0) 1.0))
+           (ny (f64- 1.0 (f64* (f64/ (f64+ spy 0.5) fsh) 2.0)))
            (half-h (f64/ os sz))
-           (half-w (f64* half-h asp))
-           (orig (vadd ro (vadd (vmul rgt (f64* nx half-w)) (vmul upv (f64* ny half-h))))))
+           (half-w (f64* half-h (f64/ fsw fsh)))
+           (ux (f64* nx half-w))
+           (uy (f64* ny half-h))
+           (orig (vec (f64+ (at ro 0) (f64+ (f64* (at rgt 0) ux) (f64* (at upv 0) uy)))
+                      (f64+ (at ro 1) (f64+ (f64* (at rgt 1) ux) (f64* (at upv 1) uy)))
+                      (f64+ (at ro 2) (f64+ (f64* (at rgt 2) ux) (f64* (at upv 2) uy))))))
       (vec orig fwd)))
 
   ;; Exact inverse of make-iso-ray: projects a 3D world point to (px, py) pixel coordinates.
@@ -175,139 +155,28 @@
                                 (ro V3) (rgt V3) (upv V3) (ortho-scale f64)) -> (tuple f64 f64)
     (let* ((sw (if (fx> w 0) w 1))
            (sh (if (fx> h 0) h 1))
-           (sz (safe-clamp zoom 0.35 4.0))
-           (os (safe-clamp ortho-scale 0.5 20.0))
-           (asp (f64/ (f64 sw) (f64 sh)))
+           (fsw (f64 sw))
+           (fsh (f64 sh))
+           (sz (clamp-u zoom 0.35 4.0))
+           (os (clamp-u ortho-scale 0.5 20.0))
            (half-h (f64/ os sz))
-           (half-w (f64* half-h asp))
-           (rel (vsub p ro))
-           (nx (f64/ (vdot rel rgt) half-w))
-           (ny (f64/ (vdot rel upv) half-h))
-           (px (f64- (f64* (f64* (f64+ nx 1.0) 0.5) (f64 sw)) 0.5))
-           (py (f64- (f64* (f64* (f64- 1.0 ny) 0.5) (f64 sh)) 0.5)))
+           (half-w (f64* half-h (f64/ fsw fsh)))
+           (rx (f64- (at p 0) (at ro 0)))
+           (ry (f64- (at p 1) (at ro 1)))
+           (rz (f64- (at p 2) (at ro 2)))
+           (nx (f64/ (f64+ (f64* rx (at rgt 0)) (f64+ (f64* ry (at rgt 1)) (f64* rz (at rgt 2)))) half-w))
+           (ny (f64/ (f64+ (f64* rx (at upv 0)) (f64+ (f64* ry (at upv 1)) (f64* rz (at upv 2)))) half-h))
+           (px (f64- (f64* (f64* (f64+ nx 1.0) 0.5) fsw) 0.5))
+           (py (f64- (f64* (f64* (f64- 1.0 ny) 0.5) fsh) 0.5)))
       (vec px py)))
 
-  ;; -------------------- Open-Front 2-Wall Dollhouse Culling --------------------
-  ;; Wall IDs: 0 = not a cutaway wall (always visible),
-  ;;           1 = -X wall (culled when fwd.x >= 0),
-  ;;           2 = +X wall (culled when fwd.x < 0),
-  ;;           3 = -Y wall (culled when fwd.y >= 0),
-  ;;           4 = +Y wall (culled when fwd.y < 0).
-  (def dollhouse-wall-visible ((wall-id i64) (fwd V3)) -> bool
-    (cond
-      ((fx= wall-id 1) (f64< (vx fwd) 0.0))
-      ((fx= wall-id 2) (f64ge (vx fwd) 0.0))
-      ((fx= wall-id 3) (f64< (vy fwd) 0.0))
-      ((fx= wall-id 4) (f64ge (vy fwd) 0.0))
-      (t t)))
-
-  ;; Returns the active (sx, sy) back-wall signs (+1 or -1) for any camera forward vector.
-  (def dollhouse-back-wall-signs ((fwd V3)) -> (tuple i64 i64)
-    (vec (if (f64ge (vx fwd) 0.0) 1 -1)
-         (if (f64ge (vy fwd) 0.0) 1 -1)))
-
-  ;; -------------------- 3-Mood Lighting (Day=0.0 / Sunset=0.5 / Night=1.0) --------------------
-  ;; Preset selector: 0=day (0.0), 1=sunset (0.5), 2=night (1.0), other=-1.0 (scene default).
-  (def mood-preset-t ((mood-id i64)) -> f64
-    (cond
-      ((fx= mood-id 0) 0.0)
-      ((fx= mood-id 1) 0.5)
-      ((fx= mood-id 2) 1.0)
-      (t -1.0)))
-
-  ;; Returns (sky-top, sky-horizon, light-dir, light-tint) for theme-t in [0.0, 1.0].
-  ;; Day (0.0): crisp study daylight (#CBDCEB -> #F3F3F7)
-  ;; Sunset (0.5): dusk violet sky (#3B1D38) + warm amber glow (#F59E0B)
-  ;; Night (1.0): deep indigo-black (#0D0C17) + cool moonlight so emissive lamps pop
-  (def mood-palette ((theme-t f64)) -> MoodPalette
-    (let* ((tt (safe-clamp theme-t 0.0 1.0))
-           (day-top (v3 0.80 0.87 0.94))
-           (day-hor (v3 0.95 0.95 0.97))
-           (day-dir (vnorm (v3 -0.45 -0.70 0.68)))
-           (day-tint (v3 1.00 0.99 0.96))
-           (sun-top (v3 0.23 0.11 0.22))
-           (sun-hor (v3 0.96 0.62 0.04))
-           (sun-dir (vnorm (v3 -0.78 -0.42 0.36)))
-           (sun-tint (v3 1.06 0.82 0.56))
-           (ngt-top (v3 0.05 0.05 0.09))
-           (ngt-hor (v3 0.08 0.08 0.15))
-           (ngt-dir (vnorm (v3 0.35 -0.55 0.76)))
-           (ngt-tint (v3 0.58 0.66 0.92)))
-      (if (f64le tt 0.5)
-        (let ((u (f64* tt 2.0)))
-          (vec (lerp-v3 day-top sun-top u)
-               (lerp-v3 day-hor sun-hor u)
-               (vnorm (lerp-v3 day-dir sun-dir u))
-               (lerp-v3 day-tint sun-tint u)))
-        (let ((u (f64* (f64- tt 0.5) 2.0)))
-          (vec (lerp-v3 sun-top ngt-top u)
-               (lerp-v3 sun-hor ngt-hor u)
-               (vnorm (lerp-v3 sun-dir ngt-dir u))
-               (lerp-v3 sun-tint ngt-tint u))))))
-
-  (def mood-ambient ((theme-t f64)) -> f64
-    (let ((tt (safe-clamp theme-t 0.0 1.0)))
-      (if (f64le tt 0.5)
-        (lerp 0.30 0.22 (f64* tt 2.0))
-        (lerp 0.22 0.12 (f64* (f64- tt 0.5) 2.0)))))
-
-  (def mood-emissive-boost ((theme-t f64)) -> f64
-    (let ((tt (safe-clamp theme-t 0.0 1.0)))
-      (if (f64le tt 0.5)
-        (lerp 0.16 0.26 (f64* tt 2.0))
-        (lerp 0.26 0.48 (f64* (f64- tt 0.5) 2.0)))))
-
-  ;; -------------------- Deterministic Hotspot Hit-Testing --------------------
-  (def validate-pixel-coord ((px i64) (py i64) (w i64) (h i64)) -> bool
-    (and (fx> w 0)
-         (fx> h 0)
-         (fx<= w 640)
-         (fx<= h 480)
-         (fx>= px 0)
-         (fx< px w)
-         (fx>= py 0)
-         (fx< py h)))
-
-  (def- slab-interval ((o f64) (d f64) (lo f64) (hi f64)) -> (tuple bool f64 f64)
-    (if (f64< (fabs d) 0.000001)
-      (if (and (f64ge o lo) (f64le o hi))
-        (vec t -1000000.0 1000000.0)
-        (vec nil 1.0 -1.0))
-      (let* ((t1 (f64/ (f64- lo o) d))
-             (t2 (f64/ (f64- hi o) d)))
-        (vec t (fmin t1 t2) (fmax t1 t2)))))
-
-  ;; Ray-AABB intersection returning nearest hit distance t >= 0.0, or -1.0 on miss / invalid inputs.
-  (def ray-aabb-t ((ro V3) (rd V3) (center V3) (half V3)) -> f64
-    (if (or (not (is-finite-f64 (vx ro))) (not (is-finite-f64 (vy ro))) (not (is-finite-f64 (vz ro)))
-            (not (is-finite-f64 (vx rd))) (not (is-finite-f64 (vy rd))) (not (is-finite-f64 (vz rd)))
-            (f64le (vx half) 0.0) (f64le (vy half) 0.0) (f64le (vz half) 0.0))
-      -1.0
-      (let* ((sx (slab-interval (vx ro) (vx rd) (f64- (vx center) (vx half)) (f64+ (vx center) (vx half))))
-             (sy (slab-interval (vy ro) (vy rd) (f64- (vy center) (vy half)) (f64+ (vy center) (vy half))))
-             (sz (slab-interval (vz ro) (vz rd) (f64- (vz center) (vz half)) (f64+ (vz center) (vz half)))))
-        (if (or (not (at sx 0)) (not (at sy 0)) (not (at sz 0)))
-          -1.0
-          (let* ((tmin (fmax (at sx 1) (fmax (at sy 1) (at sz 1))))
-                 (tmax (fmin (at sx 2) (fmin (at sy 2) (at sz 2)))))
-            (cond
-              ((or (f64> tmin tmax) (f64< tmax 0.0)) -1.0)
-              ((f64ge tmin 0.0) tmin)
-              (t tmax)))))))
-
-  (def- pick-hotspot-loop ((ro V3) (rd V3) (items (list HotspotSpec)) (best-t f64) (best-id i64)) -> i64
-    (if (null items)
-      best-id
-      (let* ((item (car items))
-             (pid (at item 0))
-             (ht (ray-aabb-t ro rd (at item 1) (at item 2))))
-        (if (and (f64ge ht 0.0)
-                 (or (fx< best-id 0)
-                     (f64< ht (f64- best-t 0.0001))
-                     (and (f64le (fabs (f64- ht best-t)) 0.0001) (fx< pid best-id))))
-          (pick-hotspot-loop ro rd (cdr items) ht pid)
-          (pick-hotspot-loop ro rd (cdr items) best-t best-id)))))
-
-  ;; Deterministic nearest hotspot AABB pick: returns partId (0..30) or -1 on miss.
-  (def pick-hotspot-aabb ((ro V3) (rd V3) (items (list HotspotSpec))) -> i64
-    (pick-hotspot-loop ro rd items 1000000.0 -1)))
+  ;; -------------------- Re-exported Lighting & Picking --------------------
+  (def dollhouse-wall-visible ((wall-id i64) (fwd V3)) -> bool (lt/dollhouse-wall-visible wall-id fwd))
+  (def dollhouse-back-wall-signs ((fwd V3)) -> (tuple i64 i64) (lt/dollhouse-back-wall-signs fwd))
+  (def mood-preset-t ((mood-id i64)) -> f64 (lt/mood-preset-t mood-id))
+  (def mood-palette ((theme-t f64)) -> MoodPalette (lt/mood-palette theme-t))
+  (def mood-ambient ((theme-t f64)) -> f64 (lt/mood-ambient theme-t))
+  (def mood-emissive-boost ((theme-t f64)) -> f64 (lt/mood-emissive-boost theme-t))
+  (def validate-pixel-coord ((px i64) (py i64) (w i64) (h i64)) -> bool (pk/validate-pixel-coord px py w h))
+  (def ray-aabb-t ((ro V3) (rd V3) (center V3) (half V3)) -> f64 (pk/ray-aabb-t ro rd center half))
+  (def pick-hotspot-aabb ((ro V3) (rd V3) (items (list HotspotSpec))) -> i64 (pk/pick-hotspot-aabb ro rd items)))

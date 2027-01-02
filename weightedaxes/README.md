@@ -1,8 +1,8 @@
 # alien-weightedaxes
 
-Deterministic 30-axis (5 strategic levels × 6 axes) multi-level weighted benchmark scorer and Core Principles v1.0 (`AIKitLLC/lumilink-be#8033`) ICE priority kernel in pure [Alien](https://github.com/alienlang/alien).
+Deterministic 30-axis (5 strategic levels × 6 axes) multi-level weighted benchmark scorer and Core Principles v1.0 ICE priority kernel in pure [Alien](https://github.com/alienlang/alien).
 
-No I/O, no imports, no capabilities (`--caps none --strict-types`).
+No I/O, no capabilities (`--caps none --strict-types`), composed from 2 zero-import pure sub-leaves (`weightedaxes.weights`, `weightedaxes.ranking`).
 
 ```lisp
 (import weightedaxes :as wa)
@@ -26,6 +26,7 @@ alien-run --lib-dir alien-libs/weightedaxes/lib your_program.aln
 
 ```bash
 make test
+make mutation PIT=/path/to/alien-pit
 ```
 
 ## License

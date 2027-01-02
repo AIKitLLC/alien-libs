@@ -144,6 +144,20 @@
       "manifest_sha256": "63e9bc2e3e4ecd45e9c5f3919897c4664dc8d12be85336e6c12dae52e8a19f3e"
     },
     {
+      "folder": "goap",
+      "name": "alien-goap",
+      "version": "0.1.0",
+      "alien_abi_min": "0.1.1",
+      "alien_abi_max": "0.2.0",
+      "caps": "none",
+      "pit_gated": true,
+      "alien_pit_bps": 10000,
+      "unviable": 0,
+      "source_repo": "AIKitLLC/alien-libs",
+      "summary": "Bounded u64-bitset Goal-Oriented Action Planning (GOAP) A* planner with depth-aware pruning",
+      "manifest_sha256": "d44925c350a22143ea116d3f6dfb2727a34238dc1fd9ab620dafd15823266ae3"
+    },
+    {
       "folder": "hybridbridge",
       "name": "alien-hybridbridge",
       "version": "0.1.0",

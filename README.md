@@ -14,6 +14,7 @@ own.
 | [`fixedarena/`](fixedarena/) | `alien-fixedarena` | Zero-allocation bounded generation-tagged slab/arena & ring allocator with UAF/double-free rejection |
 | [`flowmatch/`](flowmatch/) | `alien-flowmatch` | Flow-matching schedule for few-step image models |
 | [`gaussian/`](gaussian/) | `alien-gaussian` | Repeatable Box-Muller Gaussian noise from a seed (`xoshiro128++`) |
+| [`goap/`](goap/) | `alien-goap` | Bounded u64-bitset Goal-Oriented Action Planning (GOAP) A* planner |
 | [`hybridbridge/`](hybridbridge/) | `alien-hybridbridge` | Fail-closed external-asset SHA-256, MIME-magic, SSRF & leak verifier |
 | [`isodiorama/`](isodiorama/) | `alien-isodiorama` | Isometric 3D dollhouse camera, 2-wall cutaway culling, 3-mood lighting, and ray-AABB picking |
 | [`membudget/`](membudget/) | `alien-membudget` | Will a model fit in memory, and how fast can it run at best |

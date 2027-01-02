@@ -1,0 +1,333 @@
+;;; tests/pth_test.aln -- The .pth reader on files made here byte by byte, in memory: no files are read or written.
+(import pth :as pth)
+
+(def- contains? ((s str) (part str)) -> bool (fx>= (string-find s part 0) 0))
+(def- check ((what str) (ok bool) (got str)) -> i64 !io
+  (let ((_ (print (cat (if ok "PASS " "FAIL ") what "  " got)))) (if ok 0 1)))
+
+;; ---- bytes ----
+(def- le ((n i64) (k i64)) -> str (if (fx<= k 0) "" (cat (bytes-byte (mod n 256)) (le (fx/ n 256) (fx- k 1)))))
+(def- f32le ((xs (list f64))) -> str (if (null xs) "" (cat (le (f64->f32-bits (car xs)) 4) (f32le (cdr xs)))))
+
+;; ---- pickle, as torch.save writes a dict of tensors ----
+(def- op ((c i64)) -> str (bytes-byte c))
+(def- uni ((s str)) -> str (cat (op 88) (le (len s) 4) s))
+(def- int1 ((n i64)) -> str (cat (op 74) (le (if (fx< n 0) (fx+ n 4294967296) n) 4)))
+(def- glob ((m str) (n str)) -> str (cat (op 99) m (bytes-byte 10) n (bytes-byte 10)))
+(def- tup ((xs (list i64))) -> str (cat (op 40) (ints xs) (op 116)))
+(def- ints ((xs (list i64))) -> str (if (null xs) "" (cat (int1 (car xs)) (ints (cdr xs)))))
+;; One tensor: storage key, offset, sizes and strides, with the storage class given.
+;; tag is the pickled first item of the persistent id, "storage" in every file torch writes.
+(def- tensor ((store str) (key str) (off i64) (size (list i64)) (stride (list i64))) -> str (tensor-tag (uni "storage") store key off size stride))
+(def- tensor-tag ((tag str) (store str) (key str) (off i64) (size (list i64)) (stride (list i64))) -> str
+  (cat (glob "torch._utils" "_rebuild_tensor_v2") (op 40)
+       (op 40) tag (glob "torch" store) (uni key) (uni "cpu") (int1 5) (op 116) (op 81)
+       (int1 off) (tup size) (tup stride) (op 137) (glob "collections" "OrderedDict") (op 41) (op 82) (op 116) (op 82)))
+(def- dict ((items str)) -> str (cat (op 125) (op 40) items (op 117)))
+(def- pkl ((body str)) -> str (cat (op 128) (op 2) body (op 46)))
+
+;; ---- zip, stored ----
+;; A zip entry; lx is the local header's extra field, cx and cc the directory entry's extra field and comment.
+(struct Ent (name str) (data str) (method i64) (lx str) (cx str) (cc str))
+(def- local-hdr ((e Ent)) -> str
+  (cat (le 67324752 4) (le 20 2) (le 0 2) (le (Ent-method e) 2) (le 0 4) (le 0 4) (le (len (Ent-data e)) 4) (le (len (Ent-data e)) 4)
+       (le (len (Ent-name e)) 2) (le (len (Ent-lx e)) 2) (Ent-name e) (Ent-lx e) (Ent-data e)))
+(def- cd-hdr ((e Ent) (off i64)) -> str
+  (cat (le 33639248 4) (le 20 2) (le 20 2) (le 0 2) (le (Ent-method e) 2) (le 0 4) (le 0 4) (le (len (Ent-data e)) 4)
+       (le (len (Ent-data e)) 4) (le (len (Ent-name e)) 2) (le (len (Ent-cx e)) 2) (le (len (Ent-cc e)) 2) (le 0 2) (le 0 2) (le 0 4) (le off 4)
+       (Ent-name e) (Ent-cx e) (Ent-cc e)))
+(def- locals ((es (list Ent))) -> str (if (null es) "" (cat (local-hdr (car es)) (locals (cdr es)))))
+(def- cds ((es (list Ent)) (off i64)) -> str
+  (if (null es) "" (cat (cd-hdr (car es) off) (cds (cdr es) (fx+ off (len (local-hdr (car es))))))))
+(def- zip ((es (list Ent))) -> str
+  (let* ((l (locals es)) (c (cds es 0)))
+    (cat l c (le 101010256 4) (le 0 2) (le 0 2) (le (len es) 2) (le (len es) 2) (le (len c) 4) (le (len l) 4) (le 0 2))))
+(def- stored ((n str) (d str)) -> Ent (make-Ent n d 0 "" "" ""))
+;; A .pth with data.pkl and one storage "0" of 1, 2, 3, 4, 5.
+(def- pth-with ((p str)) -> str (zip (list (stored "archive/data.pkl" (pkl p)) (stored "archive/data/0" (f32le (list 1.0 2.0 3.0 4.0 5.0))))))
+(def- one ((t str)) -> str (pth-with (dict (cat (uni "a.weight") t))))
+(def- good () -> str (tensor "FloatStorage" "0" 1 (list 2 2) (list 2 1)))
+
+;; The bytes of a file; n says which case it is.
+(def- write-fix ((n str) (b str)) -> str b)
+(def- load ((b str) (key str)) -> (list pth/PthTensor) (pth/pth-parse b key (pth/pth-cap)))
+(def- load-err ((p str)) -> str !try
+  (let ((r (xa-try (lambda () -> i64 (len (load p "params_ema")))))) (if (eq (at r 0) 'ok) "" (str (at r 1)))))
+(def- refused ((what str) (n str) (b str) (msg str)) -> i64 (!io !try)
+  (let ((e (load-err (write-fix n b)))) (check (cat "pth: " what) (contains? e msg) e)))
+(def- vals ((v f32-vec) (i i64)) -> (list f64) (if (fx>= i (f32-vec-len v)) nil (cons (f32-vec-ref v i) (vals v (fx+ i 1)))))
+
+(def- pth-good () -> i64 (!io)
+  (let* ((ts (load (write-fix "good" (one (good))) "params_ema"))
+         (wrapped (load (write-fix "ema" (pth-with (dict (cat (uni "params_ema") (dict (cat (uni "a.weight") (good)))))))
+                                "params_ema"))
+         (a (pth/pth-find ts "a.weight")) (b (pth/pth-find wrapped "a.weight")))
+    (fx+ (check "pth: a 2 x 2 tensor at offset 1 of its storage" (and (fx= (len ts) 1) (equal (pth/PthTensor-shape a) (list 2 2))
+                                                                      (equal (vals (pth/PthTensor-data a) 0) (list 2.0 3.0 4.0 5.0)))
+                (format-sexp (vals (pth/PthTensor-data a) 0)))
+         (check "pth: the dict under params_ema is the one read" (and (fx= (len wrapped) 1) (equal (vals (pth/PthTensor-data b) 0) (list 2.0 3.0 4.0 5.0)))
+                (str (len wrapped))))))
+(def- pth-bad () -> i64 (!io !try)
+  (let* ((a (refused "a global that is not allowed (os.system)" "os" (pth-with (dict (cat (uni "a.weight") (glob "os" "system") (op 41) (op 82)))) "refused global"))
+         (b (refused "a half-precision storage" "half" (one (tensor "HalfStorage" "0" 0 (list 2) (list 1))) "refused global torch HalfStorage"))
+         (c (refused "a tensor that is not contiguous" "stride" (one (tensor "FloatStorage" "0" 0 (list 2 2) (list 1 2))) "not contiguous"))
+         (d (refused "a tensor past the end of its storage" "past" (one (tensor "FloatStorage" "0" 2 (list 2 2) (list 2 1))) "runs past"))
+         (e (refused "a negative offset" "neg" (one (tensor "FloatStorage" "0" -1 (list 2) (list 1))) "negative tensor offset"))
+         (f (refused "a storage that is not in the zip" "nokey" (one (tensor "FloatStorage" "9" 0 (list 2) (list 1))) "storage missing"))
+         (g (refused "an opcode it does not know (STACK_GLOBAL)" "opcode" (pth-with (cat (op 147) (dict ""))) "refused pickle opcode"))
+         (h (refused "a compressed zip entry" "deflate"
+                     (zip (list (make-Ent "archive/data.pkl" (pkl (dict "")) 8 "" "" ""))) "compressed zip entry"))
+         (i (refused "a zip without data.pkl" "nopkl" (zip (list (stored "archive/data/0" (f32le (list 1.0))))) "no data.pkl"))
+         (j (refused "a file too short for a zip" "short" "PK" "inside the zip end record"))
+         (k (refused "a file that is not a zip" "notzip" "this is not a zip file at all, it is text." "not a zip"))
+         (l (refused "a pickle that is not a dict" "list" (pth-with (int1 7)) "not a dict"))
+         (m (refused "a pickle cut before STOP" "cut" (zip (list (stored "archive/data.pkl" (cat (op 128) (op 2) (op 125))))) "ends inside"))
+         (n (refused "a pickle cut inside BINGET's argument" "cutarg" (zip (list (stored "archive/data.pkl" (cat (op 128) (op 2) (op 104))))) "ends inside"))
+         (o (refused "TUPLE2 on a stack of one" "tuple2" (pth-with (cat (int1 1) (op 134))) "stack empty"))
+         (q (refused "SETITEM on a stack of two" "setitem" (pth-with (cat (int1 1) (int1 2) (op 115))) "stack empty")))
+    (fx+ (fx+ (fx+ (fx+ a b) (fx+ c d)) (fx+ (fx+ e f) (fx+ g h))) (fx+ (fx+ (fx+ i j) (fx+ k l)) (fx+ m (fx+ n (fx+ o q)))))))
+
+;; s repeated n times, built by halves.
+(def- dup ((s str) (n i64)) -> str (if (fx<= n 0) "" (let ((h (dup s (fx/ n 2)))) (cat h h (if (fx= (mod n 2) 1) s "")))))
+;; Values shared past a cap, a zip directory that disagrees with its end record, OrderedDict given items.
+(def- cap-err ((p str) (most i64)) -> str !try
+  (let ((r (xa-try (lambda () -> i64 (len (pth/pth-parse p "" most)))))) (if (eq (at r 0) 'ok) "" (str (at r 1)))))
+(def- pth-third () -> i64 (!io !try)
+  (let* ((two (pth-with (dict (cat (uni "a.weight") (tensor "FloatStorage" "0" 0 (list 3) (list 1)) (uni "b.weight") (tensor "FloatStorage" "0" 0 (list 3) (list 1))))))
+         (p (write-fix "shared" two)) (z (one (good))) (e (fx- (len z) 22))
+)
+    (fx+ (fx+ (check "pth: two tensors sharing a storage count twice against the cap (6 values: cap 6 is read, 5 refused)"
+                     (and (equal (cap-err p 6) "") (contains? (cap-err p 5) "more values in all than the cap")) (cap-err p 5))
+              (refused "an end record counting fewer entries than the directory holds" "cdcount" (patch (patch z (fx+ e 8) (le 1 2)) (fx+ e 10) (le 1 2))
+                       "does not end at its end record"))
+         (fx+ (fx+ (refused "a directory offset that is not just before the end record" "cdoff" (patch z (fx+ e 16) (le (fx- (u32at z (fx+ e 16)) 1) 4))
+                            "not just before its end record")
+                   (refused "a zip entry name that comes twice" "dupname"
+                            (zip (list (stored "archive/data.pkl" (pkl (dict ""))) (stored "archive/data/0" (f32le (list 1.0))) (stored "archive/data/0" (f32le (list 2.0)))))
+                            "comes twice"))
+              (refused "OrderedDict given items" "odargs"
+                       (zip (list (stored "archive/data.pkl" (pkl (cat (glob "collections" "OrderedDict") (uni "w") (int1 1) (op 134) (op 133) (op 133) (op 82))))))
+                       "OrderedDict with items")))))
+;; As torch writes it: a zip64 end record (56 bytes) and its locator (20 bytes) between the directory and the end record.
+;; sig changes the record's signature, to show that only the real one moves where the directory must end.
+(def- zip64-rec ((sig i64) (n i64) (size i64) (off i64)) -> str
+  (cat (le sig 4) (le 44 8) (le 45 2) (le 45 2) (le 0 4) (le 0 4) (le n 8) (le n 8) (le size 8) (le off 8)))
+(def- zip64 ((es (list Ent)) (sig i64)) -> str (zip64-at es sig 0))
+;; off-shift moves only the zip64 record's directory offset, as a file that two readers would read differently.
+(def- zip64-at ((es (list Ent)) (sig i64) (off-shift i64)) -> str
+  (let* ((l (locals es)) (c (cds es 0)))
+    (cat l c (zip64-rec sig (len es) (len c) (fx+ (len l) off-shift)) (le 117853008 4) (le 0 4) (le (fx+ (len l) (len c)) 8) (le 1 4)
+         (le 101010256 4) (le 0 2) (le 0 2) (le (len es) 2) (le (len es) 2) (le (len c) 4) (le (len l) 4) (le 0 2))))
+(def- pth-zip64 () -> i64 (!io !try)
+  (let* ((es (list (stored "archive/data.pkl" (pkl (dict (cat (uni "a.weight") (good))))) (stored "archive/data/0" (f32le (list 1.0 2.0 3.0 4.0 5.0)))))
+         (z64 (load (write-fix "zip64" (zip64 es 101075792)) ""))
+         (zz (zip64 es 101075792)) (fields (fx+ (z64-disks zz (fx- (len zz) 98)) (z64-broken zz (fx- (len zz) 98) (z64-fields)))))
+    (fx+ (fx+ fields (check "pth: a zip64 end record and locator before the end record, as torch writes" (fx= (len z64) 1) (str (len z64))))
+         (fx+ (fx+ (refused "a zip64 locator whose record is missing" "notzip64" (zip64 es 101075793) "locator without its zip64 end record")
+                   ;; The smallest file with a locator: the 20-byte locator, then the end record.
+                   (refused "a file of just a zip64 locator and an end record" "loconly"
+                            (cat (le 117853008 4) (le 0 4) (le 0 8) (le 1 4) (le 101010256 4) (le 0 2) (le 0 2) (le 0 2) (le 0 2) (le 0 4) (le 0 4) (le 0 2))
+                            "locator without its zip64 end record"))
+              ;; The smallest such file: no entries, the zip64 record at byte 0, so the directory is empty and in place.
+              (fx+ (refused "a zip64 zip with no entries at all" "empty64" (zip64 nil 101075792) "no data.pkl")
+                   (refused "a zip64 record whose directory offset differs from the end record's" "shift64" (zip64-at es 101075792 -64)
+                            "zip64 end record does not match"))))))
+;; One byte of each zip64 field raised by 1 (offsets from the record: size and its high half, entries on this disk and
+;; their high half, entries in all, directory size, offset and its high half, the locator's pointer and its high half).
+(def- z64-fields () -> (list i64) (list 4 8 24 28 32 40 48 52 64 68))
+;; The locator's disk with the record (+60) must be 0 and its disk count (+72) at most 1: 1 is fine, 2 is not.
+(def- z64-disks ((z str) (r i64)) -> i64 (!io !try)
+  (let ((d1 (load-err (write-fix "z64d1" (patch z (fx+ r 60) (le 1 4))))) (d2 (load-err (write-fix "z64d2" (patch z (fx+ r 72) (le 2 4)))))
+        (d0 (load-err (write-fix "z64d0" (patch z (fx+ r 72) (le 0 4))))))
+    (check "pth: a zip64 locator on disk 1, or counting 2 disks, is refused; a count of 0 or 1 is read"
+           (and (contains? d1 "zip64 end record does not match") (contains? d2 "zip64 end record does not match") (equal d0 ""))
+           (cat d1 " / " d2 " / " d0))))
+(def- z64-broken ((z str) (r i64) (fs (list i64))) -> i64 (!io !try)
+  (if (null fs) 0
+    (let* ((i (fx+ r (car fs))) (e (load-err (write-fix "z64field" (patch z i (bytes-byte (mod (fx+ (byte z i) 1) 256)))))))
+      (fx+ (check (cat "pth: zip64 field at +" (str (car fs)) " not matching is refused") (contains? e "zip64 end record does not match") e)
+           (z64-broken z r (cdr fs))))))
+(def- zeros ((n i64)) -> str (if (fx<= n 0) "" (cat (bytes-byte 0) (zeros (fx- n 1)))))
+(def- u32at ((s str) (i i64)) -> i64 (fx+ (fx+ (byte s i) (fx* 256 (byte s (fx+ i 1)))) (fx+ (fx* 65536 (byte s (fx+ i 2))) (fx* 16777216 (byte s (fx+ i 3))))))
+;; A name set twice, a dict fetched from the memo, two data.pkl.
+(def- pth-twice () -> i64 (!io !try)
+  (let* ((ts (load (write-fix "dupkey" (pth-with (dict (cat (uni "a.weight") (tensor "FloatStorage" "0" 0 (list 2) (list 1))
+                                                                     (uni "a.weight") (tensor "FloatStorage" "0" 3 (list 2) (list 1))))))
+                           ""))
+         (m (refused "a dict fetched again from the memo (it would come back empty)" "memodict"
+                     (zip (list (stored "archive/data.pkl" (pkl (cat (op 125) (op 113) (op 0) (op 40) (uni "p") (op 104) (op 0) (op 117))))))
+                     "a dict used twice"))
+         (d (refused "two data.pkl in one zip" "twopkl"
+                     (zip (list (stored "archive/data.pkl" (pkl (dict ""))) (stored "other/data.pkl" (pkl (dict ""))))) "more than one data.pkl"))
+         (s (load (write-fix "slashpkl" (zip (list (stored "/data.pkl" (pkl (dict (cat (uni "a.weight") (good))))) (stored "/data/0" (f32le (list 1.0 2.0 3.0 4.0 5.0)))))) ""))
+         (x (refused "a name that only ends in data.pkl is not one" "xpkl" (zip (list (stored "archive/xdata.pkl" (pkl (dict ""))))) "no data.pkl")))
+    (fx+ (check "pth: a name set twice keeps the value set last, as in Python"
+                (and (fx= (len ts) 1) (equal (vals (pth/PthTensor-data (car ts)) 0) (list 4.0 5.0))) (format-sexp (vals (pth/PthTensor-data (car ts)) 0)))
+         (fx+ (fx+ m d) (fx+ x (check "pth: /data.pkl, the shortest folder form, is read" (fx= (len s) 1) (str (len s))))))))
+(def- pth-sizes () -> i64 (!io !try)
+  (let* ((a (refused "a negative size" "negsize" (one (tensor "FloatStorage" "0" 0 (list -2 -2) (list -2 1))) "negative tensor size"))
+         (b (refused "sizes whose product wraps to 0" "wrap" (one (tensor "FloatStorage" "0" 0 (list -2147483648 -2147483648) (list -2147483648 1)))
+                     "negative tensor size"))
+         (c (refused "sizes whose product passes the largest vector" "huge" (one (tensor "FloatStorage" "0" 0 (list 46341 46341) (list 46341 1)))
+                     "tensor too large"))
+         (d (refused "one size past the largest vector" "huge1" (one (tensor "FloatStorage" "0" 0 (list 134217725) (list 1))) "tensor too large"))
+         (e (refused "a tensor of 9 dimensions" "dims9" (one (tensor "FloatStorage" "0" 0 (list 1 1 1 1 1 1 1 1 1) (list 1 1 1 1 1 1 1 1 1)))
+                     "more than 8 dimensions"))
+         (f (refused "a persistent id not tagged storage" "tag" (one (tensor-tag (uni "xstorage") "FloatStorage" "0" 0 (list 2) (list 1))) "tagged storage"))
+         (f2 (refused "a persistent id whose tag is not a string" "tagint" (one (tensor-tag (int1 5) "FloatStorage" "0" 0 (list 2) (list 1))) "tagged storage"))
+         (f3 (refused "sizes exactly at the largest vector (so only the storage is too short)" "edge"
+                      (one (tensor "FloatStorage" "0" 0 (list 2 67108862) (list 67108862 1))) "runs past"))
+         (z0 (load (write-fix "zero" (one (tensor "FloatStorage" "0" 0 (list 3 0) (list 0 1)))) ""))
+         (g (refused "SETITEMS with a key and no value" "odd" (pth-with (cat (op 125) (op 40) (uni "a") (op 117))) "odd dict"))
+         (t8 (load (write-fix "dims8" (one (tensor "FloatStorage" "0" 1 (list 1 1 1 1 1 1 1 4) (list 4 4 4 4 4 4 4 1)))) ""))
+         ;; params_ema twice: as in Python, the one set last is the one kept.
+         (twice (load (write-fix "twice" (pth-with (dict (cat (uni "params_ema") (dict "") (uni "params_ema") (dict (cat (uni "a.weight") (good)))))))
+                              "params_ema"))
+         (t0 (sys-time-ns))
+         (many (load (write-fix "many" (pth-with (cat (op 125) (uni "params_ema") (op 125) (op 115) (dup (cat (uni "k") (op 78) (op 115)) 100000))))
+                             "params_ema"))
+         (ms (fx/ (fx- (sys-time-ns) t0) 1000000)))
+    (fx+ (fx+ (fx+ (fx+ a b) (fx+ c d)) (fx+ (fx+ (fx+ e f) (fx+ f2 f3)) g))
+         (fx+ (check "pth: a tensor with a side of 0 is read, with no values"
+                     (and (fx= (len z0) 1) (equal (pth/PthTensor-shape (car z0)) (list 3 0)) (fx= (f32-vec-len (pth/PthTensor-data (car z0))) 0)) (str (len z0)))
+         (fx+ (fx+ (check "pth: a tensor of 8 dimensions is read" (and (fx= (len t8) 1) (equal (vals (pth/PthTensor-data (car t8)) 0) (list 2.0 3.0 4.0 5.0))) "")
+                   (check "pth: a key set twice keeps the value set last" (fx= (len twice) 1) (str (len twice))))
+              (check "pth: a dict of 100000 keys loads in under 10 s (adding a key does not copy the dict)" (and (fx= (len many) 0) (fx< ms 10000))
+                     (cat (str ms) " ms")))))))
+
+;; ---- every opcode torch.save writes ----
+(def- memo ((n i64)) -> str (cat (op 113) (bytes-byte n)))
+(def- lmemo ((n i64)) -> str (cat (op 114) (le n 4)))
+(def- got ((n i64)) -> str (cat (op 104) (bytes-byte n)))
+(def- lgot ((n i64)) -> str (cat (op 106) (le n 4)))
+(def- k1 ((n i64)) -> str (cat (op 75) (bytes-byte n)))
+(def- m2 ((n i64)) -> str (cat (op 77) (le n 2)))
+;; a.weight: [2 3 4 5] as 2 x 2, with memo slots; b.weight: [2 3 4], offset by BININT2, size and stride TUPLE1, args NEWTRUE
+;; and NONE and empty metadata, its globals and "storage" from the memo; c.bias: a.weight again, by LONG_BINGET and SETITEM; then BUILD.
+(def- full () -> str
+  (cat (op 125) (memo 0) (op 40)
+       (uni "a.weight") (memo 1) (glob "torch._utils" "_rebuild_tensor_v2") (memo 2) (op 40)
+       (op 40) (uni "storage") (memo 3) (glob "torch" "FloatStorage") (lmemo 4) (uni "0") (uni "cpu") (k1 5) (op 116) (op 81)
+       (k1 1) (k1 2) (k1 2) (op 134) (k1 2) (k1 1) (op 134) (op 137) (glob "collections" "OrderedDict") (op 41) (op 82) (op 116) (op 82) (lmemo 6)
+       (uni "b.weight") (got 2) (op 40)
+       (op 40) (got 3) (lgot 4) (uni "0") (uni "cpu") (m2 5) (op 116) (op 81)
+       (m2 1) (k1 3) (op 133) (int1 1) (op 133) (op 136) (op 78) (op 125) (op 116) (op 82)
+       (op 117) (uni "c.bias") (lgot 6) (op 115) (op 125) (op 98)))
+(def- pth-opcodes () -> i64 (!io)
+  (let* ((ts (load (write-fix "full" (pth-with (full))) "params_ema"))
+         (a (vals (pth/PthTensor-data (pth/pth-find ts "a.weight")) 0)) (b (pth/pth-find ts "b.weight"))
+         (c (vals (pth/PthTensor-data (pth/pth-find ts "c.bias")) 0))
+         (two (load (write-fix "two" (pth-with (dict (cat (uni "params") (dict (cat (uni "x.weight") (good)))
+                                                                 (uni "params_ema") (dict (cat (uni "y.weight") (good))))))) "params_ema"))
+         (one (load (write-fix "one1" (one (tensor "FloatStorage" "0" 4 (list 1) (list 7)))) "params_ema")))
+    (fx+ (fx+ (check "pth: memo, BININT2, TUPLE1, NEWTRUE, NONE, SETITEM and BUILD as torch.save writes them"
+                     (and (fx= (len ts) 3) (equal a (list 2.0 3.0 4.0 5.0)) (equal c a) (equal (pth/PthTensor-shape b) (list 3))
+                          (equal (vals (pth/PthTensor-data b) 0) (list 2.0 3.0 4.0))) (format-sexp (vals (pth/PthTensor-data b) 0)))
+              (check "pth: params_ema is found after another key" (and (fx= (len two) 1) (equal (pth/PthTensor-name (car two)) "y.weight"))
+                     (pth/PthTensor-name (car two))))
+         (check "pth: one value needs no stride check" (equal (vals (pth/PthTensor-data (car one)) 0) (list 5.0)) ""))))
+;; The pickle from the start up to and including byte k of the opcode at the end, so its argument is cut.
+(def- cut-at ((body str) (keep i64)) -> str (zip (list (stored "archive/data.pkl" (sub (cat (op 128) (op 2) body) 0 keep)))))
+(def- cut-checks () -> i64 (!io !try)
+  (let* ((why "inside the pickle")
+         (a (refused "cut in LONG_BINPUT" "c1" (cut-at (cat (op 125) (lmemo 0)) 6) why))
+         (b (refused "cut in LONG_BINGET" "c2" (cut-at (cat (op 125) (lgot 0)) 6) why))
+         (c (refused "cut in BININT2" "c3" (cut-at (m2 300) 4) why))
+         (d (refused "cut in BININT" "c4" (cut-at (int1 7) 5) why))
+         (e (refused "cut in a string's length" "c5" (cut-at (uni "abc") 4) why))
+         (f (refused "cut in a string" "c6" (cut-at (uni "abc") 8) why))
+         (g (refused "cut in BINPUT" "c7" (cut-at (cat (op 125) (memo 0)) 4) why))
+         (h (refused "cut in BININT1" "c8" (cut-at (k1 1) 3) why))
+         (i (refused "GLOBAL without its end of line" "c9" (cut-at (cat (op 99) "torch") 8) "unterminated GLOBAL"))
+         (j (refused "a memo slot that was never set" "c10" (pth-with (cat (op 125) (got 9))) "memo key missing"))
+         (k (refused "BININT 2^31 is negative" "c11" (one (tensor "FloatStorage" "0" 2147483648 (list 1) (list 1))) "negative tensor offset"))
+         (l (refused "BININT 2^31 - 1 is positive" "c12" (one (tensor "FloatStorage" "0" 2147483647 (list 1) (list 1))) "runs past"))
+         (m (refused "a storage whose class is another allowed global" "c13"
+                     (pth-with (dict (cat (uni "a.weight") (glob "torch._utils" "_rebuild_tensor_v2") (op 40) (op 40) (uni "storage")
+                                          (glob "collections" "OrderedDict") (uni "0") (uni "cpu") (int1 5) (op 116) (op 81) (op 116) (op 82))))
+                     "only float32 storages")))
+    (fx+ (fx+ (fx+ (fx+ a b) (fx+ c d)) (fx+ (fx+ e f) (fx+ g h))) (fx+ (fx+ (fx+ i j) (fx+ k l)) m))))
+;; A zip with extra fields and comments, its bytes at i replaced by x.
+(def- patch ((z str) (i i64) (x str)) -> str (cat (sub z 0 i) x (sub z (fx+ i (len x)) (len z))))
+(def- xzip () -> str
+  (zip (list (make-Ent "archive/data.pkl" (pkl (dict (cat (uni "a.weight") (good)))) 0 "LX" "CXX" "CCCC")
+             (make-Ent "archive/data/0" (f32le (list 1.0 2.0 3.0 4.0 5.0)) 0 "L" "" "C"))))
+(def- zip-checks () -> i64 (!io !try)
+  (let* ((z (xzip)) (n (len z)) (cd (fx- (fx- n 22) (fx+ (fx+ 46 (fx+ 16 7)) (fx+ 46 (fx+ 14 1)))))
+         (ts (load (write-fix "xzip" z) "params_ema"))
+         (a (check "zip: extra fields and comments are skipped"
+                   (equal (vals (pth/PthTensor-data (car ts)) 0) (list 2.0 3.0 4.0 5.0)) (format-sexp (vals (pth/PthTensor-data (car ts)) 0))))
+         (b (refused "a bad directory signature" "z1" (patch z cd "X") "bad zip directory entry"))
+         (c (refused "a bad local header signature" "z2" (patch z 0 "X") "bad zip local header"))
+         (d (refused "a directory that runs past the file" "z3" (patch z (fx- n 6) (le (fx- n 30) 4)) "the zip directory"))
+         (e (refused "an entry name past the file" "z4" (patch z (fx+ cd 28) (le 60000 2)) "a zip entry name"))
+         (f (refused "a local header past the file" "z5" (patch z (fx+ cd 42) (le (fx- n 10) 4)) "a zip local header"))
+         (g (refused "entry data past the file" "z6" (patch (patch z (fx+ cd 20) (le 900000 4)) (fx+ cd 24) (le 900000 4)) "archive/data.pkl"))
+         (h (refused "sizes that differ" "z7" (patch z (fx+ cd 20) (le 3 4)) "compressed zip entry"))
+         (i (let ((top (load (write-fix "top" (zip (list (stored "data.pkl" (pkl (dict (cat (uni "a.weight") (good)))))
+                                                                  (stored "data/0" (f32le (list 1.0 2.0 3.0 4.0 5.0)))))) "params_ema")))
+              (check "zip: data.pkl at the top, with no folder" (fx= (len top) 1) ""))))
+    (fx+ (fx+ (fx+ a b) (fx+ c d)) (fx+ (fx+ e f) (fx+ g (fx+ h i))))))
+
+;; torch writes a tuple of up to 3 numbers with TUPLE1, TUPLE2 or TUPLE3 (opcode 135), not MARK ... TUPLE.
+(def- tup3 ((a i64) (b i64) (c i64)) -> str (cat (int1 a) (int1 b) (int1 c) (op 135)))
+(def- pth-tuple3 () -> i64 !io
+  (let* ((t3 (cat (glob "torch._utils" "_rebuild_tensor_v2") (op 40)
+                  (op 40) (uni "storage") (glob "torch" "FloatStorage") (uni "0") (uni "cpu") (int1 5) (op 116) (op 81)
+                  (int1 1) (tup3 1 2 2) (tup3 4 2 1) (op 137) (glob "collections" "OrderedDict") (op 41) (op 82) (op 116) (op 82)))
+         (ts (load (one t3) "")) (a (pth/pth-find ts "a.weight")))
+    (check "pth: shape and strides written with TUPLE3 keep their order" (and (equal (pth/PthTensor-shape a) (list 1 2 2)) (equal (vals (pth/PthTensor-data a) 0) (list 2.0 3.0 4.0 5.0)))
+           (format-sexp (pth/PthTensor-shape a)))))
+
+;; ---- files that other readers would read differently ----
+(def- tens ((size (list i64)) (stride (list i64)) (more str)) -> str
+  (cat (glob "torch._utils" "_rebuild_tensor_v2") (op 40) (op 40) (uni "storage") (glob "torch" "FloatStorage") (uni "0") (uni "cpu") (int1 5) (op 116) (op 81)
+       (int1 1) (tup size) (tup stride) (op 137) (op 125) more (op 116) (op 82)))
+(def- meta ((more str)) -> str (one (tens (list 2 2) (list 2 1) more)))
+(def- with-order ((o str)) -> str
+  (zip (list (stored "archive/data.pkl" (pkl (dict (cat (uni "a.weight") (good))))) (stored "archive/byteorder" o)
+             (stored "archive/data/0" (f32le (list 1.0 2.0 3.0 4.0 5.0))))))
+(def- reads ((what str) (b str)) -> i64 (!io !try) (let ((e (load-err b))) (check (cat "pth: " what) (equal e "") e)))
+(def- same-bytes () -> i64 (!io !try)
+  (let* ((z (one (good))) (cd (u32at z (fx- (len z) 6)))
+         (a (fx+ (reads "a byteorder entry of little is read" (with-order "little")) (refused "a big-endian file" "big" (with-order "big") "not little-endian")))
+         (b (fx+ (reads "empty metadata is read" (meta (op 125)))
+                 (refused "metadata that changes the values" "neg" (meta (cat (op 125) (uni "neg") (op 136) (op 115))) "tensor with metadata")))
+         (c (fx+ (refused "metadata that is not a dict" "meta1" (meta (op 78)) "tensor with metadata")
+                 (refused "more items than torch writes" "meta2" (meta (cat (op 125) (op 78))) "tensor with metadata")))
+         (d (refused "BUILD on a tensor" "build" (one (cat (good) (op 41) (op 98))) "BUILD on something"))
+         (e (refused "an encrypted entry" "crypt" (patch z (fx+ cd 8) (le 1 2)) "encrypted zip entry"))
+         (f (fx+ (reads "the flag for UTF-8 names is read" (patch z (fx+ cd 8) (le 2048 2)))
+                 (refused "another name in the entry's own header" "local" (patch z 30 "b") "another name in its own header")))
+         (g (fx+ (refused "a zero byte in an entry name" "zero" (zip (list (stored (cat "archive/data.pkl" (bytes-byte 0) "x") ""))) "zero byte")
+                 (refused "an entry name that starts with a zero byte" "zero1" (zip (list (stored (cat (bytes-byte 0) "x") ""))) "zero byte")))
+         (h (fx+ (refused "a big-endian file whose byteorder entry is in capitals" "caps" (zip (list (stored "a/data.pkl" (pkl (dict ""))) (stored "a/BYTEORDER" "big"))) "not little-endian")
+                 (refused "two entry names that differ only in case" "case" (zip (list (stored "a/data/0" "") (stored "a/DATA/0" ""))) "comes twice")))
+         (i (reads "a storage name in capitals is found" (zip (list (stored "A/data.pkl" (pkl (dict (cat (uni "w") (tensor "FloatStorage" "K" 0 (list 1) (list 1)))))) (stored "A/data/K" (f32le (list 1.0))))))))
+    (fx+ (fx+ (fx+ a b) (fx+ c d)) (fx+ (fx+ e f) (fx+ g (fx+ h i))))))
+
+;; ---- lengths ----
+(def- key-of ((n i64)) -> str (pth-with (dict (cat (uni (dup "k" n)) (good)))))
+(def- cube ((st (list i64))) -> str
+  (zip (list (stored "a/data.pkl" (pkl (dict (cat (uni "w") (tensor "FloatStorage" "0" 0 (list 2 2 2) st)))))
+             (stored "a/data/0" (f32le (list 1.0 2.0 3.0 4.0 5.0 6.0 7.0 8.0))))))
+(def- lengths () -> i64 (!io !try)
+  (let* ((z (one (good))) (cd (u32at z (fx- (len z) 6))) (big (tensor "FloatStorage" "0" 0 (list 134217724) (list 1)))
+         (a (fx+ (reads "a tensor name of 4096 bytes is read" (key-of 4096)) (refused "a tensor name of 4097 bytes" "key" (key-of 4097) "longer than 4096")))
+         (b (refused "a storage name of 4097 bytes" "skey" (one (tensor "FloatStorage" (dup "0" 4097) 0 (list 1) (list 1))) "longer than 4096"))
+         (c (refused "an entry name of 4097 bytes" "zname" (zip (list (stored (dup "n" 4097) ""))) "longer than 4096"))
+         (d (refused "an entry name that ends 1 byte past the file" "name1" (patch z (fx+ cd 28) (le (fx+ 1 (fx- (len z) (fx+ cd 46))) 2)) "ends inside a zip entry name"))
+         (e (refused "a string that ends 1 byte past the pickle" "str1" (cut-at (uni "abc") 9) "inside the pickle"))
+         (f (check "pth: a cap above pth-cap is lowered to it"
+                   (contains? (cap-err (pth-with (dict (cat (uni "big") big (uni "a.weight") (good)))) 1000000000) "more values in all than the cap") ""))
+         (g (fx+ (reads "a side of 1 may have any stride" (one (tensor "FloatStorage" "0" 0 (list 1 4) (list 1 1))))
+                 (refused "fewer strides than sides" "st1" (one (tensor "FloatStorage" "0" 0 (list 1 4) (list 1))) "not contiguous")))
+         (h (refused "more strides than sides" "st2" (one (tensor "FloatStorage" "0" 0 (list 4) (list 1 1))) "not contiguous"))
+         (i (fx+ (reads "a 2 x 2 x 2 tensor with strides 4 2 1 is read" (cube (list 4 2 1)))
+                 (refused "a 2 x 2 x 2 tensor with its axes turned" "turn" (cube (list 1 2 4)) "not contiguous"))))
+    (fx+ (fx+ (fx+ a b) (fx+ c d)) (fx+ (fx+ e f) (fx+ g (fx+ h i))))))
+
+(def xa-cli-main () -> i64 (!io !try)
+  (let* ((fails (fx+ (fx+ (fx+ (pth-good) (pth-bad)) (fx+ (pth-opcodes) (cut-checks))) (fx+ (fx+ (zip-checks) (pth-tuple3)) (fx+ (pth-sizes) (fx+ (pth-twice) (fx+ (fx+ (same-bytes) (lengths)) (fx+ (pth-third) (pth-zip64))))))))
+         (_ (print (cat (str fails) " failed"))))
+    (if (fx= fails 0) 0 1)))

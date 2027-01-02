@@ -410,7 +410,7 @@ function runMcpSession(envOverrides = {}) {
 
         const aiLibs = responses.get(25)?.result?.structuredContent;
         assert.equal(aiLibs?.infra_group, "ai-inference");
-        assert.equal(aiLibs?.packages?.length, 7);
+        assert.equal(aiLibs?.packages?.length, 8);
         assert.ok(aiLibs.packages.every((p) => p.path.startsWith("ai-inference/")));
 
         const badGroup = responses.get(26);

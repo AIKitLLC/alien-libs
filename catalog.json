@@ -22,6 +22,7 @@
       "packages": [
         "flowmatch",
         "membudget",
+        "pth",
         "quant",
         "rope",
         "safetensors",
@@ -656,6 +657,33 @@
         "3d-geometry",
         "animation",
         "kinematics"
+      ]
+    },
+    {
+      "folder": "pth",
+      "path": "ai-inference/pth",
+      "package": "alien-pth",
+      "version": "0.1.0",
+      "caps": "none",
+      "infra_group": "ai-inference",
+      "status": "active",
+      "role": "PyTorch .pth state_dict reader for float32 tensors that runs no code from the file",
+      "leaves_count": 1,
+      "zero_import_leaves_count": 1,
+      "zero_import_leaves": [
+        "lib/pth.aln"
+      ],
+      "dependencies": "zero-import",
+      "stdlib_imports": [],
+      "capabilities": [
+        "zero-import",
+        "caps-none"
+      ],
+      "maturity": "beta",
+      "secondary_tags": [
+        "binary-format",
+        "model-weights",
+        "serialization"
       ]
     },
     {

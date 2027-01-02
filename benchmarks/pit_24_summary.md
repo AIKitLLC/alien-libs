@@ -1,7 +1,7 @@
 # AIKitLLC/alien-libs — Official 24-Package K=2 100.00% Alien-PIT & Leaf Purity Verification Summary
 
 - **Generated**: 2027-01-02T09:58:04.274Z
-- **Base Ref -> Current**: `04ad6eb` -> `working-tree@04ad6eb`
+- **Base Ref -> Current**: `04ad6eb` -> `merged@cd4da11` (historical pre-squash snapshot merged in PR #6)
 - **Toolchain**: `alien v0.1.2` | `alien-pit 0.3.0` (`--kinds all`, `--min-score 10000`, `K=2` independent runs per module, non-schemata parallel-stage)
 - **Packages Verified**: **24/24** PASS (**89/89** `.aln` library modules: **58** standalone zero-import leaves, **5** stdlib-only leaves, **26** facades/internal; **20,808** total lib LOC)
 - **K=2 Verification Coverage**: **72** newly created/modified modules freshly K=2 verified in this drive + **17** `git diff 04ad6eb` byte-identical untouched modules verified K=2 at `04ad6eb`

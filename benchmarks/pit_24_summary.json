@@ -1,7 +1,7 @@
 {
   "generatedAt": "2027-01-02T09:58:04.274Z",
   "baseRef": "04ad6eb",
-  "gitRef": "working-tree@04ad6eb",
+  "gitRef": "merged@cd4da11",
   "toolchain": {
     "alienVersion": "alien v0.1.2",
     "pitVersion": "alien-pit 0.3.0"

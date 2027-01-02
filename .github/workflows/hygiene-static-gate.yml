@@ -1,0 +1,61 @@
+name: Hygiene, SKY & Static Contract Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  hygiene-static-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Alien v0.1.1 (SHA-256 verified)
+        run: |
+          set -euo pipefail
+          ASSET="alien-linux-x86_64.tar.gz"
+          EXPECTED="b76fddab3d6837abab616ff439effa132d50f35a35235f6725388c7c8da68b39"
+          WORK="$(mktemp -d)"
+          trap 'rm -rf "$WORK"' EXIT
+          curl -fsSL -o "$WORK/$ASSET" "https://github.com/alienlang/alien/releases/download/v0.1.1/$ASSET"
+          printf '%s  %s\n' "$EXPECTED" "$WORK/$ASSET" | sha256sum -c -
+          tar -xzf "$WORK/$ASSET" -C "$WORK"
+          rm -rf "$HOME/.alien"
+          cp -a "$WORK/alien" "$HOME/.alien"
+          "$HOME/.alien/bin/alien" --version
+
+      - name: Install Alien v0.1.2 for Forward-ABI Check (SHA-256 verified)
+        env:
+          ALIEN_V012_DIR: ${{ runner.temp }}/alien-v0.1.2
+        run: |
+          set -euo pipefail
+          ASSET="alien-linux-x86_64.tar.gz"
+          EXPECTED="42a36bc6ee2b3e0099255f48d0d9433597ab3711a5af30bb559634a6285f7323"
+          WORK="$(mktemp -d)"
+          trap 'rm -rf "$WORK"' EXIT
+          curl -fsSL -o "$WORK/$ASSET" "https://github.com/alienlang/alien/releases/download/v0.1.2/$ASSET"
+          printf '%s  %s\n' "$EXPECTED" "$WORK/$ASSET" | sha256sum -c -
+          tar -xzf "$WORK/$ASSET" -C "$WORK"
+          rm -rf "$ALIEN_V012_DIR"
+          cp -a "$WORK/alien" "$ALIEN_V012_DIR"
+          "$ALIEN_V012_DIR/bin/alien" --version
+
+      - name: Run Hygiene, Benchmark SKY, Format, Leaf Purity, Registry & v0.1.2 Forward-ABI Gate
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          ALIEN_V012_DIR: ${{ runner.temp }}/alien-v0.1.2
+        run: |
+          set -euo pipefail
+          node tools/check_hygiene_static.mjs --require-v012 --v012-dir "$ALIEN_V012_DIR"

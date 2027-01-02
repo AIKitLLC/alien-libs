@@ -121,34 +121,13 @@
            (r (fx- num (fx* q denom))))
       (if (fx> r 0) (fx+ q 1) q)))
 
-  ;; True iff x + y >= denom for 0 <= x, y < denom, computed without overflow.
-  (def- mod-carry? ((x i64) (y i64) (denom i64)) -> bool
-    (fx>= x (fx- denom y)))
-
-  ;; Exact floor/ceil(a * b / denom) via binary quotient-remainder accumulation with zero premature overflow.
-  (def- mul-div-bits ((cur-q i64) (cur-r i64) (rem-b i64) (denom i64)
-                      (acc-q i64) (acc-r i64) (round-up bool)) -> i64
-    (let* ((odd (fx= (fxand rem-b 1) 1))
-           (carry (mod-carry? acc-r cur-r denom))
-           (aq1 (if odd (mb-sat-add (mb-sat-add acc-q cur-q) (if carry 1 0)) acc-q))
-           (ar1 (cond
-                  ((not odd) acc-r)
-                  (carry (fx- acc-r (fx- denom cur-r)))
-                  (t (fx+ acc-r cur-r))))
-           (b1 (fxshr rem-b 1)))
-      (if (fx= b1 0)
-        (if (and round-up (fx> ar1 0)) (mb-sat-add aq1 1) aq1)
-        (let* ((dc (mod-carry? cur-r cur-r denom))
-               (nq (mb-sat-add (mb-sat-add cur-q cur-q) (if dc 1 0)))
-               (nr (if dc (fx- cur-r (fx- denom cur-r)) (fx+ cur-r cur-r))))
-          (mul-div-bits nq nr b1 denom aq1 ar1 round-up)))))
-
+  ;; Exact floor/ceil(a * b / denom) in O(1) with exact arbitrary-precision product (zero premature overflow).
   (def- mul-div-core ((a i64) (b i64) (denom i64) (round-up bool) (err-val i64)) -> i64
     (if (or (fx< a 0) (fx< b 0) (fx<= denom 0))
       err-val
-      (let* ((qa (fx/ a denom))
-             (ra (fx- a (fx* qa denom))))
-        (mul-div-bits qa ra b denom 0 0 round-up))))
+      (let* ((p (* a b))
+             (q (if round-up (/ (+ p (- denom 1)) denom) (/ p denom))))
+        (if (fixnump q) q (MB-MAX-FX)))))
 
   ;; Computes exact ceil(a * b / denom) without premature overflow; returns MB-MAX-FX on error/overflow.
   (def mb-sat-mul-div-ceil ((a i64) (b i64) (denom i64)) -> i64
@@ -287,7 +266,6 @@
                (per-slot (mb-sat-add (mb-sat-add kv1 lin1) (ModelSpec-scratch-bytes-per-slot spec)))
                (headroom (fx- eff-lim fixed)))
           (cond
-            ((fx= per-slot mx) 0)
             ((fx= per-slot 0) cap)
             (t (min-nonneg (fx/ headroom per-slot) cap)))))))
 

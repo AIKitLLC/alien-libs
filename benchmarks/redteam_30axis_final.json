@@ -1,6 +1,6 @@
 {
   "schemaVersion": "redteam-30axis-v1",
-  "doctrineRef": "https://github.com/AIKitLLC/lumilink-be/issues/8033",
+  "doctrineRef": "Core Principles v1.0/v1.1",
   "phase": "final",
   "generatedAt": "2027-01-02T10:01:00.750Z",
   "gitRef": "working-tree(post-04ad6eb)",

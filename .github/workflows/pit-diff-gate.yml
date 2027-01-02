@@ -1,0 +1,64 @@
+name: PIT Diff Mutation Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  pit-diff-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Alien v0.1.1 (SHA-256 verified)
+        run: |
+          set -euo pipefail
+          ASSET="alien-linux-x86_64.tar.gz"
+          EXPECTED="b76fddab3d6837abab616ff439effa132d50f35a35235f6725388c7c8da68b39"
+          WORK="$(mktemp -d)"
+          trap 'rm -rf "$WORK"' EXIT
+          curl -fsSL -o "$WORK/$ASSET" "https://github.com/alienlang/alien/releases/download/v0.1.1/$ASSET"
+          printf '%s  %s\n' "$EXPECTED" "$WORK/$ASSET" | sha256sum -c -
+          tar -xzf "$WORK/$ASSET" -C "$WORK"
+          rm -rf "$HOME/.alien"
+          cp -a "$WORK/alien" "$HOME/.alien"
+          "$HOME/.alien/bin/alien" --version
+
+      - name: Build AIKitLLC/alien-pit v2.0.0 from SHA-256 Verified Sources
+        run: |
+          set -euo pipefail
+          BASE_URL="https://github.com/AIKitLLC/alien-pit/releases/download/v2.0.0"
+          WORK="$(mktemp -d)"
+          trap 'rm -rf "$WORK"' EXIT
+          mkdir -p "$WORK/lib"
+          curl -fsSL -o "$WORK/lib/pit_core.aln" "$BASE_URL/pit_core.aln"
+          curl -fsSL -o "$WORK/lib/pit_html.aln" "$BASE_URL/pit_html.aln"
+          curl -fsSL -o "$WORK/pit_cli.aln" "$BASE_URL/pit_cli.aln"
+          cat <<EOF | sha256sum -c -
+          7860ce1f8fa5afe00b6af6e10587605d98993cc9a366d97e9fb5af8aef8e6215  $WORK/lib/pit_core.aln
+          cff90450dfdb259c291e814ec5493ce93cddea73f023f8e1e297692e7c22d86a  $WORK/lib/pit_html.aln
+          4057eca184da113e5a9d414c234925beaf49cf56b7f257108de6d4509027931d  $WORK/pit_cli.aln
+          EOF
+          "$HOME/.alien/bin/alien" -O2 --lib-dir "$WORK/lib" --file "$WORK/pit_cli.aln" --link-exe "$HOME/.alien/bin/alien-pit"
+          VER="$("$HOME/.alien/bin/alien-pit" version)"
+          echo "$VER"
+          printf '%s\n' "$VER" | grep -q '2\.0\.0'
+
+      - name: Run Real K=2 Alien-PIT Diff Mutation Gate
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          node tools/check_pit_diff.mjs --jobs "$(nproc)"

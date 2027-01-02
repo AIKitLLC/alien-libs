@@ -1,7 +1,7 @@
 {
   "schema": "alien-pit-100-summary/v1",
   "generatedAt": "2027-01-02T04:21:55.503Z",
-  "baseGitRef": "HEAD (bb8f5a3)",
+  "baseGitRef": "merged (cd4da11)",
   "toolchain": {
     "alien": "v0.1.1 / v0.1.2 (compatible with alien.sexp >=0.1.1 <0.2.0)",
     "alienPit": "v0.3.0",

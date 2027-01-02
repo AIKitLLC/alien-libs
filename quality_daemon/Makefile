@@ -1,16 +1,15 @@
-ALIEN     ?= alien
-ALIEN_RUN ?= alien-run
-ALIEN_FMT ?= alien-fmt
-STDLIB    ?= $(HOME)/.alien/lib
+STDLIB ?= $(HOME)/.alien/lib
+export PATH := $(HOME)/.alien/bin:$(PATH)
 
 .PHONY: test check fmt
 
-test:
-	$(ALIEN_RUN) -O2 --strict-types --lib-dir lib tests/quality_daemon_test.aln
+test: check
+	alien-run -O2 --strict-types --lib-dir lib tests/quality_daemon_test.aln
 
+# A leaf: copied out and compiled alone, with no imports, no capabilities and no library path.
 check:
-	$(ALIEN) --check-only --strict-types --caps none --lib-dir lib --lib-dir $(STDLIB) --file lib/quality_daemon.aln
-	$(ALIEN_FMT) --check lib/quality_daemon.aln tests/quality_daemon_test.aln
+	@! grep -n '(import ' lib/quality_daemon.aln
+	@d=$$(mktemp -d) && cp lib/quality_daemon.aln $$d/ && alien --check-only --caps none --strict-types --file $$d/quality_daemon.aln
 
 fmt:
-	$(ALIEN_FMT) -i lib/quality_daemon.aln tests/quality_daemon_test.aln
+	alien-fmt -i lib/quality_daemon.aln tests/quality_daemon_test.aln

@@ -129,6 +129,11 @@
     "gc64k_limit_mb": 6,
     "max_median_ms": 250
   },
+  "sdfaccel": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
   "springpolicy": {
     "limit_mb": 6,
     "gc64k_limit_mb": 6,

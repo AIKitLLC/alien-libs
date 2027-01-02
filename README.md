@@ -26,6 +26,7 @@ own.
 | [`regcheck/`](regcheck/) | `alien-regcheck` | Deterministic Pure-Alien leaf registry & compiler ABI compatibility validator |
 | [`rope/`](rope/) | `alien-rope` | Rotary position tables for text and pictures |
 | [`safetensors/`](safetensors/) | `alien-safetensors` | SafeTensors index reader, float decoder and writer |
+| [`sdfaccel/`](sdfaccel/) | `alien-sdfaccel` | BVH/AABB spatial pruning, Keinert adaptive SDF sphere-tracing & FNV-1a frame receipt leaf |
 | [`springpolicy/`](springpolicy/) | `alien-springpolicy` | Tiny byte-budget 16-keyframe choreography & damped spring-damper physics compiler |
 | [`statbench/`](statbench/) | `alien-statbench` | Quantiles, paired bootstrap CI and sign-flip permutation p-values |
 | [`statemachine/`](statemachine/) | `alien-statemachine` | Rive-inspired deterministic reactive state machine & tiny byte-budget policy evaluator |

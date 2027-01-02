@@ -39,6 +39,7 @@ Drop the matching config from `ade/configs/` into your ADE:
 | `weightedaxes` | 30 multi-level weighted axes deterministic benchmark scorer | `--caps none` |
 | `statemachine` | Deterministic reactive state machine & tiny byte-budget policy (`aikit-comic-pages`) | `--caps none` |
 | `tilelod` | 2-tier Draft/Final tile-LOD viewport scheduler (`aikit-comic-pages`) | `--caps none` |
+| `sdfaccel` | BVH/AABB spatial pruning, adaptive SDF sphere-tracing & FNV-1a frame receipt (`aikit-comic-pages`) | `--caps none` |
 | `springpolicy` | 16-keyframe choreography & damped spring-damper secondary motion (`aikit-world-si`) | `--caps none` |
 | `hybridbridge` | Fail-closed external-asset SHA-256 / SSRF / leak verifier (`aikit-world-si`) | `--caps none` |
 | `edge_kernels_abi` | Single-source Edge WASM flat-ABI wire codec & chained FNV-1a receipt proof (`aikit-world-si`) | `--caps none` |

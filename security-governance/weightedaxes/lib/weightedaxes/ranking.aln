@@ -41,7 +41,7 @@
     (let ((n (vec-len totals)))
       (sort-desc-loop totals (vec-make n 0) 1 n)))
 
-  ;; Core Principles v1.0 (lumilink-be#8033) Decision Doctrine: Score = (I * C / E) * 100, half-up rounded.
+  ;; Core Principles v1.0 (aikit-core-principles@1.0) Decision Doctrine: Score = (I * C / E) * 100, half-up rounded.
   ;; Inputs I, C, E must lie in [1, 5]; returns -1 on invalid input.
   (def ice-score-x100 ((impact i64) (confidence i64) (effort i64)) -> i64
     (if (or (fx< impact 1) (fx> impact 5)

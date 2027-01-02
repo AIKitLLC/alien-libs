@@ -1,6 +1,6 @@
 ;;; lib/libvitals.aln -- Deterministic SemVer Source-Hash Drift, Pin Spec & Vitals SLA Gate (--caps none)
 ;;;
-;;; Standalone zero-import Pure-Alien leaf (--caps none --strict-types), aligned with AIKitLLC/lumilink-be#8033:
+;;; Standalone zero-import Pure-Alien leaf (--caps none --strict-types), aligned with aikit-core-principles@1.0:
 ;;;   1. SemVer & Source-Hash Drift Gate: blocks silent lib/*.aln hash changes without SemVer bump.
 ;;;   2. Immutable Pin Spec Parser/Validator: <name>@<major>.<minor>.<patch>#sha256:<64-lower-hex>.
 ;;;   3. Library Vitals SLA Grader (A_PLUS, A, B, BLOCK) & Version-Delta Regression Detector (>1000 bps / PIT drop).

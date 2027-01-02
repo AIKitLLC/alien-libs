@@ -5,7 +5,7 @@
  * into iOS, Android, macOS (Swift/ObjC), Linux, Windows, Unity (P/Invoke), and Rust (extern "C").
  *
  * Covers: coreprinciples, receiptproof, fixedarena, pose14, statemachine, tilelod, cropdiff, temporalflicker.
- * Aligned with AIKitLLC/lumilink-be#8033 (Core Principles v1.0) & AIKitLLC/alien-libs#45.
+ * Aligned with aikit-core-principles@1.0 (Core Principles v1.0) & AIKitLLC/alien-libs#45.
  *
  * Dual-licensed under MIT OR Apache-2.0.
  */
@@ -24,7 +24,7 @@ extern "C" {
 #define AIKIT_ALIEN_CABI_MINOR 0u
 #define AIKIT_ALIEN_CABI_VERSION ((AIKIT_ALIEN_CABI_MAJOR << 16) | AIKIT_ALIEN_CABI_MINOR)
 
-/* ---- 1. coreprinciples (AIKitLLC/lumilink-be#8033) ---- */
+/* ---- 1. coreprinciples (aikit-core-principles@1.0) ---- */
 
 #define AIKIT_CP_MAX_TEXT_BYTES 65536u
 

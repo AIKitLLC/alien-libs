@@ -163,11 +163,11 @@ await test('computePackagePinMetadata matches live coreprinciples manifest_sha25
     infraGroup: 'security-governance',
   });
   assert.equal(realPin.manifestName, 'alien-coreprinciples');
-  assert.equal(realPin.version, '0.1.0');
+  assert.equal(realPin.version, '0.1.1');
   assert.equal(realPin.caps, 'none');
-  assert.equal(realPin.manifestSha256, 'a645c55c94c09b1de9dc867cb58eb27b9af694d49e460d736aa43b2d0be2cddf');
+  assert.equal(realPin.manifestSha256, 'a803370865bdd3ecf12e893651122890dafaf6499aa2ff887fea43e9fa1c1ad4');
   assert.match(realPin.sourceSha256, /^[0-9a-f]{64}$/);
-  assert.equal(realPin.pinSpec, `alien-coreprinciples@0.1.0#sha256:${realPin.sourceSha256}`);
+  assert.equal(realPin.pinSpec, `alien-coreprinciples@0.1.1#sha256:${realPin.sourceSha256}`);
 
   // Multi-file Option B fixture: sha256(a + "\n" + b) matching vitals/vitals_cli.aln bit-for-bit
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vitals-pin-test-'));

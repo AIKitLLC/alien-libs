@@ -1,6 +1,6 @@
 # alien-coreprinciples
 
-Deterministic runtime primitives for **Core Principles v1.0** (`AIKitLLC/lumilink-be#8033` — Root WHY First, SKY evidence-only, 2-Tier Reflective Symbiosis, 3-Layer Filter & Security First, Decision Doctrine `Score = Impact × Confidence ÷ Effort`) in pure [Alien](https://github.com/alienlang/alien).
+Deterministic runtime primitives for **Core Principles v1.0** (`aikit-core-principles@1.0` — Root WHY First, SKY evidence-only, 2-Tier Reflective Symbiosis, 3-Layer Filter & Security First, Decision Doctrine `Score = Impact × Confidence ÷ Effort`) in pure [Alien](https://github.com/alienlang/alien).
 
 No I/O, no imports, no capabilities (`--caps none --strict-types`).
 

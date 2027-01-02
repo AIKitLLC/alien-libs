@@ -685,7 +685,7 @@
              (doc (cat "{\n"
                        "  \"group\": \"B\",\n"
                        "  \"runner\": \"build/bench-group-b (vitals/bench_group_b.aln)\",\n"
-                       "  \"anchorRef\": \"AIKitLLC/lumilink-be#8033\",\n"
+                       "  \"anchorRef\": \"aikit-core-principles@1.0\",\n"
                        "  \"packages\": [\n"
                        (join-entries entries)
                        "\n  ]\n}\n")))

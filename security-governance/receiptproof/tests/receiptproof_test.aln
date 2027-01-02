@@ -118,7 +118,7 @@
          (aud-257-bad0 (rp/rp-verify-chain (cons l0-bad-eng (make-chain-n 256 1 gen)) gen))
          (esc-basic (rp/rp-json-escape "a\"b\\c\nd\re\tf"))
          (esc-ctrl (rp/rp-json-escape (make-ctrl-str)))
-         (env-ok (rp/rp-build-sky-envelope aud-ok "AIKitLLC/lumilink-be#8033"))
+         (env-ok (rp/rp-build-sky-envelope aud-ok "aikit-core-principles@1.0"))
          (env-fail (rp/rp-build-sky-envelope aud-tamper "ref\"x"))
          (env-exact (rp/rp-build-sky-envelope aud-ok (make-n-bytes 65536)))
          (env-over (rp/rp-build-sky-envelope aud-ok (make-n-bytes 65537))))
@@ -165,7 +165,7 @@
       (eqs "json esc basic" esc-basic "a\\\"b\\\\c\\nd\\re\\tf")
       (eqs "json esc ctrl" esc-ctrl "\\u0001\\u001f Z")
       (eqs "env ok exact" env-ok
-           (cat "{\"schema\":\"aikit.sky.receipt.v1\",\"anchorRef\":\"AIKitLLC/lumilink-be#8033\",\"valid\":true,\"flags\":0,\"linkCount\":3,\"verifiedCount\":3,\"firstBadSeq\":-1,\"headHash\":\""
+           (cat "{\"schema\":\"aikit.sky.receipt.v1\",\"anchorRef\":\"aikit-core-principles@1.0\",\"valid\":true,\"flags\":0,\"linkCount\":3,\"verifiedCount\":3,\"firstBadSeq\":-1,\"headHash\":\""
                 (rp/ReceiptLink-receipt-hash l2) "\"}"))
       (eqs "env fail exact" env-fail
            (cat "{\"schema\":\"aikit.sky.receipt.v1\",\"anchorRef\":\"ref\\\"x\",\"valid\":false,\"flags\":6,\"linkCount\":3,\"verifiedCount\":1,\"firstBadSeq\":1,\"headHash\":\""

@@ -1,6 +1,6 @@
 # Cross-ADE MCP & Skills Integration Kit (`ade/`)
 
-Zero-friction **Agentic DX** kit connecting **Antigravity, Claude Code, Codex, Gemini CLI, and Cursor** to `AIKitLLC/alien-libs` Pure-Alien leaf libraries and AI Kit Studio MCP v2 (`https://studio.ai-kit.net/mcp/v2`), governed by **Core Principles v1.0 (`AIKitLLC/lumilink-be#8033`)**.
+Zero-friction **Agentic DX** kit connecting **Antigravity, Claude Code, Codex, Gemini CLI, and Cursor** to `AIKitLLC/alien-libs` Pure-Alien leaf libraries and AI Kit Studio MCP v2 (`https://studio.ai-kit.net/mcp/v2`), governed by **Core Principles v1.0 (`aikit-core-principles@1.0`)**.
 
 ## Why
 
@@ -9,7 +9,7 @@ Passive docs drift and external ADE agents miss canonical invariants (`WHY First
 ## Contents
 
 - `ade/mcp/server.mjs` — Zero-dependency Node.js (`>=18`) stdio MCP server (JSON-RPC 2.0), **WASM-first with zero Alien compiler install required**:
-  - Mandatory `instructions` referencing `AIKitLLC/lumilink-be#8033`
+  - Mandatory `instructions` referencing `aikit-core-principles@1.0`
   - Read-only MCP Resources: `studio://principles/core` (hash change detection), `studio://registry/index` (live Pure-Alien WASM `regcheck` + `registry/alien_abi.json` ABI pin), and `studio://vitals/ledger` (18-package Vitals & immutable SHA-256 pin ledger)
   - Tools: `alien_get_started`, `coreprinciples_score`, `coreprinciples_audit`, `receiptproof_verify`, `fixedarena_soak`, `weightedaxes_score`, `alien_list_packages`, `list_alien_libs`, `alien_run_leaf`, `alien_libs.registry.list`, `alien_libs.registry.inspect`, `alien_libs.vitals.list`, `alien_libs.vitals.pin_inspect`
 - `ade/wasm/aikit_ade_kernels.wasm` + `ade/mcp/wasm_runtime.mjs` — Prebuilt **0-import WASM** (`~46 KiB`, `< 5 ms` cold start, `0` memory page growth over 10,000 calls) compiled from Pure-Alien (`coreprinciples`, `receiptproof`, `fixedarena`, `regcheck`, `weightedaxes`) so any ADE runs immediately with `PATH=""` / no `alien` binary installed

@@ -2,13 +2,12 @@
   "schema_version": "1.0.0",
   "rubric_id": "alien-libs-10x10-redteam-v1",
   "reference_principles": {
-    "issue_url": "https://github.com/AIKitLLC/lumilink-be/issues/8033",
-    "issue_ref": "AIKitLLC/lumilink-be#8033",
+    "issue_ref": "aikit-core-principles@1.0",
     "version": "Core Principles v1.0",
     "mandate": "Root WHY First, SKY (Song that - Khong to mau - Yen tam khi su that len tieng), 2-Tier Reflective Symbiosis, 3-Layer Security, Agentic DX First"
   },
   "evaluation_date": "2027-01-02",
-  "sky_methodology_note": "Brutal SKY Red-Team evaluation (AIKitLLC/lumilink-be#8033): zero inflated 100s anywhere (enforced fail-closed in vitals/redteam_10axis_cli.aln). AIKitLLC/alien-libs is ruthlessly penalized for zero SIMD/NEON/AVX-512 intrinsics (#11/11 DEAD LAST on A01 at 48.30), mandatory ~1.7-2.1 MiB Alien GC runtime RSS floor (#8/11 on A02 at 65.20 vs <150 KiB no_std), zero libFuzzer/Miri/Kani million-corpus history (A05_S3: 26), pre-1.0 ABI & unreleased alien-deps (A06_S3: 38), 18-package scope vs full stdlibs (A08_S3: 34), and zero mainstream LSP/LLM corpus (A09_S3: 22) \u2014 landing honestly behind #1 Rust core / Rust Nursery.",
+  "sky_methodology_note": "Brutal SKY Red-Team evaluation (aikit-core-principles@1.0): zero inflated 100s anywhere (enforced fail-closed in vitals/redteam_10axis_cli.aln). AIKitLLC/alien-libs is ruthlessly penalized for zero SIMD/NEON/AVX-512 intrinsics (#11/11 DEAD LAST on A01 at 48.30), mandatory ~1.7-2.1 MiB Alien GC runtime RSS floor (#8/11 on A02 at 65.20 vs <150 KiB no_std), zero libFuzzer/Miri/Kani million-corpus history (A05_S3: 26), pre-1.0 ABI & unreleased alien-deps (A06_S3: 38), 18-package scope vs full stdlibs (A08_S3: 34), and zero mainstream LSP/LLM corpus (A09_S3: 22) \u2014 landing honestly behind #1 Rust core / Rust Nursery.",
   "entries": [
     {
       "id": "rust-core-nursery",

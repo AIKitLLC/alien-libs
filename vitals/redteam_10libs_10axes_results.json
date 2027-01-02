@@ -2,8 +2,7 @@
   "schema_version": "1.0.0",
   "rubric_id": "alien-libs-10x10-redteam-v1",
   "reference_principles": {
-    "issue_url": "https://github.com/AIKitLLC/lumilink-be/issues/8033",
-    "issue_ref": "AIKitLLC/lumilink-be#8033",
+    "issue_ref": "aikit-core-principles@1.0",
     "version": "Core Principles v1.0",
     "mandate": "Root WHY First, SKY (Song that - Khong to mau - Yen tam khi su that len tieng), 2-Tier Reflective Symbiosis, 3-Layer Security, Agentic DX First"
   },
@@ -1310,7 +1309,7 @@
       },
       {
         "axis_id": "A10",
-        "axis_name": "Core Principles Alignment (AIKitLLC/lumilink-be#8033)",
+        "axis_name": "Core Principles Alignment (aikit-core-principles@1.0)",
         "weight_bps": 600,
         "subject_rank": 1,
         "subject_score": 91.4,
@@ -1636,7 +1635,7 @@
         },
         "A10": {
           "axis_id": "A10",
-          "axis_name": "Core Principles Alignment (AIKitLLC/lumilink-be#8033)",
+          "axis_name": "Core Principles Alignment (aikit-core-principles@1.0)",
           "weight_bps": 600,
           "axis_score_bps": 7250,
           "axis_score": 72.5,
@@ -1790,7 +1789,7 @@
         },
         "A10": {
           "axis_id": "A10",
-          "axis_name": "Core Principles Alignment (AIKitLLC/lumilink-be#8033)",
+          "axis_name": "Core Principles Alignment (aikit-core-principles@1.0)",
           "weight_bps": 600,
           "axis_score_bps": 9140,
           "axis_score": 91.4,
@@ -1944,7 +1943,7 @@
         },
         "A10": {
           "axis_id": "A10",
-          "axis_name": "Core Principles Alignment (AIKitLLC/lumilink-be#8033)",
+          "axis_name": "Core Principles Alignment (aikit-core-principles@1.0)",
           "weight_bps": 600,
           "axis_score_bps": 7520,
           "axis_score": 75.2,
@@ -2098,7 +2097,7 @@
         },
         "A10": {
           "axis_id": "A10",
-          "axis_name": "Core Principles Alignment (AIKitLLC/lumilink-be#8033)",
+          "axis_name": "Core Principles Alignment (aikit-core-principles@1.0)",
           "weight_bps": 600,
           "axis_score_bps": 6930,
           "axis_score": 69.3,
@@ -2252,7 +2251,7 @@
         },
         "A10": {
           "axis_id": "A10",
-          "axis_name": "Core Principles Alignment (AIKitLLC/lumilink-be#8033)",
+          "axis_name": "Core Principles Alignment (aikit-core-principles@1.0)",
           "weight_bps": 600,
           "axis_score_bps": 7240,
           "axis_score": 72.4,
@@ -2406,7 +2405,7 @@
         },
         "A10": {
           "axis_id": "A10",
-          "axis_name": "Core Principles Alignment (AIKitLLC/lumilink-be#8033)",
+          "axis_name": "Core Principles Alignment (aikit-core-principles@1.0)",
           "weight_bps": 600,
           "axis_score_bps": 6710,
           "axis_score": 67.1,
@@ -2560,7 +2559,7 @@
         },
         "A10": {
           "axis_id": "A10",
-          "axis_name": "Core Principles Alignment (AIKitLLC/lumilink-be#8033)",
+          "axis_name": "Core Principles Alignment (aikit-core-principles@1.0)",
           "weight_bps": 600,
           "axis_score_bps": 6190,
           "axis_score": 61.9,
@@ -2714,7 +2713,7 @@
         },
         "A10": {
           "axis_id": "A10",
-          "axis_name": "Core Principles Alignment (AIKitLLC/lumilink-be#8033)",
+          "axis_name": "Core Principles Alignment (aikit-core-principles@1.0)",
           "weight_bps": 600,
           "axis_score_bps": 7230,
           "axis_score": 72.3,
@@ -2868,7 +2867,7 @@
         },
         "A10": {
           "axis_id": "A10",
-          "axis_name": "Core Principles Alignment (AIKitLLC/lumilink-be#8033)",
+          "axis_name": "Core Principles Alignment (aikit-core-principles@1.0)",
           "weight_bps": 600,
           "axis_score_bps": 6430,
           "axis_score": 64.3,
@@ -3022,7 +3021,7 @@
         },
         "A10": {
           "axis_id": "A10",
-          "axis_name": "Core Principles Alignment (AIKitLLC/lumilink-be#8033)",
+          "axis_name": "Core Principles Alignment (aikit-core-principles@1.0)",
           "weight_bps": 600,
           "axis_score_bps": 6060,
           "axis_score": 60.6,
@@ -3176,7 +3175,7 @@
         },
         "A10": {
           "axis_id": "A10",
-          "axis_name": "Core Principles Alignment (AIKitLLC/lumilink-be#8033)",
+          "axis_name": "Core Principles Alignment (aikit-core-principles@1.0)",
           "weight_bps": 600,
           "axis_score_bps": 6860,
           "axis_score": 68.6,

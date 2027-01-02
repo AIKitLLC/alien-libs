@@ -1,6 +1,6 @@
 ---
 name: aikit-core-principles
-description: Enforce AI Kit Studio Core Principles v1.0 (AIKitLLC/lumilink-be#8033 — WHY First, SKY evidence-only, 2-Tier Reflective Symbiosis, Security First, Score = I*C/E) via studio://principles/core and Pure-Alien coreprinciples.
+description: Enforce AI Kit Studio Core Principles v1.0 (aikit-core-principles@1.0 — WHY First, SKY evidence-only, 2-Tier Reflective Symbiosis, Security First, Score = I*C/E) via studio://principles/core and Pure-Alien coreprinciples.
 ---
 
 # AI Kit Studio Core Principles v1.0 (`#8033`)

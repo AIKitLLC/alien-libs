@@ -13,7 +13,7 @@ Every library package in `AIKitLLC/alien-libs` MUST be a standalone leaf:
 
 ## 2. Collecting Real Local Vitals & PIT Evidence (SKY)
 
-We enforce **SKY (`AIKitLLC/lumilink-be#8033`)**: real measured evidence only, zero fabricated or estimated numbers.
+We enforce **SKY (`aikit-core-principles@1.0`)**: real measured evidence only, zero fabricated or estimated numbers.
 
 ### Step 1: Run Native `-O2` Speed, OS Peak RSS & `--gc-size 65536` Gate
 ```bash

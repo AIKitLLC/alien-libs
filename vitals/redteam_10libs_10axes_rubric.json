@@ -3,8 +3,7 @@
   "rubric_id": "alien-libs-10x10-redteam-v1",
   "title": "10-Competitor-Lib-Suite x 10-Multi-Level-Weighted-Axes Brutal Red-Team Rubric (100 pts/axis)",
   "reference_principles": {
-    "issue_url": "https://github.com/AIKitLLC/lumilink-be/issues/8033",
-    "issue_ref": "AIKitLLC/lumilink-be#8033",
+    "issue_ref": "aikit-core-principles@1.0",
     "version": "Core Principles v1.0",
     "mandate": "Root WHY First, SKY (Song that - Khong to mau - Yen tam khi su that len tieng), 2-Tier Reflective Symbiosis, 3-Layer Security, Agentic DX First"
   },
@@ -264,10 +263,10 @@
     },
     {
       "id": "A10",
-      "name": "Core Principles Alignment (AIKitLLC/lumilink-be#8033)",
+      "name": "Core Principles Alignment (aikit-core-principles@1.0)",
       "weight_pct": 6,
       "weight_bps": 600,
-      "description": "Native enforcement of AIKitLLC/lumilink-be#8033 Core Principles v1.0: Root WHY First & ICE scoring, SKY brutal honesty, and fail-closed untrusted-data security.",
+      "description": "Native enforcement of aikit-core-principles@1.0 Core Principles v1.0: Root WHY First & ICE scoring, SKY brutal honesty, and fail-closed untrusted-data security.",
       "sub_criteria": [
         {
           "id": "A10_S1",

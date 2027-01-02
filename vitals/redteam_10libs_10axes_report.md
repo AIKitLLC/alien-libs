@@ -1,11 +1,11 @@
 # Brutal Red-Team Benchmark: `AIKitLLC/alien-libs` vs 10 Competitor Library Suites (10 Weighted Axes × 100 pts)
 
-> **Core Principles Anchor:** [`AIKitLLC/lumilink-be#8033`](https://github.com/AIKitLLC/lumilink-be/issues/8033) (Core Principles v1.0 — Root WHY First, **SKY: Sống thật · Không tô màu · Yên tâm khi sự thật lên tiếng**, 2-Tier Reflective Symbiosis, 3-Layer Security, Agentic DX First).
+> **Core Principles Anchor:** `aikit-core-principles@1.0` (Core Principles v1.0 — Root WHY First, **SKY: Sống thật · Không tô màu · Yên tâm khi sự thật lên tiếng**, 2-Tier Reflective Symbiosis, 3-Layer Security, Agentic DX First).
 > **Authoritative Pure-Alien Scorer:** `vitals/redteam_10axis_cli.aln` -> `build/redteam-10axis-cli` (imports `weightedaxes`, verified identical under default GC & `--gc-size 65536`, peak RSS `1872 KiB`, **`max_drift_bps = 0`**, **`inflated_100_count = 0`**).
 
 ## 1. Executive Summary (Ruthless SKY Verdict — No Artificial #1)
 
-- **Root WHY:** Before downstream AIKit services (`alien-candle`, `alien-dllm`, `alien-speech`, `alien-harness-desktop`) pin production workloads to `alien-libs`, we must know **without illusion** where our 18 Pure-Alien leaf libraries beat world-class systems/AI libraries and where incumbents crush us.
+- **Root WHY:** Before downstream AIKit services pin production workloads to `alien-libs`, we must know **without illusion** where our 18 Pure-Alien leaf libraries beat world-class systems/AI libraries and where incumbents crush us.
 - **Honest Overall Ranking:** Under ruthless red-team weights (30% combined on Raw SIMD Speed `A01` + Memory/RSS `A02`), **`AIKitLLC/alien-libs` does NOT rank #1** — it ranks **#2 of 11** at **74.73 / 100** (`7473 bps`), trailing **#1 Rust core / Rust Nursery (memchr, hashbrown, regex-automata, half)** (**77.33 / 100**, `7733 bps`, delta **`-260 bps`**).
 - **Scorecard Split:** `alien-libs` wins **5 / 10 axes** (`A04` `--caps none` Purity, `A05` 100%-enforced `>=9000 bps` Mutation Ratchet, `A07` Per-Version Vitals Ledger & Hard-Gates, `A09` Agentic DX / MCP, `A10` `#8033` Principles) and **loses 5 / 10 axes** (`A01` SIMD Speed **#11/11 DEAD LAST**, `A02` Baseline RSS **#8/11**, `A03` Worst-Case Scaling **#2/11**, `A06` Multi-Year ABI/SemVer **#3/11**, `A08` Stdlib Breadth & Packaging **#4/11**).
 - **Five Brutal SKY Deductions Applied to `alien-libs`:**
@@ -44,7 +44,7 @@
 | `A07` Per-Version Vitals Telemetry & Regression Hard-Gates | `800` | 45.10 | **91.30** (#1) | 50.70 | 58.10 | 62.60 | 36.10 | 58.60 | 49.40 | 40.90 | 30.10 | 28.10 |
 | `A08` Leaf Granularity, Zero-Bloat Packaging & Build Speed | `700` | 79.60 | **75.90** (#9) | 69.80 | 67.50 | 85.80 | 76.70 | 76.00 | 80.60 | 84.00 | 81.90 | 84.80 |
 | `A09` Agentic DX, MCP Registry & Multi-ADE Discoverability | `700` | 47.05 | **74.90** (#1) | 58.40 | 41.80 | 54.65 | 36.00 | 43.90 | 34.80 | 63.80 | 28.30 | 24.50 |
-| `A10` Core Principles Alignment (AIKitLLC/lumilink-be#8033) | `600` | 72.50 | **91.40** (#1) | 75.20 | 69.30 | 72.40 | 67.10 | 61.90 | 72.30 | 64.30 | 60.60 | 68.60 |
+| `A10` Core Principles Alignment (aikit-core-principles@1.0) | `600` | 72.50 | **91.40** (#1) | 75.20 | 69.30 | 72.40 | 67.10 | 61.90 | 72.30 | 64.30 | 60.60 | 68.60 |
 
 ## 4. Axis-by-Axis Gap Analysis (`alien-libs` vs Best Competitor)
 
@@ -63,7 +63,7 @@
 | Axis | Wt | `alien-libs` (Rank) | Best Competitor | Lead Delta | Comp Median | Verified Differentiator |
 |---|---:|---|---|---:|---:|---|
 | `A07` Per-Version Vitals Telemetry & Regression Hard-Gates | `800` | **91.30** (#1/11) | Go Standard Library + golang.org/x (62.60) | **+28.70** | 47.25 | #1/11: Unified vitals_ledger.json (speed + scaling + OS peak RSS + 64KiB GC + PIT bps), make check-vitals >1000 bps regression hard-gate, and 18/18 dedicated per-library GitHub Vitals Issues; minor deduction for single-arch macOS arm64 baseline. |
-| `A10` Core Principles Alignment (AIKitLLC/lumilink-be#8033) | `600` | **91.40** (#1/11) | HuggingFace Rust Core Crates (tokenizers, safetensors, candle-kernels) (75.20) | **+16.20** | 68.95 | #1/11: Native coreprinciples (#8033 SKY/WHY + I*C/E math), hybridbridge (fail-closed SHA-256/MIME/SSRF), redact (secret/PII masking), libvitals drift gate, and ruthless SKY red-team self-scoring. |
+| `A10` Core Principles Alignment (aikit-core-principles@1.0) | `600` | **91.40** (#1/11) | HuggingFace Rust Core Crates (tokenizers, safetensors, candle-kernels) (75.20) | **+16.20** | 68.95 | #1/11: Native coreprinciples (#8033 SKY/WHY + I*C/E math), hybridbridge (fail-closed SHA-256/MIME/SSRF), redact (secret/PII masking), libvitals drift gate, and ruthless SKY red-team self-scoring. |
 | `A04` Compile-Time Effect Purity & Capability Isolation (--caps none) | `1000` | **90.00** (#1/11) | Rust core / Rust Nursery (memchr, hashbrown, regex-automata, half) (76.30) | **+13.70** | 58.45 | Crown jewel (#1/11): 18/18 packages compile standalone under compiler-enforced --caps none (zero ambient IO/FS/net/clock/RNG) with linear !vec uniqueness and bit-for-bit determinism; minor deduction for pre-1.0 compiler maturity. |
 | `A09` Agentic DX, MCP Registry & Multi-ADE Discoverability | `700` | **74.90** (#1/11) | MoonBit moonbitlang/core (63.80) | **+11.10** | 42.85 | #1/11: Built-in MCP server (ade/mcp/), studio://principles/core, vitals/pin queries, 5+ ADE configs & SKILL.md; BRUTALLY penalized (22/100 on S3) for zero mainstream IDE LSP, unreleased alien-deps registry, and zero frontier-LLM pretraining corpus. |
 | `A05` Deterministic Mutation Testing (alien-pit) & Formal/Fuzz Rigor | `1200` | **75.60** (#1/11) | Rust core / Rust Nursery (memchr, hashbrown, regex-automata, half) (68.40) | **+7.20** | 56.70 | 18/18 (100%) packages enforced at alien-pit >= 9000 bps with 0 unviable mutants and zero-LLM-judge NaN/SSRF/header tests; BRUTALLY penalized (26/100 on S3) for zero libFuzzer/OSS-Fuzz million-corpus history and zero Miri/ASan/Kani CI. |

@@ -10,7 +10,7 @@ Fail-closed Hybrid Generative-to-Procedural external-asset verification envelope
 (hb/verify-asset-manifest manifest)           ; BridgeVerdict (ok, error-code, risk-flags)
 ```
 
-- **3-Layer Security (`AIKitLLC/lumilink-be#8033`)**: SSRF scheme/host blocklist, path traversal guard, local-path/secret leak scanner, 64-hex SHA-256 verification, MIME-to-magic-byte matching, and byte/pixel/triangle DoS caps.
+- **3-Layer Security (`aikit-core-principles@1.0`)**: SSRF scheme/host blocklist, path traversal guard, local-path/secret leak scanner, 64-hex SHA-256 verification, MIME-to-magic-byte matching, and byte/pixel/triangle DoS caps.
 
 ## Use it
 

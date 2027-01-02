@@ -2,7 +2,7 @@
 
 Pure-Alien quality sub-daemon command router, hard DoS bounds validator, constant-time SHA-256 receipt chain verifier, and stateful daemon stepper (`--strict-types --caps none`, 0 imports, 0 FFI).
 
-Mirrored from `AIKitLLC/aikit-world-si-desktop` (`#60`, PR `#61`).
+Mirrored from the desktop application that first used it.
 
 ## Exports
 

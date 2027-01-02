@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0",
-  "anchorRef": "AIKitLLC/lumilink-be#8033",
+  "anchorRef": "aikit-core-principles@1.0",
   "gateEngine": "alien-libvitals (vitals/vitals_cli.aln -> build/vitals-cli)",
   "slaBudgets": {
     "max_ns_op": 50000,
@@ -37,15 +37,15 @@
       "folder": "coreprinciples",
       "name": "alien-coreprinciples",
       "prev_version": "0.1.0",
-      "version": "0.1.0",
-      "git_tag": "coreprinciples-v0.1.0",
+      "version": "0.1.1",
+      "git_tag": "coreprinciples-v0.1.1",
       "caps": "none",
       "source_files": "security-governance/coreprinciples/lib/coreprinciples.aln,security-governance/coreprinciples/lib/coreprinciples/doctrine.aln,security-governance/coreprinciples/lib/coreprinciples/envelope.aln,security-governance/coreprinciples/lib/coreprinciples/gate.aln,security-governance/coreprinciples/lib/coreprinciples/hash.aln",
       "prev_source_sha256": "c96728693f59ee29cbf286a2640b5a36ac990421bb5dcf08043ecd7cfaa44922",
-      "source_sha256": "c96728693f59ee29cbf286a2640b5a36ac990421bb5dcf08043ecd7cfaa44922",
+      "source_sha256": "b56640bc0628a7e89b1698d25a84357ea9ca4a6c42f978354dc494224f0af013",
       "prev_manifest_sha256": "a645c55c94c09b1de9dc867cb58eb27b9af694d49e460d736aa43b2d0be2cddf",
-      "manifest_sha256": "a645c55c94c09b1de9dc867cb58eb27b9af694d49e460d736aa43b2d0be2cddf",
-      "pin_spec": "alien-coreprinciples@0.1.0#sha256:c96728693f59ee29cbf286a2640b5a36ac990421bb5dcf08043ecd7cfaa44922",
+      "manifest_sha256": "a803370865bdd3ecf12e893651122890dafaf6499aa2ff887fea43e9fa1c1ad4",
+      "pin_spec": "alien-coreprinciples@0.1.1#sha256:b56640bc0628a7e89b1698d25a84357ea9ca4a6c42f978354dc494224f0af013",
       "alien_pit_bps": 10000,
       "unviable": 0,
       "sla_grade": "A",
@@ -86,7 +86,7 @@
         "total": 175,
         "unviable": 0
       },
-      "changelog": "v0.1.0 baseline verified under default GC & --gc-size 65536 (0 source edits).",
+      "changelog": "Replaced an internal issue reference in comments and, in coreprinciples, in the anchor label text. No change to logic. Mutation tests were rerun with the same score; speed and memory figures are those measured for 0.1.0. The principles hash changes from 513420eebd861a36 to 00897df92ec8dd25 because the label is part of the text it covers.",
       "version_history": [
         {
           "version": "0.1.0",
@@ -100,6 +100,17 @@
           "gc64k_pass": true,
           "sla_grade": "A",
           "notes": "v0.1.0 baseline verified under default GC & --gc-size 65536 (0 source edits)."
+        },
+        {
+          "version": "0.1.1",
+          "source_sha256": "b56640bc0628a7e89b1698d25a84357ea9ca4a6c42f978354dc494224f0af013",
+          "manifest_sha256": "a803370865bdd3ecf12e893651122890dafaf6499aa2ff887fea43e9fa1c1ad4",
+          "pin_spec": "alien-coreprinciples@0.1.1#sha256:b56640bc0628a7e89b1698d25a84357ea9ca4a6c42f978354dc494224f0af013",
+          "pit_gated": true,
+          "alien_pit_bps": 10000,
+          "gc64k_pass": true,
+          "sla_grade": "A",
+          "notes": "Replaced an internal issue reference in comments and, in coreprinciples, in the anchor label text. No change to logic. Mutation tests were rerun with the same score; speed and memory figures are those measured for 0.1.0. The principles hash changes from 513420eebd861a36 to 00897df92ec8dd25 because the label is part of the text it covers."
         }
       ],
       "infra_group": "security-governance",
@@ -404,15 +415,15 @@
       "folder": "libvitals",
       "name": "alien-libvitals",
       "prev_version": "0.1.0",
-      "version": "0.1.0",
-      "git_tag": "libvitals-v0.1.0",
+      "version": "0.1.1",
+      "git_tag": "libvitals-v0.1.1",
       "caps": "none",
       "source_files": "verification-dx/libvitals/lib/libvitals.aln",
       "prev_source_sha256": "eec6b289fb61c2c4ab8fae9a647a7d6b34358f2555b838433036c17d348e00af",
-      "source_sha256": "eec6b289fb61c2c4ab8fae9a647a7d6b34358f2555b838433036c17d348e00af",
+      "source_sha256": "546452990800e646f350087c629279810ebffc18691fe375ad33373bcaebc336",
       "prev_manifest_sha256": "2db0cb94abe27092221fd0d9bd63a473ee3540e416fa9f0ba506f7418d124ba5",
-      "manifest_sha256": "2db0cb94abe27092221fd0d9bd63a473ee3540e416fa9f0ba506f7418d124ba5",
-      "pin_spec": "alien-libvitals@0.1.0#sha256:eec6b289fb61c2c4ab8fae9a647a7d6b34358f2555b838433036c17d348e00af",
+      "manifest_sha256": "adc2e599d16f150b65254808ed50863719a0a68c35a739abb8acbc84356a7dc1",
+      "pin_spec": "alien-libvitals@0.1.1#sha256:546452990800e646f350087c629279810ebffc18691fe375ad33373bcaebc336",
       "alien_pit_bps": 9519,
       "unviable": 0,
       "sla_grade": "A_PLUS",
@@ -453,7 +464,7 @@
         "total": 208,
         "unviable": 0
       },
-      "changelog": "New 18th Pure-Alien leaf package (--caps none): SemVer source-hash drift gate (BLOCK_HASH_DRIFT_WITHOUT_BUMP), immutable <name>@<semver>#sha256:<hex> pin parser, and Vitals SLA & delta evaluator (9519 bps, 198/208, 0 unviable).",
+      "changelog": "Replaced an internal issue reference in comments. No change to logic. Mutation tests were rerun with the same score; speed and memory figures are those measured for 0.1.0.",
       "version_history": [
         {
           "version": "0.1.0",
@@ -467,6 +478,17 @@
           "gc64k_pass": true,
           "sla_grade": "A_PLUS",
           "notes": "New 18th Pure-Alien leaf package (--caps none): SemVer source-hash drift gate (BLOCK_HASH_DRIFT_WITHOUT_BUMP), immutable <name>@<semver>#sha256:<hex> pin parser, and Vitals SLA & delta evaluator (9519 bps, 198/208, 0 unviable)."
+        },
+        {
+          "version": "0.1.1",
+          "source_sha256": "546452990800e646f350087c629279810ebffc18691fe375ad33373bcaebc336",
+          "manifest_sha256": "adc2e599d16f150b65254808ed50863719a0a68c35a739abb8acbc84356a7dc1",
+          "pin_spec": "alien-libvitals@0.1.1#sha256:546452990800e646f350087c629279810ebffc18691fe375ad33373bcaebc336",
+          "pit_gated": true,
+          "alien_pit_bps": 9519,
+          "gc64k_pass": true,
+          "sla_grade": "A_PLUS",
+          "notes": "Replaced an internal issue reference in comments. No change to logic. Mutation tests were rerun with the same score; speed and memory figures are those measured for 0.1.0."
         }
       ],
       "infra_group": "verification-dx",
@@ -1304,15 +1326,15 @@
       "folder": "weightedaxes",
       "name": "alien-weightedaxes",
       "prev_version": "0.1.0",
-      "version": "0.1.0",
-      "git_tag": "weightedaxes-v0.1.0",
+      "version": "0.1.1",
+      "git_tag": "weightedaxes-v0.1.1",
       "caps": "none",
       "source_files": "security-governance/weightedaxes/lib/weightedaxes.aln,security-governance/weightedaxes/lib/weightedaxes/profiles.aln,security-governance/weightedaxes/lib/weightedaxes/ranking.aln,security-governance/weightedaxes/lib/weightedaxes/scoring.aln",
       "prev_source_sha256": "be771f3dc0ffd7f07f59dac3d9954748278d38aa366ae3502a8a2036baec220c",
-      "source_sha256": "be771f3dc0ffd7f07f59dac3d9954748278d38aa366ae3502a8a2036baec220c",
+      "source_sha256": "13ce896fa1e98805ce88d37be88cde8366ce0bae53cd9fbd0c98b07ee032d000",
       "prev_manifest_sha256": "fd31ec030aa02a0a22d6af81e4648a45e900ef75a00eeb72d461c76b1631135e",
-      "manifest_sha256": "fd31ec030aa02a0a22d6af81e4648a45e900ef75a00eeb72d461c76b1631135e",
-      "pin_spec": "alien-weightedaxes@0.1.0#sha256:be771f3dc0ffd7f07f59dac3d9954748278d38aa366ae3502a8a2036baec220c",
+      "manifest_sha256": "a0e430e160386c8ae71d34651f808692467df3ab45b50cbc267a371d1c436b3d",
+      "pin_spec": "alien-weightedaxes@0.1.1#sha256:13ce896fa1e98805ce88d37be88cde8366ce0bae53cd9fbd0c98b07ee032d000",
       "alien_pit_bps": 10000,
       "unviable": 0,
       "sla_grade": "A_PLUS",
@@ -1353,7 +1375,7 @@
         "total": 194,
         "unviable": 0
       },
-      "changelog": "v0.1.0 baseline verified under default GC & --gc-size 65536 (0 source edits).",
+      "changelog": "Replaced an internal issue reference in comments. No change to logic. Mutation tests were rerun with the same score; speed and memory figures are those measured for 0.1.0.",
       "version_history": [
         {
           "version": "0.1.0",
@@ -1367,6 +1389,17 @@
           "gc64k_pass": true,
           "sla_grade": "A_PLUS",
           "notes": "v0.1.0 baseline verified under default GC & --gc-size 65536 (0 source edits)."
+        },
+        {
+          "version": "0.1.1",
+          "source_sha256": "13ce896fa1e98805ce88d37be88cde8366ce0bae53cd9fbd0c98b07ee032d000",
+          "manifest_sha256": "a0e430e160386c8ae71d34651f808692467df3ab45b50cbc267a371d1c436b3d",
+          "pin_spec": "alien-weightedaxes@0.1.1#sha256:13ce896fa1e98805ce88d37be88cde8366ce0bae53cd9fbd0c98b07ee032d000",
+          "pit_gated": true,
+          "alien_pit_bps": 10000,
+          "gc64k_pass": true,
+          "sla_grade": "A_PLUS",
+          "notes": "Replaced an internal issue reference in comments. No change to logic. Mutation tests were rerun with the same score; speed and memory figures are those measured for 0.1.0."
         }
       ],
       "infra_group": "security-governance",

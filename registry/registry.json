@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1.0",
   "layout": "option-b-physical-infra-subdirs",
-  "anchorRef": "AIKitLLC/lumilink-be#8033",
+  "anchorRef": "aikit-core-principles@1.0",
   "packages": [
     {
       "folder": "bitwriter",
@@ -24,7 +24,7 @@
       "infra_group": "security-governance",
       "path": "security-governance/coreprinciples",
       "name": "alien-coreprinciples",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "alien_abi_min": "0.1.1",
       "alien_abi_max": "0.2.0",
       "caps": "none",
@@ -33,10 +33,10 @@
       "unviable": 0,
       "source_repo": "AIKitLLC/alien-libs",
       "summary": "Core Principles v1.0 (#8033) SKY/WHY compliance gate, I*C/E priority math, and studio://principles/core MCP envelope",
-      "manifest_sha256": "a645c55c94c09b1de9dc867cb58eb27b9af694d49e460d736aa43b2d0be2cddf",
+      "manifest_sha256": "a803370865bdd3ecf12e893651122890dafaf6499aa2ff887fea43e9fa1c1ad4",
       "source_files": "security-governance/coreprinciples/lib/coreprinciples.aln,security-governance/coreprinciples/lib/coreprinciples/doctrine.aln,security-governance/coreprinciples/lib/coreprinciples/envelope.aln,security-governance/coreprinciples/lib/coreprinciples/gate.aln,security-governance/coreprinciples/lib/coreprinciples/hash.aln",
-      "source_sha256": "c96728693f59ee29cbf286a2640b5a36ac990421bb5dcf08043ecd7cfaa44922",
-      "pin_spec": "alien-coreprinciples@0.1.0#sha256:c96728693f59ee29cbf286a2640b5a36ac990421bb5dcf08043ecd7cfaa44922"
+      "source_sha256": "b56640bc0628a7e89b1698d25a84357ea9ca4a6c42f978354dc494224f0af013",
+      "pin_spec": "alien-coreprinciples@0.1.1#sha256:b56640bc0628a7e89b1698d25a84357ea9ca4a6c42f978354dc494224f0af013"
     },
     {
       "folder": "cropdiff",
@@ -50,7 +50,7 @@
       "pit_gated": true,
       "alien_pit_bps": 10000,
       "unviable": 0,
-      "source_repo": "AIKitLLC/aikit-world-si-desktop",
+      "source_repo": "AIKitLLC/alien-libs",
       "summary": "Deterministic 5-crop diagnostic refiner and region-preserving visual diff kernel",
       "manifest_sha256": "cf7459470d29e1b999cabc78fed9205dc77e02a008208071657a196c46bb17a5",
       "source_files": "graphics-media/cropdiff/lib/cropdiff.aln,graphics-media/cropdiff/lib/cropdiff/guards.aln,graphics-media/cropdiff/lib/cropdiff/metrics.aln,graphics-media/cropdiff/lib/cropdiff/svg.aln,graphics-media/cropdiff/lib/cropdiff/verdict.aln",
@@ -231,7 +231,7 @@
       "infra_group": "verification-dx",
       "path": "verification-dx/libvitals",
       "name": "alien-libvitals",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "alien_abi_min": "0.1.1",
       "alien_abi_max": "0.2.0",
       "caps": "none",
@@ -240,10 +240,10 @@
       "unviable": 0,
       "source_repo": "AIKitLLC/alien-libs",
       "summary": "Pure-Alien SemVer drift gate, immutable SHA-256 pin parser, and Vitals SLA evaluator",
-      "manifest_sha256": "2db0cb94abe27092221fd0d9bd63a473ee3540e416fa9f0ba506f7418d124ba5",
+      "manifest_sha256": "adc2e599d16f150b65254808ed50863719a0a68c35a739abb8acbc84356a7dc1",
       "source_files": "verification-dx/libvitals/lib/libvitals.aln",
-      "source_sha256": "eec6b289fb61c2c4ab8fae9a647a7d6b34358f2555b838433036c17d348e00af",
-      "pin_spec": "alien-libvitals@0.1.0#sha256:eec6b289fb61c2c4ab8fae9a647a7d6b34358f2555b838433036c17d348e00af"
+      "source_sha256": "546452990800e646f350087c629279810ebffc18691fe375ad33373bcaebc336",
+      "pin_spec": "alien-libvitals@0.1.1#sha256:546452990800e646f350087c629279810ebffc18691fe375ad33373bcaebc336"
     },
     {
       "folder": "lockcheck",
@@ -343,7 +343,7 @@
       "pit_gated": true,
       "alien_pit_bps": 9871,
       "unviable": 0,
-      "source_repo": "AIKitLLC/aikit-world-si-desktop",
+      "source_repo": "AIKitLLC/alien-libs",
       "summary": "Pure-Alien quality sub-daemon router, hard DoS bounds validator, and constant-time chained SHA-256 receipt verifier leaf",
       "manifest_sha256": "b299dfe4029c400e128f544db5bca947dc7da18109f1b129f81ce8bfac27ec60"
     },
@@ -569,7 +569,7 @@
       "pit_gated": true,
       "alien_pit_bps": 9583,
       "unviable": 0,
-      "source_repo": "AIKitLLC/aikit-world-si-desktop",
+      "source_repo": "AIKitLLC/alien-libs",
       "summary": "Deterministic 16-frame luma flicker, block-motion optical-flow jitter and multi-viewport stability gate",
       "manifest_sha256": "7f74ecc4e1a5f403aec3a87565d70840d77f7001144d5f5e9a748c01e1a25c80",
       "source_files": "graphics-media/temporalflicker/lib/temporalflicker.aln",
@@ -667,7 +667,7 @@
       "infra_group": "security-governance",
       "path": "security-governance/weightedaxes",
       "name": "alien-weightedaxes",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "alien_abi_min": "0.1.1",
       "alien_abi_max": "0.2.0",
       "caps": "none",
@@ -676,10 +676,10 @@
       "unviable": 0,
       "source_repo": "AIKitLLC/alien-libs",
       "summary": "Deterministic 30-axis (5x6) multi-level weighted benchmark and ICE priority scorer",
-      "manifest_sha256": "fd31ec030aa02a0a22d6af81e4648a45e900ef75a00eeb72d461c76b1631135e",
+      "manifest_sha256": "a0e430e160386c8ae71d34651f808692467df3ab45b50cbc267a371d1c436b3d",
       "source_files": "security-governance/weightedaxes/lib/weightedaxes.aln,security-governance/weightedaxes/lib/weightedaxes/profiles.aln,security-governance/weightedaxes/lib/weightedaxes/ranking.aln,security-governance/weightedaxes/lib/weightedaxes/scoring.aln",
-      "source_sha256": "be771f3dc0ffd7f07f59dac3d9954748278d38aa366ae3502a8a2036baec220c",
-      "pin_spec": "alien-weightedaxes@0.1.0#sha256:be771f3dc0ffd7f07f59dac3d9954748278d38aa366ae3502a8a2036baec220c"
+      "source_sha256": "13ce896fa1e98805ce88d37be88cde8366ce0bae53cd9fbd0c98b07ee032d000",
+      "pin_spec": "alien-weightedaxes@0.1.1#sha256:13ce896fa1e98805ce88d37be88cde8366ce0bae53cd9fbd0c98b07ee032d000"
     },
     {
       "folder": "wer",

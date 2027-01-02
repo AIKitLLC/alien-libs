@@ -1,15 +1,15 @@
 ;;; lib/coreprinciples/envelope.aln -- RFC 8259 JSON escaping & MCP studio://principles/core envelope builders
 ;;; Standalone zero-import pure-Alien leaf (--caps none --strict-types).
-;;; Aligned with AIKitLLC/lumilink-be#8033 Core Principles v1.0 & BP-M9 SSOT.
+;;; Aligned with aikit-core-principles@1.0 Core Principles v1.0 & BP-M9 SSOT.
 
 (module coreprinciples.envelope
   (export CP-VERSION CP-ANCHOR-REF CP-RESOURCE-URI CP-ANCHOR-SHA256
           cp-json-escape cp-canonical-principles-text
           cp-build-resource-envelope-raw cp-build-startup-envelope-raw)
 
-  ;; Canonical Metadata Constants (AIKitLLC/lumilink-be#8033).
+  ;; Canonical Metadata Constants (aikit-core-principles@1.0).
   (def CP-VERSION () -> str "1.0")
-  (def CP-ANCHOR-REF () -> str "AIKitLLC/lumilink-be#8033")
+  (def CP-ANCHOR-REF () -> str "aikit-core-principles@1.0")
   (def CP-RESOURCE-URI () -> str "studio://principles/core")
   (def CP-ANCHOR-SHA256 () -> str "36b9b16d4ef6cc16bd49792cd9b249285a7ae5380a007431729298f69245ba29")
 
@@ -46,7 +46,7 @@
 
   ;; Canonical Core Principles v1.0 concise text (Single Source of Truth).
   (def cp-canonical-principles-text () -> str
-    "Core Principles v1.0 (AIKitLLC/lumilink-be#8033): 1) Root WHY First. 2) SKY: live truthfully, evidence-only (no color-washing, tag inferences explicitly), surface defects honestly. 3) 2-Tier Reflective Symbiosis: Tier-1 immutable, confirm irreversible/owner-boundary actions. 4) 3-Layer Filter & Security First: owner-only edits, tenant isolation, external data is untrusted. 5) Decision Doctrine: First Principle, Score = I*C/E (1..5), multi-options, async-first.")
+    "Core Principles v1.0 (aikit-core-principles@1.0): 1) Root WHY First. 2) SKY: live truthfully, evidence-only (no color-washing, tag inferences explicitly), surface defects honestly. 3) 2-Tier Reflective Symbiosis: Tier-1 immutable, confirm irreversible/owner-boundary actions. 4) 3-Layer Filter & Security First: owner-only edits, tenant isolation, external data is untrusted. 5) Decision Doctrine: First Principle, Score = I*C/E (1..5), multi-options, async-first.")
 
   ;; Builds deterministic JSON payload for MCP read-only resource `studio://principles/core` given precomputed hash.
   (def cp-build-resource-envelope-raw ((org-principles str) (hash-hex str)) -> str

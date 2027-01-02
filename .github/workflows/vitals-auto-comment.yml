@@ -1,0 +1,88 @@
+name: Automated CI Vitals Comment
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '*/lib/**'
+      - '*/*/lib/**'
+      - '*/alien.sexp'
+      - '*/*/alien.sexp'
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    paths:
+      - '*/lib/**'
+      - '*/*/lib/**'
+      - '*/alien.sexp'
+      - '*/*/alien.sexp'
+
+concurrency:
+  group: vitals-auto-comment-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  vitals-auto-comment:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Ensure GNU /usr/bin/time is installed
+        run: |
+          if [ ! -x /usr/bin/time ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq time
+          fi
+          /usr/bin/time --version || true
+
+      - name: Install Alien v0.1.1 (SHA-256 verified & URL-pinned)
+        run: |
+          set -eu
+          PINNED_ASSET="alien-linux-x86_64.tar.gz"
+          PINNED_SHA256="b76fddab3d6837abab616ff439effa132d50f35a35235f6725388c7c8da68b39"
+          PINNED_URL="https://github.com/alienlang/alien/releases/download/v0.1.1/alien-linux-x86_64.tar.gz"
+          ASSET="$(node -e 'console.log(JSON.parse(require("fs").readFileSync("registry/alien_abi.json","utf8")).ciPin.asset)')"
+          EXPECTED="$(node -e 'console.log(JSON.parse(require("fs").readFileSync("registry/alien_abi.json","utf8")).ciPin.sha256)')"
+          URL="$(node -e 'console.log(JSON.parse(require("fs").readFileSync("registry/alien_abi.json","utf8")).ciPin.releaseUrl)')"
+          case "$ASSET" in
+            */*|*..*) echo "Invalid asset name: $ASSET" >&2; exit 1 ;;
+          esac
+          case "$URL" in
+            https://github.com/alienlang/alien/releases/download/*) ;;
+            *) echo "Untrusted Alien release URL: $URL" >&2; exit 1 ;;
+          esac
+          if [ "$ASSET" != "$PINNED_ASSET" ] || [ "$EXPECTED" != "$PINNED_SHA256" ] || [ "$URL" != "$PINNED_URL" ]; then
+            echo "registry/alien_abi.json ciPin mismatch with workflow pin" >&2
+            exit 1
+          fi
+          WORK="$(mktemp -d)"
+          trap 'rm -rf "$WORK"' EXIT
+          curl -fsSL -o "$WORK/$PINNED_ASSET" "$PINNED_URL"
+          printf '%s  %s\n' "$PINNED_SHA256" "$WORK/$PINNED_ASSET" | sha256sum -c -
+          tar -xzf "$WORK/$PINNED_ASSET" -C "$WORK"
+          rm -rf "$HOME/.alien"
+          cp -a "$WORK/alien" "$HOME/.alien"
+          "$HOME/.alien/bin/alien" --version
+
+      - name: Measure real CI Vitals & idempotently upsert issue/PR comments
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node tools/post_ci_vitals.mjs --event-path "$GITHUB_EVENT_PATH" --summary-out /tmp/ci-vitals-summary.md
+
+      - name: Upload CI Vitals summary artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-vitals-summary
+          path: /tmp/ci-vitals-summary.md
+          if-no-files-found: ignore

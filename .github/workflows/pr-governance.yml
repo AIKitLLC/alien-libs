@@ -1,0 +1,31 @@
+name: PR Governance Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  pr-governance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run PR governance & automated CI vitals unit tests
+        run: |
+          node tools/check_pr_governance.test.mjs
+          node tools/post_ci_vitals.test.mjs
+
+      - name: Validate PR body format & governance contract (fail-closed)
+        if: github.event_name == 'pull_request'
+        run: node tools/check_pr_governance.mjs --event-path "$GITHUB_EVENT_PATH"

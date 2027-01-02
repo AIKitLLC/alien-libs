@@ -1,0 +1,78 @@
+;;; tests/gaussian_test.aln -- Determinism, bit-exact golden vectors, symmetry and distribution checks.
+
+(import gaussian :as g)
+
+(def- check ((label str) (ok bool)) -> i64 !io
+  (if ok 0 (progn (print (cat "FAIL: " label)) 1)))
+
+(def- sum-f32 ((v f32-vec) (i i64) (n i64) (acc f64)) -> f64
+  (if (fx>= i n) acc (sum-f32 v (fx+ i 1) n (f64+ acc (f32-vec-ref v i)))))
+
+(def- sum-sq ((v f32-vec) (i i64) (n i64) (mean f64) (acc f64)) -> f64
+  (if (fx>= i n) acc
+    (let ((d (f64- (f32-vec-ref v i) mean)))
+      (sum-sq v (fx+ i 1) n mean (f64+ acc (f64* d d))))))
+
+(def- all-finite? ((v f32-vec) (i i64) (n i64)) -> bool
+  (cond
+    ((fx>= i n) t)
+    ((f64= (f64- (f32-vec-ref v i) (f32-vec-ref v i)) 0.0) (all-finite? v (fx+ i 1) n))
+    (t nil)))
+
+(def- eq-vec? ((a f32-vec) (b f32-vec) (i i64) (n i64)) -> bool
+  (cond
+    ((fx>= i n) t)
+    ((f64= (f32-vec-ref a i) (f32-vec-ref b i)) (eq-vec? a b (fx+ i 1) n))
+    (t nil)))
+
+(def- bits-match? ((v f32-vec) (want (list i64)) (i i64)) -> bool
+  (cond
+    ((null want) t)
+    ((fx= (f64->f32-bits (f32-vec-ref v i)) (car want)) (bits-match? v (cdr want) (fx+ i 1)))
+    (t nil)))
+
+(def- bits-checksum ((v f32-vec) (i i64) (n i64) (acc i64)) -> i64
+  (if (fx>= i n) acc
+    (bits-checksum v (fx+ i 1) n (fxmod (fx+ (fx* acc 131) (f64->f32-bits (f32-vec-ref v i))) 1000000007))))
+
+(def- abs-f ((x f64)) -> f64 (if (f64< x 0.0) (f64- 0.0 x) x))
+
+(def xa-cli-main () -> i64 (!io)
+  (let* ((n 20000)
+         (a (g/gaussian 42 n))
+         (b (g/gaussian 42 n))
+         (c (g/gaussian 43 64))
+         (s0 (g/gaussian 0 6))
+         (sbig (g/gaussian (fx+ (fxshl 1234567 32) 42) 6))
+         (sneg (g/gaussian -1 6))
+         (sneg-lo (g/gaussian 4294967295 6))
+         (one (g/gaussian 42 1))
+         (odd (g/gaussian 7 17))
+         (empty (g/gaussian 0 0))
+         (neg-n (g/gaussian 42 -5))
+         (mean (f64/ (sum-f32 a 0 n 0.0) (f64 n)))
+         (var (f64/ (sum-sq a 0 n mean 0.0) (f64 n)))
+         (fails (fx+ (check "len even" (fx= (f32-vec-len a) n))
+                (fx+ (check "len one" (and (fx= (f32-vec-len one) 1)
+                                           (fx= (f64->f32-bits (f32-vec-ref one 0)) 3222222495)))
+                (fx+ (check "len odd" (and (fx= (f32-vec-len odd) 17)
+                                           (all-finite? odd 0 17)
+                                           (not (f64= (f32-vec-ref odd 16) 0.0))))
+                (fx+ (check "len zero" (fx= (f32-vec-len empty) 0))
+                (fx+ (check "len neg" (fx= (f32-vec-len neg-n) 0))
+                (fx+ (check "all finite" (all-finite? a 0 n))
+                (fx+ (check "repeatable same seed" (eq-vec? a b 0 n))
+                (fx+ (check "distinct seeds differ" (not (eq-vec? a c 0 64)))
+                (fx+ (check "high seed bits affect output" (not (eq-vec? sneg sneg-lo 0 6)))
+                (fx+ (check "seed 0 exact bits"
+                            (bits-match? s0 (list 3215292303 3198067127 3197833643 3193987123 3201980240 3220107676) 0))
+                (fx+ (check "seed 42 exact bits"
+                            (bits-match? a (list 3222222495 3218855488 1019133300 1064428437 3185891108 1073875631) 0))
+                (fx+ (check "seed big exact bits"
+                            (bits-match? sbig (list 1054284270 1071104442 1057327875 1058770754 1056293843 3203922708) 0))
+                (fx+ (check "seed 42 20k exact checksum" (fx= (bits-checksum a 0 n 0) 797038581))
+                (fx+ (check "mean near 0" (f64< (abs-f mean) 0.03))
+                     (check "variance near 1" (f64< (abs-f (f64- var 1.0)) 0.05))))))))))))))))))
+    (if (fx= fails 0)
+      (progn (print "[PASS] gaussian") 0)
+      (progn (print (cat "[FAIL] gaussian: " (str fails) " checks failed")) 1))))

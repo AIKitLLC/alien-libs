@@ -4,6 +4,11 @@
     "gc64k_limit_mb": 12,
     "max_median_ms": 250
   },
+  "bitwriter": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
   "coreprinciples": {
     "limit_mb": 10,
     "gc64k_limit_mb": 10,
@@ -19,7 +24,22 @@
     "gc64k_limit_mb": 6,
     "max_median_ms": 250
   },
+  "easing": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
+  "fbank": {
+    "limit_mb": 10,
+    "gc64k_limit_mb": 10,
+    "max_median_ms": 250
+  },
   "flowmatch": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
+  "gaussian": {
     "limit_mb": 6,
     "gc64k_limit_mb": 6,
     "max_median_ms": 250
@@ -54,6 +74,11 @@
     "gc64k_limit_mb": 6,
     "max_median_ms": 250
   },
+  "quant": {
+    "limit_mb": 44,
+    "gc64k_limit_mb": 18,
+    "max_median_ms": 350
+  },
   "redact": {
     "limit_mb": 6,
     "gc64k_limit_mb": 6,
@@ -84,12 +109,27 @@
     "gc64k_limit_mb": 6,
     "max_median_ms": 250
   },
+  "statbench": {
+    "limit_mb": 8,
+    "gc64k_limit_mb": 8,
+    "max_median_ms": 250
+  },
   "statemachine": {
     "limit_mb": 6,
     "gc64k_limit_mb": 6,
     "max_median_ms": 250
   },
+  "subtitle": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
   "temporalflicker": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
+  "think": {
     "limit_mb": 6,
     "gc64k_limit_mb": 6,
     "max_median_ms": 250
@@ -104,7 +144,22 @@
     "gc64k_limit_mb": 8,
     "max_median_ms": 250
   },
+  "topk": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
+  "wcag": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
   "weightedaxes": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
+  "wer": {
     "limit_mb": 6,
     "gc64k_limit_mb": 6,
     "max_median_ms": 250

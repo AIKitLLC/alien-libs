@@ -1,0 +1,437 @@
+;;; lib/quant/q8.aln -- Standalone Q8_0 block-32 kernels over raw packed vectors (--caps none)
+;;;
+;;; Leaf library: zero imports, no Tensor or Shape types, so any Alien project can vendor this one file.
+;;; Weights are held once, as two's-complement signed bytes in a u8-vec plus one f32 scale per 32
+;;; weights: 1.125 bytes per weight.
+;;;
+;;; Build native AArch64 targets that have FEAT_DotProd (every Apple Silicon Mac) with
+;;; `--a64-dotprod`. Without it the compiler lowers v.sdot to smull/saddlp/addp, which is about
+;;; half as fast. Results are bit-identical either way.
+
+(module quant.q8
+  (export q8k-block-size q8k-block-count q8k-nonfinite?
+          q8k-quantize-scales q8k-quantize-bytes q8k-dequantize
+          q8k-signed-at q8k-pack-i32 q8k-unpack-i32 q8k-project-packed q8k-matmul-nt)
+
+  ;; Weights per block, matching GGML / Candle BlockQ8_0.
+  (def q8k-block-size () -> i64 32)
+
+  ;; Number of blocks (the last one possibly partial) covering n weights.
+  (def q8k-block-count ((n i64)) -> i64 (fxshr (fx+ n 31) 5))
+
+  ;; Decodes one two's-complement byte.
+  (def- s8 ((b i64)) -> i64 (fx- (fxxor b 128) 128))
+
+  ;; Signed quant value at index i.
+  (def q8k-signed-at ((qb u8-vec) (i i64)) -> i64 (s8 (u8-vec-ref qb i)))
+
+  (def- clamp-i8 ((q i64)) -> i64
+    (cond
+      ((fx> q 126) 127)
+      ((fx< q -127) -128)
+      (t q)))
+
+  (def- pack-i32-loop ((qs i32-vec) (i i64) (n i64) (out !u8-vec)) -> u8-vec
+    (if (fx>= i n) out
+      (pack-i32-loop qs (fx+ i 1) n (u8-vec-set out i (fxand (clamp-i8 (i32-vec-ref qs i)) 255)))))
+
+  ;; Packs i32 quants into signed bytes, clamping to [-128, 127].
+  (def q8k-pack-i32 ((qs i32-vec)) -> u8-vec
+    (let ((n (i32-vec-len qs)))
+      (pack-i32-loop qs 0 n (u8-vec-make n 0))))
+
+  (def- unpack-i32-loop ((qb u8-vec) (i i64) (n i64) (out !i32-vec)) -> i32-vec
+    (if (fx>= i n) out
+      (unpack-i32-loop qb (fx+ i 1) n (i32-vec-set out i (s8 (u8-vec-ref qb i))))))
+
+  ;; Expands signed bytes into a fresh i32-vec (4 bytes per weight; interop and tests only).
+  (def q8k-unpack-i32 ((qb u8-vec)) -> i32-vec
+    (let ((n (u8-vec-len qb)))
+      (unpack-i32-loop qb 0 n (i32-vec-make n 0))))
+
+  ;; ---- Quantization (IEEE-754 magic-bias rounding) ----
+
+  (def- finite-f64? ((v f64)) -> bool
+    (u64< (u64-and (f64->bits v) 9223372036854775807) 9218868437227405312))
+
+  (def- range-has-nonfinite? ((src f32-vec) (off i64) (i i64) (len i64)) -> bool
+    (cond
+      ((fx>= i len) nil)
+      ((not (finite-f64? (f32-vec-ref src (fx+ off i)))) t)
+      (t (range-has-nonfinite? src off (fx+ i 1) len))))
+
+  (def- fill-row-nan ((dst-off i64) (j i64) (n i64) (nan f64) (out !f32-vec)) -> !f32-vec
+    (if (fx>= j n) out
+      (fill-row-nan dst-off (fx+ j 1) n nan (f32-vec-set out (fx+ dst-off j) nan))))
+
+  (def- abs-f64 ((v f64)) -> f64
+    (if (f64< v 0.0) (f64- 0.0 v) v))
+
+  ;; NaN-safe accumulator max: if b is NaN, (f64> b a) is false so finite best a is preserved.
+  (def- max-f64 ((a f64) (b f64)) -> f64
+    (if (f64> b a) b a))
+
+  ;; 4x-unrolled max absolute value over a full 32-element block src[off .. off+32).
+  (def- block-amax32 ((src f32-vec) (off i64) (i i64) (m0 f64) (m1 f64) (m2 f64) (m3 f64)) -> f64
+    (if (fx>= i 32)
+      (max-f64 (max-f64 m0 m1) (max-f64 m2 m3))
+      (let ((idx (fx+ off i)))
+        (block-amax32 src off (fx+ i 4)
+                      (max-f64 m0 (abs-f64 (f32-vec-ref src idx)))
+                      (max-f64 m1 (abs-f64 (f32-vec-ref src (fx+ idx 1))))
+                      (max-f64 m2 (abs-f64 (f32-vec-ref src (fx+ idx 2))))
+                      (max-f64 m3 (abs-f64 (f32-vec-ref src (fx+ idx 3))))))))
+
+  ;; Tail-safe max absolute value over src[off .. off+len).
+  (def- block-amax-tail ((src f32-vec) (off i64) (i i64) (len i64) (best f64)) -> f64
+    (if (fx>= i len) best
+      (block-amax-tail src off (fx+ i 1) len (max-f64 best (abs-f64 (f32-vec-ref src (fx+ off i)))))))
+
+  ;; Branchless zero-call IEEE-754 binary32 round-to-nearest-even into two's-complement u8 [-127, 127]:
+  ;; Adding 12582912.0 (1.5 * 2^23, bits 0x4B400000, low byte 0x00) puts the exact rounded two's-complement
+  ;; byte in the low 8 mantissa bits via inline hardware `fadd` + `fcvt` + `fmov` (zero rt_b_f64_to_int!).
+  (def- round-clamp-q8-u8 ((v f64) (inv-s f64)) -> i64
+    (let* ((s (f64* v inv-s))
+           (c
+             (if (f64= s s)
+               (cond
+                 ((f64> s 127.0) 127.0)
+                 ((f64< s -127.0) -127.0)
+                 (t s))
+               0.0)))
+      (fxand (f64->f32-bits (f64+ c 12582912.0)) 255)))
+
+  ;; Branch-free full-block f32 scale pass over full-blks 32-element blocks starting at src-off.
+  (def- quant-scales-full ((src f32-vec) (src-off i64) (blk i64) (full-blks i64) (sc !f32-vec)) -> !f32-vec
+    (if (fx>= blk full-blks) sc
+      (let* ((amax (block-amax32 src (fx+ src-off (fxshl blk 5)) 0 0.0 0.0 0.0 0.0))
+             (scale (f64/ amax 127.0)))
+        (quant-scales-full src src-off (fx+ blk 1) full-blks (f32-vec-set sc blk scale)))))
+
+  ;; True when any of the first n values is NaN or infinite.
+  (def q8k-nonfinite? ((src f32-vec) (n i64)) -> bool (range-has-nonfinite? src 0 0 n))
+
+  ;; Per-block scales (amax / 127) for n contiguous weights.
+  (def q8k-quantize-scales ((src f32-vec) (n i64)) -> f32-vec
+    (let* ((nblocks (q8k-block-count n))
+           (full (fxshr n 5))
+           (tail (fxand n 31))
+           ((sc1 !f32-vec) (quant-scales-full src 0 0 full (f32-vec-make nblocks 0.0))))
+      (if (fx> tail 0)
+        (f32-vec-set sc1 full (f64/ (block-amax-tail src (fxshl full 5) 0 tail 0.0) 127.0))
+        sc1)))
+
+  (def- quant-bytes-tail ((src f32-vec) (off i64) (i i64) (len i64) (inv-s f64) (qb !u8-vec)) -> !u8-vec
+    (if (fx>= i len) qb
+      (let ((idx (fx+ off i)))
+        (quant-bytes-tail src off (fx+ i 1) len inv-s
+          (u8-vec-set qb idx (round-clamp-q8-u8 (f32-vec-ref src idx) inv-s))))))
+
+  ;; Quantizes one 32-element block directly into packed u8-vec (4x unrolled).
+  (def- quant-act-block32 ((src f32-vec) (src-off i64) (dst-off i64) (i i64) (inv-s f64) (qb !u8-vec)) -> !u8-vec
+    (if (fx>= i 32) qb
+      (let* ((si (fx+ src-off i))
+             (di (fx+ dst-off i))
+             (q0 (round-clamp-q8-u8 (f32-vec-ref src si) inv-s))
+             (q1 (round-clamp-q8-u8 (f32-vec-ref src (fx+ si 1)) inv-s))
+             (q2 (round-clamp-q8-u8 (f32-vec-ref src (fx+ si 2)) inv-s))
+             (q3 (round-clamp-q8-u8 (f32-vec-ref src (fx+ si 3)) inv-s))
+             ((qb1 !u8-vec) (u8-vec-set qb di q0))
+             ((qb2 !u8-vec) (u8-vec-set qb1 (fx+ di 1) q1))
+             ((qb3 !u8-vec) (u8-vec-set qb2 (fx+ di 2) q2)))
+        (quant-act-block32 src src-off dst-off (fx+ i 4) inv-s (u8-vec-set qb3 (fx+ di 3) q3)))))
+
+  ;; Branch-free full-block signed-byte quantization pass over full-blks 32-element blocks.
+  (def- quant-bytes-full ((src f32-vec) (src-off i64) (sc f32-vec) (blk i64) (full-blks i64) (qb !u8-vec)) -> !u8-vec
+    (if (fx>= blk full-blks) qb
+      (let* ((boff (fxshl blk 5))
+             (s (f32-vec-ref sc blk))
+             (inv-s (if (f64> s 0.0) (f64/ 1.0 s) 0.0)))
+        (quant-bytes-full src src-off sc (fx+ blk 1) full-blks
+          (quant-act-block32 src (fx+ src-off boff) boff 0 inv-s qb)))))
+
+  ;; Signed-byte quants for n contiguous weights, given their q8k-quantize-scales result.
+  (def q8k-quantize-bytes ((src f32-vec) (sc f32-vec) (n i64)) -> u8-vec
+    (let* ((full (fxshr n 5))
+           (tail (fxand n 31))
+           ((qb1 !u8-vec) (quant-bytes-full src 0 sc 0 full (u8-vec-make n 0))))
+      (if (fx> tail 0)
+        (let* ((s (f32-vec-ref sc full))
+               (inv-s (if (f64> s 0.0) (f64/ 1.0 s) 0.0)))
+          (quant-bytes-tail src (fxshl full 5) 0 tail inv-s qb1))
+        qb1)))
+
+  (def- dequant-loop ((sc f32-vec) (qb u8-vec) (i i64) (n i64) (out !f32-vec)) -> f32-vec
+    (if (fx>= i n) out
+      (dequant-loop sc qb (fx+ i 1) n
+        (f32-vec-set out i (f64* (f32-vec-ref sc (fxshr i 5)) (f64 (s8 (u8-vec-ref qb i))))))))
+
+  ;; Expands n quantized weights back to f32.
+  (def q8k-dequantize ((sc f32-vec) (qb u8-vec) (n i64)) -> f32-vec
+    (dequant-loop sc qb 0 n (f32-vec-make n 0.0)))
+
+  ;; ---- Activation quantization ----
+
+  ;; Freezes full-block activation scales to f32-vec (preserves static (kind f32-vec) fact!).
+  (def- quant-act-scales ((src f32-vec) (row-off i64) (nb i64)) -> f32-vec
+    (quant-scales-full src row-off 0 nb (f32-vec-make nb 0.0)))
+
+  ;; Freezes full-block activation bytes to u8-vec (preserves static (kind u8-vec) fact!).
+  (def- quant-act-bytes ((src f32-vec) (row-off i64) (asc f32-vec) (nb i64) (k i64)) -> u8-vec
+    (quant-bytes-full src row-off asc 0 nb (u8-vec-make k 0)))
+
+  ;; ---- 16-Wide Signed-Byte SIMD v.sdot Fused Q8_0 x A8_32 Kernel ----
+
+  ;; Unit-stride 32-element signed int8 dot product: auto-vectorized at -O2 into 2x 16-wide v.sdot
+  ;; and fast-path partially inlined inside q8-row-dot-even (zero hot function calls!).
+  (def- s8-dot32 ((w u8-vec) (wo i64) (a u8-vec) (ao i64) (j i64) (acc i64)) -> i64
+    (if (fx>= j 32)
+      acc
+      (let ((wb (fx- (fxxor (u8-vec-ref w (fx+ wo j)) 128) 128))
+            (ab (fx- (fxxor (u8-vec-ref a (fx+ ao j)) 128) 128)))
+        (s8-dot32 w wo a ao (fx+ j 1) (fx+ acc (fx* wb ab))))))
+
+  ;; Dedicated odd-block peel helper so s8-dot32 keeps exactly 2 call sites in q8-row-dot-even.
+  (def- s8-dot32-odd ((w u8-vec) (wo i64) (a u8-vec) (ao i64) (j i64) (acc i64)) -> i64
+    (if (fx>= j 32)
+      acc
+      (let ((wb (fx- (fxxor (u8-vec-ref w (fx+ wo j)) 128) 128))
+            (ab (fx- (fxxor (u8-vec-ref a (fx+ ao j)) 128) 128)))
+        (s8-dot32-odd w wo a ao (fx+ j 1) (fx+ acc (fx* wb ab))))))
+
+  ;; 2-block parity-accumulated row dot (even rem): keeps exactly 2 call sites to s8-dot32
+  ;; so Alien -O2 partially inlines both and unrolls into 4-block (128-elem) straight-line v.sdot!
+  (def- q8-row-dot-even ((w u8-vec) (sc f32-vec) (a u8-vec) (asc f32-vec)
+                         (wb i64) (wo i64) (b i64) (ao i64) (rem i64)
+                         (acc0 f64) (acc1 f64)) -> f64
+    (if (fx>= rem 2)
+      (let* ((d0 (s8-dot32 w wo a ao 0 0))
+             (d1 (s8-dot32 w (fx+ wo 32) a (fx+ ao 32) 0 0))
+             (s0 (f64* (f32-vec-ref sc wb) (f32-vec-ref asc b)))
+             (s1 (f64* (f32-vec-ref sc (fx+ wb 1)) (f32-vec-ref asc (fx+ b 1)))))
+        (q8-row-dot-even w sc a asc (fx+ wb 2) (fx+ wo 64) (fx+ b 2) (fx+ ao 64) (fx- rem 2)
+                         (f64-fma (f64 d0) s0 acc0) (f64-fma (f64 d1) s1 acc1)))
+      (f64+ acc0 acc1)))
+
+  ;; 2-row unrolled dot loop for even nb: writes both rows directly to out (zero tuple alloc)
+  ;; and keeps unit-stride s8-dot32 so Alien -O2 emits native v128 v.sdot SIMD on every block!
+  (def- q8-row-dot-even-2x ((w u8-vec) (sc f32-vec) (a u8-vec) (asc f32-vec)
+                            (wb0 i64) (wo0 i64) (wb1 i64) (wo1 i64)
+                            (b i64) (ao i64) (rem i64)
+                            (acc0 f64) (acc1 f64) (dst-i i64) (out !f32-vec)) -> !f32-vec
+    (if (fx>= rem 2)
+      (let* ((as0 (f32-vec-ref asc b))
+             (as1 (f32-vec-ref asc (fx+ b 1)))
+             (d00 (s8-dot32 w wo0 a ao 0 0))
+             (d01 (s8-dot32 w (fx+ wo0 32) a (fx+ ao 32) 0 0))
+             (d10 (s8-dot32 w wo1 a ao 0 0))
+             (d11 (s8-dot32 w (fx+ wo1 32) a (fx+ ao 32) 0 0))
+             (n0 (f64-fma (f64 d01) (f64* (f32-vec-ref sc (fx+ wb0 1)) as1)
+                          (f64-fma (f64 d00) (f64* (f32-vec-ref sc wb0) as0) acc0)))
+             (n1 (f64-fma (f64 d11) (f64* (f32-vec-ref sc (fx+ wb1 1)) as1)
+                          (f64-fma (f64 d10) (f64* (f32-vec-ref sc wb1) as0) acc1))))
+        (q8-row-dot-even-2x w sc a asc
+                            (fx+ wb0 2) (fx+ wo0 64)
+                            (fx+ wb1 2) (fx+ wo1 64)
+                            (fx+ b 2) (fx+ ao 64) (fx- rem 2)
+                            n0 n1 dst-i out))
+      (let (((out1 !f32-vec) (f32-vec-set out dst-i acc0)))
+        (f32-vec-set out1 (fx+ dst-i 1) acc1))))
+
+  ;; K=128 (nb=4) GEMV: two weight rows per call, blocks unrolled (no inner loop, no alloc).
+  (def- q8-gemv-nb4-2x ((w u8-vec) (sc f32-vec) (a u8-vec) (asc f32-vec)
+                        (wb i64) (wo i64) (i i64) (cnt i64) (dst-off i64)
+                        (out !f32-vec)) -> !f32-vec
+    (if (fx>= (fx+ i 1) cnt)
+      (if (fx>= i cnt) out
+        (let ((dot (q8-row-dot-even w sc a asc wb wo 0 0 4 0.0 0.0)))
+          (f32-vec-set out (fx+ dst-off i) dot)))
+      (let* ((wb1 (fx+ wb 4))
+             (wo1 (fx+ wo 128))
+             (a0 (f32-vec-ref asc 0))
+             (a1 (f32-vec-ref asc 1))
+             (a2 (f32-vec-ref asc 2))
+             (a3 (f32-vec-ref asc 3))
+             (r0 (f64-fma (f64 (s8-dot32 w (fx+ wo 96) a 96 0 0)) (f64* (f32-vec-ref sc (fx+ wb 3)) a3)
+                  (f64-fma (f64 (s8-dot32 w (fx+ wo 64) a 64 0 0)) (f64* (f32-vec-ref sc (fx+ wb 2)) a2)
+                   (f64-fma (f64 (s8-dot32 w (fx+ wo 32) a 32 0 0)) (f64* (f32-vec-ref sc (fx+ wb 1)) a1)
+                    (f64* (f64 (s8-dot32 w wo a 0 0 0)) (f64* (f32-vec-ref sc wb) a0))))))
+             (r1 (f64-fma (f64 (s8-dot32 w (fx+ wo1 96) a 96 0 0)) (f64* (f32-vec-ref sc (fx+ wb1 3)) a3)
+                  (f64-fma (f64 (s8-dot32 w (fx+ wo1 64) a 64 0 0)) (f64* (f32-vec-ref sc (fx+ wb1 2)) a2)
+                   (f64-fma (f64 (s8-dot32 w (fx+ wo1 32) a 32 0 0)) (f64* (f32-vec-ref sc (fx+ wb1 1)) a1)
+                    (f64* (f64 (s8-dot32 w wo1 a 0 0 0)) (f64* (f32-vec-ref sc wb1) a0))))))
+             ((out1 !f32-vec) (f32-vec-set out (fx+ dst-off i) r0)))
+        (q8-gemv-nb4-2x w sc a asc (fx+ wb 8) (fx+ wo 256) (fx+ i 2) cnt dst-off
+          (f32-vec-set out1 (fx+ dst-off (fx+ i 1)) r1)))))
+
+  ;; Straight-line 8-block (K=256, nb=8) 1-row GEMV fast path (zero inner loop, zero alloc).
+  (def- q8-gemv-nb8 ((w u8-vec) (sc f32-vec) (a u8-vec) (asc f32-vec)
+                     (wb i64) (wo i64) (i i64) (cnt i64) (dst-off i64)
+                     (out !f32-vec)) -> !f32-vec
+    (if (fx>= i cnt) out
+      (let ((e0 (f64-fma (f64 (s8-dot32 w (fx+ wo 96) a 96 0 0)) (f64* (f32-vec-ref sc (fx+ wb 3)) (f32-vec-ref asc 3))
+                 (f64-fma (f64 (s8-dot32 w (fx+ wo 64) a 64 0 0)) (f64* (f32-vec-ref sc (fx+ wb 2)) (f32-vec-ref asc 2))
+                  (f64-fma (f64 (s8-dot32 w (fx+ wo 32) a 32 0 0)) (f64* (f32-vec-ref sc (fx+ wb 1)) (f32-vec-ref asc 1))
+                   (f64* (f64 (s8-dot32 w wo a 0 0 0)) (f64* (f32-vec-ref sc wb) (f32-vec-ref asc 0)))))))
+            (e1 (f64-fma (f64 (s8-dot32 w (fx+ wo 224) a 224 0 0)) (f64* (f32-vec-ref sc (fx+ wb 7)) (f32-vec-ref asc 7))
+                 (f64-fma (f64 (s8-dot32 w (fx+ wo 192) a 192 0 0)) (f64* (f32-vec-ref sc (fx+ wb 6)) (f32-vec-ref asc 6))
+                  (f64-fma (f64 (s8-dot32 w (fx+ wo 160) a 160 0 0)) (f64* (f32-vec-ref sc (fx+ wb 5)) (f32-vec-ref asc 5))
+                   (f64* (f64 (s8-dot32 w (fx+ wo 128) a 128 0 0)) (f64* (f32-vec-ref sc (fx+ wb 4)) (f32-vec-ref asc 4))))))))
+        (q8-gemv-nb8 w sc a asc (fx+ wb 8) (fx+ wo 256) (fx+ i 1) cnt dst-off
+          (f32-vec-set out (fx+ dst-off i) (f64+ e0 e1))))))
+
+  ;; Direct 2-row shared-activation loop for even nb (K = 64, 192, 512, ...).
+  (def- q8-gemv-even-range ((w u8-vec) (sc f32-vec) (a u8-vec) (asc f32-vec)
+                            (wb i64) (wo i64) (i i64) (cnt i64) (nb i64) (k i64)
+                            (dst-off i64) (out !f32-vec)) -> !f32-vec
+    (if (fx>= (fx+ i 1) cnt)
+      (if (fx>= i cnt) out
+        (let ((dot (q8-row-dot-even w sc a asc wb wo 0 0 nb 0.0 0.0)))
+          (f32-vec-set out (fx+ dst-off i) dot)))
+      (let (((out1 !f32-vec) (q8-row-dot-even-2x w sc a asc wb wo (fx+ wb nb) (fx+ wo k)
+                                                 0 0 nb 0.0 0.0 (fx+ dst-off i) out)))
+        (q8-gemv-even-range w sc a asc (fx+ wb (fxshl nb 1)) (fx+ wo (fxshl k 1))
+                            (fx+ i 2) cnt nb k dst-off out1))))
+
+  ;; Direct row loop for odd nb (K = 32, 96, 160, ...): peels block 0 then calls q8-row-dot-even.
+  (def- q8-gemv-odd-range ((w u8-vec) (sc f32-vec) (a u8-vec) (asc f32-vec)
+                           (wb i64) (wo i64) (i i64) (cnt i64) (nb i64) (k i64)
+                           (dst-off i64) (out !f32-vec)) -> !f32-vec
+    (if (fx>= i cnt) out
+      (let* ((d0 (s8-dot32-odd w wo a 0 0 0))
+             (s0 (f64* (f32-vec-ref sc wb) (f32-vec-ref asc 0)))
+             (dot (q8-row-dot-even w sc a asc (fx+ wb 1) (fx+ wo 32) 1 32 (fx- nb 1)
+                                   (f64* (f64 d0) s0) 0.0)))
+        (q8-gemv-odd-range w sc a asc (fx+ wb nb) (fx+ wo k) (fx+ i 1) cnt nb k dst-off
+          (f32-vec-set out (fx+ dst-off i) dot)))))
+
+  (def- q8-gemv-range ((w u8-vec) (sc f32-vec) (a u8-vec) (asc f32-vec)
+                       (wb i64) (cnt i64) (nb i64) (k i64) (dst-off i64) (out !f32-vec)) -> !f32-vec
+    (cond
+      ((fx= nb 4) (q8-gemv-nb4-2x w sc a asc wb (fxshl wb 5) 0 cnt dst-off out))
+      ((fx= nb 8) (q8-gemv-nb8 w sc a asc wb (fxshl wb 5) 0 cnt dst-off out))
+      ((fx= (fxand nb 1) 0) (q8-gemv-even-range w sc a asc wb (fxshl wb 5) 0 cnt nb k dst-off out))
+      (t (q8-gemv-odd-range w sc a asc wb (fxshl wb 5) 0 cnt nb k dst-off out))))
+
+  ;; Copies src[0..n) into dst[dst-off..dst-off+n).
+  (def- copy-f32-slice ((src f32-vec) (dst-off i64) (i i64) (n i64) (dst !f32-vec)) -> !f32-vec
+    (if (fx>= i n) dst
+      (copy-f32-slice src dst-off (fx+ i 1) n (f32-vec-set dst (fx+ dst-off i) (f32-vec-ref src i)))))
+
+  ;; 4-way pure par-let row-partitioned GEMV for large matrices (see par-min-macs).
+  (def- q8-gemv-par4 ((w u8-vec) (sc f32-vec) (a u8-vec) (asc f32-vec)
+                      (n i64) (nb i64) (k i64) (dst-off i64) (out !f32-vec)) -> !f32-vec
+    (let* ((q (fxshr n 2))
+           (q2 (fx+ q q))
+           (q3 (fx+ q2 q))
+           (r3 (fx- n (fx* q 3))))
+      (par-let ((p0 (q8-gemv-range w sc a asc 0 q nb k 0 (f32-vec-make q 0.0)))
+                (p1 (q8-gemv-range w sc a asc (fx* q nb) q nb k 0 (f32-vec-make q 0.0)))
+                (p2 (q8-gemv-range w sc a asc (fx* q2 nb) q nb k 0 (f32-vec-make q 0.0)))
+                (p3 (q8-gemv-range w sc a asc (fx* q3 nb) r3 nb k 0 (f32-vec-make r3 0.0))))
+        (copy-f32-slice p3 (fx+ dst-off q3) 0 r3
+          (copy-f32-slice p2 (fx+ dst-off q2) 0 q
+            (copy-f32-slice p1 (fx+ dst-off q) 0 q
+              (copy-f32-slice p0 dst-off 0 q out)))))))
+
+  ;; Multiply-accumulates from which four-way parallel evaluation beats sequential. Measured on an
+  ;; M5 Pro: 262144 MACs was up to 1.2x slower in parallel, 524288 was 1.4x faster.
+  (def- par-min-macs () -> i64 524288)
+
+  ;; Bit-identical (0 ULP) row-parallel vs sequential perf dispatch (approved per audit).
+  (def- q8-gemv-auto ((w u8-vec) (sc f32-vec) (a u8-vec) (asc f32-vec)
+                      (n i64) (nb i64) (k i64) (dst-off i64) (out !f32-vec)) -> !f32-vec
+    (if (and (fx>= n 64) (fx>= (fx* n k) (par-min-macs))) ; pit:ignore[branch,cond_neg,boundary,arith]
+      (q8-gemv-par4 w sc a asc n nb k dst-off out)
+      (q8-gemv-range w sc a asc 0 n nb k dst-off out)))
+
+  ;; ---- Block-aligned path (k % 32 == 0) ----
+
+  ;; Activation rows [i, end) against every weight row. out starts at activation row i0.
+  ;; A row holding NaN or Inf yields an all-NaN output row.
+  (def- fast-rows ((a f32-vec) (sc f32-vec) (qb u8-vec) (i0 i64) (i i64) (end i64) (n i64) (k i64)
+                   (nb i64) (par-rows bool) (out !f32-vec)) -> !f32-vec
+    (if (fx>= i end) out
+      (let* ((row-off (fx* i k))
+             (dst-off (fx* (fx- i i0) n))
+             ((out1 !f32-vec)
+              (if (range-has-nonfinite? a row-off 0 k)
+                (fill-row-nan dst-off 0 n (f64/ 0.0 0.0) out)
+                (let* ((asc (quant-act-scales a row-off nb))
+                       (aqb (quant-act-bytes a row-off asc nb k)))
+                  (if par-rows
+                    (q8-gemv-auto qb sc aqb asc n nb k dst-off out)
+                    (q8-gemv-range qb sc aqb asc 0 n nb k dst-off out))))))
+        (fast-rows a sc qb i0 (fx+ i 1) end n k nb par-rows out1))))
+
+  ;; One batch slice: activation rows [lo, hi) into a fresh (hi - lo) * n vector.
+  (def- fast-slice ((a f32-vec) (sc f32-vec) (qb u8-vec) (lo i64) (hi i64) (n i64) (k i64) (nb i64)) -> f32-vec
+    (fast-rows a sc qb lo lo hi n k nb nil (f32-vec-make (fx* (fx- hi lo) n) 0.0)))
+
+  ;; Splits m >= 4 activation rows into four parallel slices.
+  (def- fast-batch-par4 ((a f32-vec) (sc f32-vec) (qb u8-vec) (m i64) (n i64) (k i64) (nb i64)) -> f32-vec
+    (let* ((h (fxshr m 1))
+           (q1 (fxshr h 1))
+           (q3 (fx+ h (fxshr (fx- m h) 1))))
+      (par-let ((p0 (fast-slice a sc qb 0 q1 n k nb))
+                (p1 (fast-slice a sc qb q1 h n k nb))
+                (p2 (fast-slice a sc qb h q3 n k nb))
+                (p3 (fast-slice a sc qb q3 m n k nb)))
+        (copy-f32-slice p3 (fx* q3 n) 0 (f32-vec-len p3)
+          (copy-f32-slice p2 (fx* h n) 0 (f32-vec-len p2)
+            (copy-f32-slice p1 (fx* q1 n) 0 (f32-vec-len p1)
+              (copy-f32-slice p0 0 0 (f32-vec-len p0) (f32-vec-make (fx* m n) 0.0))))))))
+
+  (def- matmul-fast ((a f32-vec) (sc f32-vec) (qb u8-vec) (m i64) (n i64) (k i64)) -> f32-vec
+    (let ((nb (fxshr k 5)))
+      (if (and (fx>= m 4) (fx>= (fx* m (fx* n k)) (par-min-macs))) ; pit:ignore[branch,cond_neg,boundary,arith]
+        (fast-batch-par4 a sc qb m n k nb)
+        (fast-rows a sc qb 0 0 m n k nb t ; pit:ignore[bool_const]
+                   (f32-vec-make (fx* m n) 0.0)))))
+
+  ;; ---- Fallback for k % 32 != 0 (k >= 1) ----
+
+  (def- q8-block-dot-fallback ((a f32-vec) (a-off i64) (qb u8-vec) (w-off i64) (i i64) (len i64) (acc f64)) -> f64
+    (if (fx>= i len) acc
+      (let ((av (f32-vec-ref a (fx+ a-off i)))
+            (qv (f64 (s8 (u8-vec-ref qb (fx+ w-off i))))))
+        (q8-block-dot-fallback a a-off qb w-off (fx+ i 1) len (f64-fma av qv acc)))))
+
+  (def- q8-row-dot-fallback ((a f32-vec) (a-off i64) (sc f32-vec) (qb u8-vec)
+                             (w-off i64) (pos i64) (k i64) (acc f64)) -> f64
+    (let* ((abs-pos (fx+ w-off pos))
+           (blk-rem (fx- 32 (fxand abs-pos 31)))
+           (rem (fx- k pos))
+           (scale (f32-vec-ref sc (fxshr abs-pos 5))))
+      (if (fx> rem blk-rem)
+        (let ((partial (q8-block-dot-fallback a (fx+ a-off pos) qb abs-pos 0 blk-rem 0.0)))
+          (q8-row-dot-fallback a a-off sc qb w-off (fx+ pos blk-rem) k (f64-fma scale partial acc)))
+        (f64-fma scale (q8-block-dot-fallback a (fx+ a-off pos) qb abs-pos 0 rem 0.0) acc))))
+
+  (def- q8-matmul-row-fallback ((a f32-vec) (a-off i64) (sc f32-vec) (qb u8-vec)
+                                (j i64) (n i64) (k i64) (dst-off i64) (out !f32-vec)) -> !f32-vec
+    (if (fx>= j n) out
+      (let ((dot (q8-row-dot-fallback a a-off sc qb (fx* j k) 0 k 0.0)))
+        (q8-matmul-row-fallback a a-off sc qb (fx+ j 1) n k dst-off (f32-vec-set out (fx+ dst-off j) dot)))))
+
+  (def- q8-matmul-outer-fallback ((a f32-vec) (sc f32-vec) (qb u8-vec)
+                                  (i i64) (m i64) (n i64) (k i64) (out !f32-vec)) -> f32-vec
+    (if (fx>= i m) out
+      (let* ((row-off (fx* i k))
+             (dst-off (fx* i n))
+             ((out1 !f32-vec)
+              (if (range-has-nonfinite? a row-off 0 k)
+                (fill-row-nan dst-off 0 n (f64/ 0.0 0.0) out)
+                (q8-matmul-row-fallback a row-off sc qb 0 n k dst-off out))))
+        (q8-matmul-outer-fallback a sc qb (fx+ i 1) m n k out1))))
+
+  ;; Projects one pre-quantized activation row (k % 32 == 0) against W [n, k]^T.
+  (def q8k-project-packed ((wqb u8-vec) (sc f32-vec) (aqb u8-vec) (asc f32-vec)
+                           (n i64) (k i64)) -> f32-vec
+    (q8-gemv-auto wqb sc aqb asc n (fxshr k 5) k 0 (f32-vec-make n 0.0)))
+
+  ;; A [m, k] @ W [n, k]^T -> [m, n] without dequantizing W. The caller validates dimensions.
+  (def q8k-matmul-nt ((a f32-vec) (sc f32-vec) (qb u8-vec) (m i64) (n i64) (k i64)) -> f32-vec
+    (if (fx= (fxand k 31) 0)
+      (matmul-fast a sc qb m n k)
+      (q8-matmul-outer-fallback a sc qb 0 m n k (f32-vec-make (fx* m n) 0.0)))))

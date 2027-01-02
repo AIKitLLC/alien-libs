@@ -1,0 +1,122 @@
+;;; lib/wcag.aln -- Pure-Alien (--caps none --strict-types) WCAG 2.1 Color Contrast.
+;;; Zero imports and zero floating-point host math.
+;;; Uses an exact precomputed 256-entry sRGB -> micro-luminance [0..1000000] hex-5 ASCII LUT (1280 B).
+;;;   ratio_x100 = floor((hi_lum + 50000) * 100 / (lo_lum + 50000))  -> [100..2100] (1.00:1 .. 21.00:1)
+
+(module wcag
+  (export parse-hex-rgb
+          relative-luminance-u
+          wcag-contrast-x100
+          wcag-passes?
+          contrast-hex-json)
+
+  ;; Exact 256-entry WCAG 2.1 sRGB linearization LUT: round(lin(c/255) * 1000000) as 5 hex digits each.
+  ;; Single literal string so runtime performs zero concatenation/heap allocation.
+  (def- srgb-lut-hex () -> str
+    "00000001300025f0038f004be005ee0071d0084d0097c00aac00bdb00d1300e5d00fb901127012a90143e015e5017a10197001b5301d4b01f5702178023ae025f90285a02ad002d5c02ffe032b7035860386c03b6903e7c041a7044ea0484404bb604f41052e30569e05a7105e5e062630668106ab906f0a07375077f907c98081510862408b11090190953c09a7a09fd30a5470aad70b0820b6490bc2c0c22b0c8450ce7d0d4d00db400e1cd0e8770ef3e0f6220fd231044210b7e112d811a50121e6129991316b1395c1416b14998151e415a50162da16b831744b17d331863b18f62198a81a20f1ab961b53c1bf031c8eb1d2f21dd1b1e7641f1ce1fc5820704211d121cc0227cf2330023e53249c82555e2611626cf1278ed2850c2914d29db12aa372b6e02c3ac2d09b2ddad2eae22f83a305b5313543211732efd33d0734b3535986367fc3769638554394373a33e3b2693c1b93d12e3e0c83f0874006b41074420a2430f54416e4520d462d1473bb484ca496004a75b4b8dd4ca854dc534ee4750062512a45250c5379a54a5055d2d570305835b596ad5aa265bdc65d18e5e57d5f99460dd36223a636c864b7f6605d6756468a9269fea6b5696cb116e0e26f6db70cfd72348739bb750587671e77e0d795257ac667c3d17db667f32480b0b8231c83b57853bc86c4b8850489de88b6f58d02c8e98e9031b91cd2936b3950c096af79855899fe59ba9d9d5809f08ea0bc7a272ba42bba5e76a7a5da9670ab2aeacf18aebaeb086fb255db4276b5fbcb7d2eb9acdbb897bd68ebf4b2c1302c317fc5028c6effc8e02cad32ccc8fcec19d0bd1d2bb5d4bc7d6c06d8c73dad0ddcdd5deecbe0feee313fe52bee746be9645eb84eeda85efcebf1f7ef4240")
+
+  (def- hex-nibble ((b i64)) -> i64
+    (cond
+      ((and (fx>= b 48) (fx<= b 57)) (fx- b 48))
+      ((and (fx>= b 65) (fx<= b 70)) (fx- b 55))
+      ((and (fx>= b 97) (fx<= b 102)) (fx- b 87))
+      (t -1)))
+
+  ;; Reads a 5-hex-digit linearized sRGB channel value [0..1000000] from the LUT.
+  (def- srgb-channel-u ((c i64)) -> i64
+    (let* ((lut (srgb-lut-hex))
+           (off (fx* c 5))
+           (d0 (hex-nibble (byte lut off)))
+           (d1 (hex-nibble (byte lut (fx+ off 1))))
+           (d2 (hex-nibble (byte lut (fx+ off 2))))
+           (d3 (hex-nibble (byte lut (fx+ off 3))))
+           (d4 (hex-nibble (byte lut (fx+ off 4)))))
+      (fx+ (fxshl d0 16)
+           (fx+ (fxshl d1 12)
+                (fx+ (fxshl d2 8)
+                     (fx+ (fxshl d3 4) d4))))))
+
+  ;; Strictly parses #RRGGBB, RRGGBB, #RGB, or RGB into packed rgb24 [0..16777215], or -1.
+  (def parse-hex-rgb ((s str)) -> i64
+    (let* ((n (len s))
+           (start (if (and (fx> n 0) (fx= (byte s 0) 35)) 1 0))
+           (dlen (fx- n start)))
+      (cond
+        ((fx= dlen 6)
+         (let ((h0 (hex-nibble (byte s start)))
+               (h1 (hex-nibble (byte s (fx+ start 1))))
+               (h2 (hex-nibble (byte s (fx+ start 2))))
+               (h3 (hex-nibble (byte s (fx+ start 3))))
+               (h4 (hex-nibble (byte s (fx+ start 4))))
+               (h5 (hex-nibble (byte s (fx+ start 5)))))
+           (if (or (fx< h0 0) (fx< h1 0) (fx< h2 0) (fx< h3 0) (fx< h4 0) (fx< h5 0))
+             -1
+             (fx+ (fxshl (fx+ (fxshl h0 4) h1) 16)
+                  (fx+ (fxshl (fx+ (fxshl h2 4) h3) 8)
+                       (fx+ (fxshl h4 4) h5))))))
+        ((fx= dlen 3)
+         (let ((h0 (hex-nibble (byte s start)))
+               (h1 (hex-nibble (byte s (fx+ start 1))))
+               (h2 (hex-nibble (byte s (fx+ start 2)))))
+           (if (or (fx< h0 0) (fx< h1 0) (fx< h2 0))
+             -1
+             (fx+ (fxshl (fx* h0 17) 16)
+                  (fx+ (fxshl (fx* h1 17) 8) (fx* h2 17))))))
+        (t -1))))
+
+  ;; Returns WCAG 2.1 relative luminance scaled by 1,000,000 ([0..1000000]), or -1 if rgb24 invalid.
+  (def relative-luminance-u ((rgb24 i64)) -> i64
+    (if (or (fx< rgb24 0) (fx> rgb24 16777215))
+      -1
+      (let* ((r (fxand (fxshr rgb24 16) 255))
+             (g (fxand (fxshr rgb24 8) 255))
+             (b (fxand rgb24 255))
+             (lr (srgb-channel-u r))
+             (lg (srgb-channel-u g))
+             (lb (srgb-channel-u b)))
+        (fx/ (fx+ (fx+ (fx* 2126 lr) (fx* 7152 lg)) (fx+ (fx* 722 lb) 5000)) 10000))))
+
+  ;; Returns WCAG 2.1 contrast ratio * 100 (integer floor in [100..2100]), or -1 on invalid rgb24.
+  (def wcag-contrast-x100 ((fg-rgb24 i64) (bg-rgb24 i64)) -> i64
+    (let ((l1 (relative-luminance-u fg-rgb24))
+          (l2 (relative-luminance-u bg-rgb24)))
+      (if (or (fx< l1 0) (fx< l2 0))
+        -1
+        (let* ((diff (fx- l1 l2))
+               (adj (fxand diff (fxshr diff 60)))
+               (hi (fx- l1 adj))
+               (lo (fx+ l2 adj)))
+          (fx/ (fx* (fx+ hi 50000) 100) (fx+ lo 50000))))))
+
+  ;; level-code: 0=AA_normal (450), 1=AA_large (300), 2=AAA_normal (700), 3=AAA_large (450).
+  (def wcag-passes? ((fg-rgb24 i64) (bg-rgb24 i64) (level-code i64)) -> i64
+    (let ((ratio (wcag-contrast-x100 fg-rgb24 bg-rgb24)))
+      (cond
+        ((fx= ratio -1) -1)
+        ((fx= level-code 0) (if (fx>= ratio 450) 1 0))
+        ((fx= level-code 1) (if (fx>= ratio 300) 1 0))
+        ((fx= level-code 2) (if (fx>= ratio 700) 1 0))
+        ((fx= level-code 3) (if (fx>= ratio 450) 1 0))
+        (t -1))))
+
+  (def- bool-json ((b bool)) -> str (if b "true" "false"))
+
+  ;; Public JSON contrast report over hex color strings.
+  (def contrast-hex-json ((fg-hex str) (bg-hex str)) -> str
+    (let ((fg (parse-hex-rgb fg-hex))
+          (bg (parse-hex-rgb bg-hex)))
+      (if (or (fx< fg 0) (fx< bg 0))
+        "{\"valid\":false,\"error_code\":-1}"
+        (let* ((fl (relative-luminance-u fg))
+               (bl (relative-luminance-u bg))
+               (r (wcag-contrast-x100 fg bg)))
+          (cat "{\"valid\":true,\"fg_rgb24\":" (number-to-string fg)
+               ",\"bg_rgb24\":" (number-to-string bg)
+               ",\"fg_lum_u\":" (number-to-string fl)
+               ",\"bg_lum_u\":" (number-to-string bl)
+               ",\"ratio_x100\":" (number-to-string r)
+               ",\"aa_normal\":" (bool-json (fx>= r 450))
+               ",\"aa_large\":" (bool-json (fx>= r 300))
+               ",\"aaa_normal\":" (bool-json (fx>= r 700))
+               ",\"aaa_large\":" (bool-json (fx>= r 450))
+               ",\"engine\":\"alien-wcag\"}"))))))

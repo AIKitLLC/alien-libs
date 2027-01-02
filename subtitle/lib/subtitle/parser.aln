@@ -147,6 +147,11 @@
               (next (fx+ found 1)))
           (if (fx= e pos) next (skip-block s next n))))))
 
+  (def- vtt-directive? ((s str) (pos i64) (e i64) (kw str) (k i64)) -> bool
+    (and (string-eq-at s pos kw)
+         (or (fx= e (fx+ pos k))
+             (ws-inline? (byte s (fx+ pos k))))))
+
   ;; Parses cue blocks from SRT (vtt=nil) or WebVTT body (vtt=t); pos always stays in [0..n].
   (def- parse-loop ((s str) (pos i64) (n i64) (vtt bool) (idx i64) (acc (vec ParsedCue))) -> (vec ParsedCue)
     (if (fx= pos n)
@@ -158,9 +163,9 @@
         (cond
           ((fx= e pos) (parse-loop s next n vtt idx acc))
           ((and vtt
-                (or (string-eq-at s pos "NOTE")
-                    (string-eq-at s pos "STYLE")
-                    (string-eq-at s pos "REGION")))
+                (or (vtt-directive? s pos e "NOTE" 4)
+                    (vtt-directive? s pos e "STYLE" 5)
+                    (vtt-directive? s pos e "REGION" 6)))
            (parse-loop s (skip-block s next n) n vtt idx acc))
           (t
            (let ((tm0 (parse-timing-line s pos e)))
@@ -176,15 +181,17 @@
                 (let* ((found2 (bytes-find-byte s next 10))
                        (nl2 (if (fx= found2 -1) n found2))
                        (e2 (line-content-end s next nl2))
-                       (next2 (if (fx= found2 -1) n (fx+ found2 1)))
-                       (tm1 (parse-timing-line s next e2)))
-                  (if (not (fx= tm1 -1))
-                    (let* ((t0 (fxshr tm1 30))
-                           (t1 (fxand tm1 1073741823))
-                           (body (collect-body s next2 n vtt t (strbuf-new 64))))
-                      (parse-loop s (at body 0) n vtt (fx+ idx 1)
-                                  (vec-push acc (make-parsedcue idx t0 t1 (at body 1)))))
-                    (parse-loop s (skip-block s next2 n) n vtt idx acc)))))))))))
+                       (next2 (if (fx= found2 -1) n (fx+ found2 1))))
+                  (if (fx= e2 next)
+                    (parse-loop s next2 n vtt idx acc)
+                    (let ((tm1 (parse-timing-line s next e2)))
+                      (if (not (fx= tm1 -1))
+                        (let* ((t0 (fxshr tm1 30))
+                               (t1 (fxand tm1 1073741823))
+                               (body (collect-body s next2 n vtt t (strbuf-new 64))))
+                          (parse-loop s (at body 0) n vtt (fx+ idx 1)
+                                      (vec-push acc (make-parsedcue idx t0 t1 (at body 1)))))
+                        (parse-loop s (skip-block s next2 n) n vtt idx acc)))))))))))))
 
   ;; Strictly parses SubRip (.srt) text into ParsedCue records.
   (def parse-srt-raw ((src str)) -> (vec ParsedCue)

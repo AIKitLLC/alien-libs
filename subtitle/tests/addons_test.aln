@@ -111,7 +111,21 @@
                     (fx= (vec-len (sp/parse-vtt-raw "WEBVTT")) 0)
                     (equal (sp/parsedcue-text (vec-ref (sp/parse-vtt-raw "WEBVTT\n\n00:00.000 --> 00:01.000\na&") 0)) "a&")
                     (fx= (vec-len (sp/parse-vtt-raw "WEBVTT\n\nNOTE eof")) 0)
-                    (fx= (vec-len (sp/parse-vtt-raw "WEBVTT\n\nNOTE line1\nline2")) 0)))))
+                    (fx= (vec-len (sp/parse-vtt-raw "WEBVTT\n\nNOTE line1\nline2")) 0)
+                    ;; Regression: WebVTT header metadata / SRT stray line + blank line must NOT drop next cue!
+                    (let ((v-hdr (sp/parse-vtt-raw "WEBVTT\nKind: captions\n\nNOTE\nignored\n\nSTYLE foo\nignored\n\nREGION bar\nignored\n\n00:00.000 --> 00:01.000\nFirst\n\n00:02.000 --> 00:03.000\nSecond\n"))
+                          (s-stray (sp/parse-srt-raw "stray\n\n1\n00:00:00,000 --> 00:00:01,000\nFirst\n\n2\n00:00:02,000 --> 00:00:03,000\nSecond\n"))
+                          (v-ids (sp/parse-vtt-raw "WEBVTT\n\nNOTES-1\n00:00.000 --> 00:01.000\nOne\n\nSTYLE-2\n00:02.000 --> 00:03.000\nTwo\n\nREGION-3\n00:04.000 --> 00:05.000\nThree\n")))
+                      (and (fx= (vec-len v-hdr) 2)
+                           (equal (sp/parsedcue-text (vec-ref v-hdr 0)) "First")
+                           (equal (sp/parsedcue-text (vec-ref v-hdr 1)) "Second")
+                           (fx= (vec-len s-stray) 2)
+                           (equal (sp/parsedcue-text (vec-ref s-stray 0)) "First")
+                           (equal (sp/parsedcue-text (vec-ref s-stray 1)) "Second")
+                           (fx= (vec-len v-ids) 3)
+                           (equal (sp/parsedcue-text (vec-ref v-ids 0)) "One")
+                           (equal (sp/parsedcue-text (vec-ref v-ids 1)) "Two")
+                           (equal (sp/parsedcue-text (vec-ref v-ids 2)) "Three")))))))
     (fx+ (fx+ f0 f1) (fx+ f2 f3))))
 
 (def- test-sync () -> i64 !io

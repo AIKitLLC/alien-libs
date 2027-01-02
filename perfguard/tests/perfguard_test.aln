@@ -1,0 +1,244 @@
+;;; tests/perfguard_test.aln -- Deterministic boundary, adversarial & mutant-killing tests for alien-perfguard.
+(import perfguard :as pg)
+
+(def- eq-i64 ((what str) (got i64) (want i64)) -> i64 !io
+  (if (fx= got want)
+    0
+    (progn
+      (print (cat "[FAIL] " what " got=" (str got) " want=" (str want)))
+      1)))
+
+(def- eq-str ((what str) (got str) (want str)) -> i64 !io
+  (if (equal got want)
+    0
+    (progn
+      (print (cat "[FAIL] " what " got=" got " want=" want))
+      1)))
+
+(def- eq-bool ((what str) (got bool) (want bool)) -> i64 !io
+  (if (or (and got want) (and (not got) (not want)))
+    0
+    (progn
+      (print (cat "[FAIL] " what " bool mismatch"))
+      1)))
+
+(def- sum-list ((xs (list i64)) (acc i64)) -> i64
+  (if (null xs) acc (sum-list (cdr xs) (fx+ acc (car xs)))))
+
+(def- test-constants-and-units () -> i64 !io
+  (let ((mx (pg/PG-MAX-INPUT))
+        (mxm (pg/PG-MAX-MIB))
+        (mib (pg/PG-MIB)))
+    (sum-list
+      (list
+        (eq-i64 "PG-MIB" mib 1048576)
+        (eq-i64 "PG-MAX-INPUT" mx 281474976710656)
+        (eq-i64 "PG-MAX-MIB" mxm 268435456)
+        (eq-str "PG-OK" (pg/PG-OK) "ok")
+        (eq-str "PG-ERR-CMD-FAILED" (pg/PG-ERR-CMD-FAILED) "mem-command-failed")
+        (eq-str "PG-ERR-NO-LIMIT" (pg/PG-ERR-NO-LIMIT) "mem-no-limit")
+        (eq-str "PG-ERR-NO-MEASURE" (pg/PG-ERR-NO-MEASURE) "mem-no-measure")
+        (eq-str "PG-ERR-BUDGET-LOOSENED" (pg/PG-ERR-BUDGET-LOOSENED) "mem-budget-loosened")
+        (eq-str "PG-ERR-MEM-OVER" (pg/PG-ERR-MEM-OVER) "mem-over-limit")
+        (eq-str "PG-ERR-PERF-OVER" (pg/PG-ERR-PERF-OVER) "perf-over-limit")
+        (eq-str "PG-ERR-GROWTH-FAIL" (pg/PG-ERR-GROWTH-FAIL) "mem-growth-failed")
+        ;; mib-to-bytes boundaries
+        (eq-i64 "mib 0" (pg/mib-to-bytes 0) 0)
+        (eq-i64 "mib -1" (pg/mib-to-bytes -1) -1)
+        (eq-i64 "mib 1" (pg/mib-to-bytes 1) 1048576)
+        (eq-i64 "mib 7" (pg/mib-to-bytes 7) 7340032)
+        (eq-i64 "mib max" (pg/mib-to-bytes mxm) mx)
+        (eq-i64 "mib max+1" (pg/mib-to-bytes (fx+ mxm 1)) -1)
+        ;; bytes-to-kib-ceil boundaries
+        (eq-i64 "kib -1" (pg/bytes-to-kib-ceil -1) -1)
+        (eq-i64 "kib 0" (pg/bytes-to-kib-ceil 0) 0)
+        (eq-i64 "kib 1" (pg/bytes-to-kib-ceil 1) 1)
+        (eq-i64 "kib 1024" (pg/bytes-to-kib-ceil 1024) 1)
+        (eq-i64 "kib 1025" (pg/bytes-to-kib-ceil 1025) 2)
+        (eq-i64 "kib 2500" (pg/bytes-to-kib-ceil 2500) 3)
+        (eq-i64 "kib max" (pg/bytes-to-kib-ceil mx) 274877906944)
+        (eq-i64 "kib max+1" (pg/bytes-to-kib-ceil (fx+ mx 1)) -1)
+        ;; noise-floor-bytes boundaries
+        (eq-i64 "nf 0" (pg/noise-floor-bytes 0) 0)
+        (eq-i64 "nf -5" (pg/noise-floor-bytes -5) 0)
+        (eq-i64 "nf max+1" (pg/noise-floor-bytes (fx+ mx 1)) 0)
+        (eq-i64 "nf small" (pg/noise-floor-bytes 2097152) 1048576)
+        (eq-i64 "nf 20MiB exact" (pg/noise-floor-bytes 20971520) 1048576)
+        (eq-i64 "nf 20MiB+20" (pg/noise-floor-bytes 20971540) 1048577)
+        (eq-i64 "nf 40MiB" (pg/noise-floor-bytes 41943040) 2097152)
+        (eq-i64 "nf max" (pg/noise-floor-bytes mx) 14073748835532))
+      0)))
+
+(def- test-classify-invalid () -> i64 !io
+  (let ((mx (pg/PG-MAX-INPUT))
+        (over (fx+ (pg/PG-MAX-INPUT) 1)))
+    (sum-list
+      (list
+        ;; Non-positive n0/n1/n2 or p0/p1/p2 (one invalid at a time)
+        (eq-str "inv n0=0" (pg/classify-growth 0 10 20 100 100 100) "invalid")
+        (eq-str "inv n0=-1" (pg/classify-growth -1 10 20 100 100 100) "invalid")
+        (eq-str "inv n1=0" (pg/classify-growth 1 0 20 100 100 100) "invalid")
+        (eq-str "inv n2=0" (pg/classify-growth 1 10 0 100 100 100) "invalid")
+        (eq-str "inv p0=0" (pg/classify-growth 1 10 20 0 100 100) "invalid")
+        (eq-str "inv p1=0" (pg/classify-growth 1 10 20 100 0 100) "invalid")
+        (eq-str "inv p2=0" (pg/classify-growth 1 10 20 100 100 0) "invalid")
+        ;; Over PG-MAX-INPUT (one at a time)
+        (eq-str "inv n0 over" (pg/classify-growth over 10 20 100 100 100) "invalid")
+        (eq-str "inv n1 over" (pg/classify-growth 1 over 20 100 100 100) "invalid")
+        (eq-str "inv n2 over" (pg/classify-growth 1 10 over 100 100 100) "invalid")
+        (eq-str "inv p0 over" (pg/classify-growth 1 10 20 over 100 100) "invalid")
+        (eq-str "inv p1 over" (pg/classify-growth 1 10 20 100 over 100) "invalid")
+        (eq-str "inv p2 over" (pg/classify-growth 1 10 20 100 100 over) "invalid")
+        ;; Non-rising sizes
+        (eq-str "inv n0=n1" (pg/classify-growth 10 10 20 100 100 100) "invalid")
+        (eq-str "inv n0>n1" (pg/classify-growth 15 10 20 100 100 100) "invalid")
+        (eq-str "inv n1=n2" (pg/classify-growth 10 20 20 100 100 100) "invalid")
+        (eq-str "inv n1>n2" (pg/classify-growth 10 25 20 100 100 100) "invalid")
+        ;; Max valid boundary accepted
+        (eq-str "valid at mx" (pg/classify-growth 1 2 mx mx mx mx) "flat"))
+      0)))
+
+(def- test-classify-growth () -> i64 !io
+  (let ((mib (pg/PG-MIB)))
+    (sum-list
+      (list
+        ;; Flat: identical, shrinking, exact noise floor boundary (1 MiB)
+        (eq-str "flat same" (pg/classify-growth 100 200 300 (fx* 2 mib) (fx* 2 mib) (fx* 2 mib)) "flat")
+        (eq-str "flat shrink" (pg/classify-growth 100 200 300 (fx* 3 mib) (fx* 2 mib) mib) "flat")
+        (eq-str "flat exact floor" (pg/classify-growth 100 200 300 (fx* 2 mib) (fx* 2 mib) (fx* 3 mib)) "flat")
+        (eq-str "flat exact floor p1" (pg/classify-growth 100 200 300 (fx* 2 mib) (fx* 3 mib) (fx* 2 mib)) "flat")
+        ;; Just above noise floor (+1 byte) triggers slope evaluation
+        (eq-str "above floor super" (pg/classify-growth 100 200 300 (fx* 2 mib) (fx* 2 mib) (fx+ (fx* 3 mib) 1)) "superlinear")
+        ;; Spike at p1 > p0 + floor, drop at p2 < p1 => dp2 <= 0 => linear (sub-linear / saturating)
+        (eq-str "p1 spike dp2<0" (pg/classify-growth 100 200 300 (fx* 2 mib) (fx* 5 mib) (fx* 4 mib)) "linear")
+        (eq-str "p1 spike dp2=0" (pg/classify-growth 100 200 300 (fx* 2 mib) (fx* 5 mib) (fx* 5 mib)) "linear")
+        ;; Fractional-slope dp2=-1 / dp2=0 / dp2=1 boundary tests (q2=0 in frac-gt? if dp2 guard dropped!)
+        (eq-str "dp2=-1 small q2" (pg/classify-growth 1 10000001 10000002 (fx* 2 mib) (fx* 4 mib) (fx- (fx* 4 mib) 1)) "linear")
+        (eq-str "dp2=0 small q2" (pg/classify-growth 1 10000001 10000002 (fx* 2 mib) (fx* 4 mib) (fx* 4 mib)) "linear")
+        (eq-str "dp2=1 steep super" (pg/classify-growth 1 10000001 10000002 (fx* 2 mib) (fx* 4 mib) (fx+ (fx* 4 mib) 1)) "superlinear")
+        ;; dp1 <= 0 with dp2 > 0 above floor => superlinear; dp1=1 steep initial slope => linear
+        (eq-str "dp1=0 dp2>0" (pg/classify-growth 100 200 300 (fx* 2 mib) (fx* 2 mib) (fx* 4 mib)) "superlinear")
+        (eq-str "dp1<0 dp2>0" (pg/classify-growth 100 200 300 (fx* 3 mib) (fx* 2 mib) (fx* 5 mib)) "superlinear")
+        (eq-str "dp1=0 small q1" (pg/classify-growth 1 2 10000002 (fx* 2 mib) (fx* 2 mib) (fx* 4 mib)) "superlinear")
+        (eq-str "dp1=-1 small q1" (pg/classify-growth 1 2 10000002 (fx* 3 mib) (fx- (fx* 3 mib) 1) (fx* 5 mib)) "superlinear")
+        (eq-str "dp1=1 high s1 lin" (pg/classify-growth 1 2 10000002 (fx* 2 mib) (fx+ (fx* 2 mib) 1) (fx* 4 mib)) "linear")
+        ;; Exact 1.5x slope boundary (3/2): s1 = 2 MiB / 100, s2 = 3 MiB / 100 => exact 1.5x => linear!
+        (eq-str "exact 1.5x eq dn" (pg/classify-growth 100 200 300 (fx* 2 mib) (fx* 4 mib) (fx* 7 mib)) "linear")
+        ;; 1 byte above 1.5x => superlinear!
+        (eq-str "just over 1.5x" (pg/classify-growth 100 200 300 (fx* 2 mib) (fx* 4 mib) (fx+ (fx* 7 mib) 1)) "superlinear")
+        ;; 1 byte below 1.5x => linear!
+        (eq-str "just under 1.5x" (pg/classify-growth 100 200 300 (fx* 2 mib) (fx* 4 mib) (fx- (fx* 7 mib) 1)) "linear")
+        ;; Asymmetric step sizes dn1 != dn2 testing multi-step continued fraction (frac-gt?)
+        ;; dn1 = 7, dn2 = 13: dp1 = 2000000, dp2 = 5571428 -> 2*dp2/dn2 vs 3*dp1/dn1:
+        ;; 2*5571428*7 = 77999992 vs 3*2000000*13 = 78000000 => linear
+        (eq-str "cf asym linear" (pg/classify-growth 10 17 30 2000000 4000000 9571428) "linear")
+        ;; 2*5571429*7 = 78000006 > 78000000 => superlinear
+        (eq-str "cf asym super" (pg/classify-growth 10 17 30 2000000 4000000 9571429) "superlinear")
+        ;; Continued fraction r2=0 branch: (2*dp2)/dn2 = 3/2, (3*dp1)/dn1 = 1/1 -> q1=1,q2=1,r1=1,r2=0 => superlinear
+        ;; Choose dn1=300, dn2=200, dp1=1000000 (3*dp1/dn1 = 10000 exact), dp2=1000050 (2*dp2/dn2 = 10000 + 100/200)
+        (eq-str "cf r2=0 super" (pg/classify-growth 100 400 600 2000000 3000000 4000050) "superlinear")
+        ;; Continued fraction r1=0 branch: (2*dp2)/dn2 = 10000 exact, (3*dp1)/dn1 = 10000 + 1/300 => linear
+        (eq-str "cf r1=0 linear" (pg/classify-growth 100 400 600 2000000 3000100 4000000) "linear")
+        ;; Large non-overflowing 61-bit values (would overflow naive 61-bit dp2*dn1 multiplication!)
+        ;; dn1 = 1000000000, dn2 = 2000000000, dp1 = 10000000000, dp2 = 30000000000 => exact 1.5x => linear
+        (eq-str "big exact 1.5x" (pg/classify-growth 1000000000 2000000000 4000000000 10000000000 20000000000 50000000000) "linear")
+        (eq-str "big over 1.5x" (pg/classify-growth 1000000000 2000000000 4000000000 10000000000 20000000000 50000000001) "superlinear")
+        ;; 5% noise floor kicks in for large p0 = 40 MiB (floor = 2 MiB)
+        (eq-str "pct floor flat" (pg/classify-growth 10 20 30 (fx* 40 mib) (fx* 40 mib) (fx* 42 mib)) "flat")
+        (eq-str "pct floor over" (pg/classify-growth 10 20 30 (fx* 40 mib) (fx* 40 mib) (fx+ (fx* 42 mib) 1)) "superlinear"))
+      0)))
+
+(def- test-policy-and-budgets () -> i64 !io
+  (let ((mx (pg/PG-MAX-INPUT))
+        (over (fx+ (pg/PG-MAX-INPUT) 1)))
+    (sum-list
+      (list
+        ;; growth-allowed? truth table
+        (eq-bool "allow flat/flat" (pg/growth-allowed? "flat" "flat") t)
+        (eq-bool "allow linear/flat" (pg/growth-allowed? "linear" "flat") nil)
+        (eq-bool "allow super/flat" (pg/growth-allowed? "superlinear" "flat") nil)
+        (eq-bool "allow invalid/flat" (pg/growth-allowed? "invalid" "flat") nil)
+        (eq-bool "allow flat/linear" (pg/growth-allowed? "flat" "linear") t)
+        (eq-bool "allow linear/linear" (pg/growth-allowed? "linear" "linear") t)
+        (eq-bool "allow super/linear" (pg/growth-allowed? "superlinear" "linear") nil)
+        (eq-bool "allow invalid/linear" (pg/growth-allowed? "invalid" "linear") nil)
+        (eq-bool "allow flat/unknown" (pg/growth-allowed? "flat" "quadratic") nil)
+        ;; effective-limit-bytes & limit-loosened?
+        (eq-i64 "eff both invalid" (pg/effective-limit-bytes 0 0) 0)
+        (eq-i64 "eff only comm" (pg/effective-limit-bytes 8000 0) 8000)
+        (eq-i64 "eff only req" (pg/effective-limit-bytes 0 5000) 5000)
+        (eq-i64 "eff tighten" (pg/effective-limit-bytes 8000 6000) 6000)
+        (eq-i64 "eff same" (pg/effective-limit-bytes 8000 8000) 8000)
+        (eq-i64 "eff clamp loosen" (pg/effective-limit-bytes 8000 12000) 8000)
+        (eq-i64 "eff comm over" (pg/effective-limit-bytes over 5000) 5000)
+        (eq-i64 "eff req over" (pg/effective-limit-bytes 8000 over) 8000)
+        (eq-bool "loosen no comm" (pg/limit-loosened? 0 9000) nil)
+        (eq-bool "loosen comm over" (pg/limit-loosened? over 9000) nil)
+        (eq-bool "loosen tighten" (pg/limit-loosened? 8000 7999) nil)
+        (eq-bool "loosen equal" (pg/limit-loosened? 8000 8000) nil)
+        (eq-bool "loosen raised" (pg/limit-loosened? 8000 8001) t)
+        ;; check-mem-budget
+        (eq-str "mem exit!=0" (pg/check-mem-budget 1 100 1000) "mem-command-failed")
+        (eq-str "mem no limit 0" (pg/check-mem-budget 0 100 0) "mem-no-limit")
+        (eq-str "mem no limit over" (pg/check-mem-budget 0 100 over) "mem-no-limit")
+        (eq-str "mem no meas 0" (pg/check-mem-budget 0 0 1000) "mem-no-measure")
+        (eq-str "mem no meas over" (pg/check-mem-budget 0 over 1000) "mem-no-measure")
+        (eq-str "mem over 1" (pg/check-mem-budget 0 1001 1000) "mem-over-limit")
+        (eq-str "mem exact ok" (pg/check-mem-budget 0 1000 1000) "ok")
+        (eq-str "mem under ok" (pg/check-mem-budget 0 999 1000) "ok")
+        (eq-str "mem max ok" (pg/check-mem-budget 0 mx mx) "ok")
+        ;; check-latency-budget
+        (eq-str "lat exit!=0" (pg/check-latency-budget 2 100 1000) "mem-command-failed")
+        (eq-str "lat no limit" (pg/check-latency-budget 0 100 0) "mem-no-limit")
+        (eq-str "lat no meas" (pg/check-latency-budget 0 0 1000) "mem-no-measure")
+        (eq-str "lat over" (pg/check-latency-budget 0 1001 1000) "perf-over-limit")
+        (eq-str "lat exact ok" (pg/check-latency-budget 0 1000 1000) "ok")
+        (eq-str "lat under ok" (pg/check-latency-budget 0 500 1000) "ok"))
+      0)))
+
+(def- test-full-gate () -> i64 !io
+  (let* ((mib (pg/PG-MIB))
+         (v-ok (pg/check-full-gate 0 (fx* 3 mib) (fx* 8 mib) (fx* 6 mib) 1500 5000 10 20 30 (fx* 2 mib) (fx* 2 mib) (fx* 2 mib) "flat"))
+         (v-loosen (pg/check-full-gate 0 (fx* 3 mib) (fx* 8 mib) (fx* 9 mib) 1500 5000 10 20 30 (fx* 2 mib) (fx* 2 mib) (fx* 2 mib) "flat"))
+         (v-mem (pg/check-full-gate 0 (fx* 9 mib) (fx* 8 mib) 0 1500 5000 10 20 30 (fx* 2 mib) (fx* 2 mib) (fx* 2 mib) "flat"))
+         (v-lat (pg/check-full-gate 0 (fx* 3 mib) (fx* 8 mib) 0 6000 5000 10 20 30 (fx* 2 mib) (fx* 2 mib) (fx* 2 mib) "flat"))
+         (v-grow (pg/check-full-gate 0 (fx* 3 mib) (fx* 8 mib) 0 1500 5000 10 20 30 (fx* 2 mib) (fx* 4 mib) (fx* 10 mib) "linear"))
+         (v-bad (pg/check-full-gate 0 0 0 0 0 0 10 20 30 (fx* 2 mib) (fx* 2 mib) (fx* 2 mib) "flat"))
+         (v-no-peak (pg/check-full-gate 0 0 (fx* 8 mib) 0 0 5000 10 20 30 (fx* 2 mib) (fx* 2 mib) (fx* 2 mib) "flat"))
+         (v-no-lim (pg/check-full-gate 0 (fx* 3 mib) 0 0 1500 0 10 20 30 (fx* 2 mib) (fx* 2 mib) (fx* 2 mib) "flat")))
+    (sum-list
+      (list
+        (eq-bool "fg ok passed" (pg/GateVerdict-passed v-ok) t)
+        (eq-str "fg ok code" (pg/GateVerdict-code v-ok) "ok")
+        (eq-str "fg ok growth" (pg/GateVerdict-growth v-ok) "flat")
+        (eq-i64 "fg ok eff" (pg/GateVerdict-effective-mem-limit v-ok) (fx* 6 mib))
+        (eq-i64 "fg ok hr-b" (pg/GateVerdict-headroom-bytes v-ok) (fx* 3 mib))
+        (eq-i64 "fg ok hr-us" (pg/GateVerdict-headroom-us v-ok) 3500)
+        (eq-bool "fg loosen passed" (pg/GateVerdict-passed v-loosen) nil)
+        (eq-str "fg loosen code" (pg/GateVerdict-code v-loosen) "mem-budget-loosened")
+        (eq-bool "fg mem passed" (pg/GateVerdict-passed v-mem) nil)
+        (eq-str "fg mem code" (pg/GateVerdict-code v-mem) "mem-over-limit")
+        (eq-i64 "fg mem hr-b" (pg/GateVerdict-headroom-bytes v-mem) (fx- 0 mib))
+        (eq-bool "fg lat passed" (pg/GateVerdict-passed v-lat) nil)
+        (eq-str "fg lat code" (pg/GateVerdict-code v-lat) "perf-over-limit")
+        (eq-i64 "fg lat hr-us" (pg/GateVerdict-headroom-us v-lat) -1000)
+        (eq-bool "fg grow passed" (pg/GateVerdict-passed v-grow) nil)
+        (eq-str "fg grow code" (pg/GateVerdict-code v-grow) "mem-growth-failed")
+        (eq-str "fg grow class" (pg/GateVerdict-growth v-grow) "superlinear")
+        (eq-bool "fg bad passed" (pg/GateVerdict-passed v-bad) nil)
+        (eq-i64 "fg bad hr-b" (pg/GateVerdict-headroom-bytes v-bad) 0)
+        (eq-i64 "fg bad hr-us" (pg/GateVerdict-headroom-us v-bad) 0)
+        (eq-str "fg no-peak code" (pg/GateVerdict-code v-no-peak) "mem-no-measure")
+        (eq-i64 "fg no-peak hr-b" (pg/GateVerdict-headroom-bytes v-no-peak) 0)
+        (eq-i64 "fg no-peak hr-us" (pg/GateVerdict-headroom-us v-no-peak) 0)
+        (eq-str "fg no-lim code" (pg/GateVerdict-code v-no-lim) "mem-no-limit")
+        (eq-i64 "fg no-lim hr-b" (pg/GateVerdict-headroom-bytes v-no-lim) 0)
+        (eq-i64 "fg no-lim hr-us" (pg/GateVerdict-headroom-us v-no-lim) 0))
+      0)))
+
+(def xa-cli-main () -> i64 !io
+  (let ((bad (fx+ (fx+ (test-constants-and-units) (test-classify-invalid))
+                  (fx+ (test-classify-growth) (fx+ (test-policy-and-budgets) (test-full-gate))))))
+    (progn
+      (print (if (fx= bad 0) "[PASS] perfguard" (cat "[FAIL] perfguard: " (str bad))))
+      (if (fx= bad 0) 0 (error "perfguard: tests failed" bad)))))

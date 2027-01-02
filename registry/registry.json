@@ -116,6 +116,20 @@
       "manifest_sha256": "56de949bd2d515799ec8e7082fd8de3e9bd9f13744230a5841dc16d13393d9f0"
     },
     {
+      "folder": "perfguard",
+      "name": "alien-perfguard",
+      "version": "0.1.0",
+      "alien_abi_min": "0.1.1",
+      "alien_abi_max": "0.2.0",
+      "caps": "none",
+      "pit_gated": true,
+      "alien_pit_bps": 9740,
+      "unviable": 0,
+      "source_repo": "AIKitLLC/alien-libs",
+      "summary": "Deterministic 3-size memory-growth classifier and fail-closed RSS and latency budget-cap verifier",
+      "manifest_sha256": "69209b70e38bda92b1c0e71f095dfcdaccf16f4787fed0496f689e71b84b6c93"
+    },
+    {
       "folder": "pose14",
       "name": "alien-pose14",
       "version": "0.1.0",

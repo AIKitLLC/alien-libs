@@ -1,0 +1,44 @@
+;;; lib/gaussian.aln -- Repeatable Gaussian noise from a seed (--caps none).
+;;;
+;;; xoshiro128++ (32-bit words, public domain algorithm by Blackman and Vigna) and the Box-Muller transform. The same
+;;; seed gives the same picture on every machine, but not the same picture as other programs.
+
+(module gaussian
+  (import ml.math_pure :as m)
+  (export gaussian)
+
+  (def- u32 ((x i64)) -> i64 (fxand x 4294967295))
+  (def- rotl ((x i64) (k i64)) -> i64 (u32 (fxxor (fxshl x k) (fxshr x (fx- 32 k)))))
+  ;; Low 32 bits of a product, without leaving the 61-bit integer range.
+  (def- mul32 ((a i64) (b i64)) -> i64
+    (u32 (fx+ (fx* a (fxand b 65535)) (fxshl (fxand (fx* a (fxshr b 16)) 65535) 16))))
+
+  ;; splitmix32 finalizer of x.
+  (def- mix ((x i64)) -> i64
+    (let* ((z0 (u32 x)) (z1 (mul32 (fxxor z0 (fxshr z0 16)) 569420461)) (z2 (mul32 (fxxor z1 (fxshr z1 15)) 1935289751)))
+      (fxxor z2 (fxshr z2 15))))
+
+  ;; Register-only Box-Muller loop (zero heap struct allocation per PRNG step).
+  (def- loop ((a i64) (b i64) (c i64) (d i64) (i i64) (n i64) (out !f32-vec)) -> f32-vec
+    (if (fx>= i n)
+      out
+      (let* ((out1 (u32 (fx+ (rotl (u32 (fx+ a d)) 7) a)))
+             (c1 (fxxor c a)) (d1 (fxxor d b)) (b1 (fxxor b c1)) (a1 (fxxor a d1))
+             (c2 (fxxor c1 (u32 (fxshl b 9)))) (d2 (rotl d1 11))
+             (out2 (u32 (fx+ (rotl (u32 (fx+ a1 d2)) 7) a1)))
+             (c3 (fxxor c2 a1)) (d3 (fxxor d2 b1)) (b2 (fxxor b1 c3)) (a2 (fxxor a1 d3))
+             (c4 (fxxor c3 (u32 (fxshl b1 9)))) (d4 (rotl d3 11))
+             (u (f64* (f64+ (f64 out1) 1.0) 2.3283064365386963e-10))
+             (ang (f64* 6.283185307179586 (f64* (f64 out2) 2.3283064365386963e-10)))
+             (k (f64sqrt (f64* -2.0 (m/log u))))
+             ((o1 !f32-vec) (f32-vec-set out i (f64* k (m/cos ang)))))
+        (loop a2 b2 c4 d4 (fx+ i 2) n (if (fx< (fx+ i 1) n) (f32-vec-set o1 (fx+ i 1) (f64* k (m/sin ang))) o1)))))
+
+  ;; n values with mean 0 and variance 1.
+  (def gaussian ((seed i64) (n i64)) -> f32-vec
+    (if (fx< n 1)
+      (f32-vec-make 0 0.0)
+      (let ((s (fxxor (u32 seed) (mix (fxand (fxshr seed 32) 268435455)))))
+        (loop (mix (fx+ s 2654435769)) (mix (fx+ s 5308871538))
+              (mix (fx+ s 7963307307)) (mix (fx+ s 10617743076))
+              0 n (f32-vec-make n 0.0))))))

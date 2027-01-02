@@ -1,0 +1,356 @@
+;;; lib/subtitle.aln -- Subtitle, Vosk JSON, and SenseVoice rich-tag formatters.
+;;; Pure (--strict-types --caps none) leaf covering SRT/VTT/CSV/LRC/JSON and tag stripping.
+
+(module subtitle
+  (import sjson :as sj)
+  (import ml.math_pure :as mp)
+  (export WordSpan make-wordspan wordspan-text wordspan-t-start wordspan-t-end wordspan-t-word wordspan-logp wordspan-join
+          Cue make-cue cue-idx cue-start-s cue-end-s cue-text
+          format-ts-srt format-ts-vtt format-ts-lrc
+          words-to-cues cues-to-srt cues-to-vtt cues-to-csv cues-to-lrc cues-to-json
+          vosk-result-json strip-rich-tags keep-rich-tags)
+
+  ;; Timed word span produced by an ASR decoder or aligner.
+  (struct WordSpan
+    (text str)
+    (t-start f64)
+    (t-end f64)
+    (t-word f64)
+    (logp f64)
+    (join bool))
+
+  ;; Single timed subtitle cue with 1-based index and start/end times in seconds.
+  (struct Cue (idx i64) (start-s f64) (end-s f64) (text str))
+
+  ;; Converts seconds to non-negative rounded milliseconds clamped to 99:59:59,999.
+  (def- clamp-time-ms ((sec f64)) -> i64
+    (ensures (and (fx>= result 0) (fx<= result 359999999)))
+    (cond
+      ((not (f64= (f64- sec sec) 0.0)) 0)
+      ((f64< sec 0.0) 0)
+      ((f64> sec 359999.999) 359999999)
+      (t (f64->int (f64+ (f64* sec 1000.0) 0.5)))))
+
+  ;; Converts seconds to non-negative rounded centiseconds clamped to 99:59.99.
+  (def- clamp-time-cs ((sec f64)) -> i64
+    (ensures (and (fx>= result 0) (fx<= result 599999)))
+    (cond
+      ((not (f64= (f64- sec sec) 0.0)) 0)
+      ((f64< sec 0.0) 0)
+      ((f64> sec 5999.99) 599999)
+      (t (f64->int (f64+ (f64* sec 100.0) 0.5)))))
+
+  ;; Pushes integer n zero-padded to exact width w (2 or 3 digits) into out.
+  (def- push-pad-dig ((out !strbuf) (n i64) (w i64)) -> !strbuf
+    (requires (and (fx>= n 0) (or (fx= w 2) (fx= w 3))))
+    (cond
+      ((fx= w 2)
+       (strbuf-push-byte!
+         (strbuf-push-byte! out (fx+ 48 (fxmod (fx/ n 10) 10)))
+         (fx+ 48 (fxmod n 10))))
+      (t
+       (strbuf-push-byte!
+         (strbuf-push-byte!
+           (strbuf-push-byte! out (fx+ 48 (fxmod (fx/ n 100) 10)))
+           (fx+ 48 (fxmod (fx/ n 10) 10)))
+         (fx+ 48 (fxmod n 10))))))
+
+  ;; Appends HH:MM:SS<sep>mmm directly into out without intermediate string allocation.
+  (def- push-ts-hms! ((out !strbuf) (sec f64) (sep i64)) -> !strbuf
+    (let* ((tot-ms (clamp-time-ms sec))
+           (ms (fxmod tot-ms 1000))
+           (tot-s (fx/ tot-ms 1000))
+           (s (fxmod tot-s 60))
+           (tot-m (fx/ tot-s 60))
+           (m (fxmod tot-m 60))
+           (h (fx/ tot-m 60))
+           ((o1 !strbuf) (strbuf-push-byte! (push-pad-dig out h 2) 58))
+           ((o2 !strbuf) (strbuf-push-byte! (push-pad-dig o1 m 2) 58))
+           ((o3 !strbuf) (strbuf-push-byte! (push-pad-dig o2 s 2) sep)))
+      (push-pad-dig o3 ms 3)))
+
+  ;; Formats seconds as SRT timestamp HH:MM:SS,mmm.
+  (def format-ts-srt ((sec f64)) -> str
+    (strbuf-to-str (push-ts-hms! (strbuf-new 12) sec 44)))
+
+  ;; Formats seconds as WebVTT timestamp HH:MM:SS.mmm.
+  (def format-ts-vtt ((sec f64)) -> str
+    (strbuf-to-str (push-ts-hms! (strbuf-new 12) sec 46)))
+
+  ;; Appends [MM:SS.xx] directly into out without intermediate string allocation.
+  (def- push-ts-lrc! ((out !strbuf) (sec f64)) -> !strbuf
+    (let* ((tot-cs (clamp-time-cs sec))
+           (cs (fxmod tot-cs 100))
+           (tot-s (fx/ tot-cs 100))
+           (s (fxmod tot-s 60))
+           (m (fx/ tot-s 60))
+           ((o0 !strbuf) (strbuf-push-byte! out 91))
+           ((o1 !strbuf) (strbuf-push-byte! (push-pad-dig o0 m 2) 58))
+           ((o2 !strbuf) (strbuf-push-byte! (push-pad-dig o1 s 2) 46)))
+      (strbuf-push-byte! (push-pad-dig o2 cs 2) 93)))
+
+  ;; Formats seconds as LRC timestamp [MM:SS.xx].
+  (def format-ts-lrc ((sec f64)) -> str
+    (strbuf-to-str (push-ts-lrc! (strbuf-new 10) sec)))
+
+  ;; Formats a finite f64 for JSON output (falls back to "0" for non-finite values).
+  (def- json-f64 ((x f64)) -> str
+    (if (f64= (f64- x x) 0.0) (f64->str x) "0"))
+
+  ;; Converts log-probability to [0, 1] confidence (returns 0.0 for NaN or -Inf).
+  (def- logp-to-prob ((lp f64)) -> f64
+    (cond
+      ((not (f64= (f64- lp lp) 0.0)) 0.0)
+      ((f64> lp 0.0) 1.0)
+      ((f64< lp -20.0) 0.0)
+      (t (mp/exp lp))))
+
+  ;; True when non-empty word ends with ASCII sentence-end punctuation '.', '?', or '!'.
+  (def- ends-sentence? ((w str)) -> bool
+    (requires (fx> (len w) 0))
+    (let ((b (byte w (fx- (len w) 1))))
+      (or (fx= b 46) (fx= b 63) (fx= b 33))))
+
+  ;; Appends one WordSpan text onto cue buffer out, prepending space if non-empty.
+  (def- push-cue-word ((out !strbuf) (w WordSpan) (count i64)) -> !strbuf
+    (let* ((t0 (wordspan-text w))
+           ((o1 !strbuf) (if (and (fx> count 0) (not (wordspan-join w)))
+                           (strbuf-push-byte! out 32)
+                           out)))
+      (strbuf-push-str! o1 t0)))
+
+  ;; Groups WordSpan entries into Cue records splitting on sentence end, word cap, or duration.
+  (def- group-cues-loop ((ws (vec WordSpan)) (n i64) (i i64) (max-w i64) (max-d f64)
+                         (cue-i i64) (st f64) (en f64) (cnt i64)
+                         (buf !strbuf) (acc (vec Cue))) -> (vec Cue)
+    (if (fx>= i n)
+      (if (fx> cnt 0)
+        (vec-push acc (make-cue cue-i st (if (f64> en st) en st) (strbuf-to-str buf)))
+        acc)
+      (let* ((w (vec-ref ws i))
+             (wt (wordspan-text w))
+             (ws-s (wordspan-t-start w))
+             (ws-e (wordspan-t-end w)))
+        (if (fx= (len wt) 0)
+          (group-cues-loop ws n (fx+ i 1) max-w max-d cue-i st en cnt buf acc)
+          (let* ((st1 (if (fx= cnt 0) ws-s st))
+                 (en1 (if (or (fx= cnt 0) (f64> ws-e en)) ws-e en))
+                 (cnt1 (fx+ cnt 1))
+                 ((b1 !strbuf) (push-cue-word buf w cnt))
+                 (dur (f64- en1 st1))
+                 (flush (or (ends-sentence? wt) (fx>= cnt1 max-w) (f64> dur max-d))))
+            (if flush
+              (group-cues-loop ws n (fx+ i 1) max-w max-d (fx+ cue-i 1) 0.0 0.0 0
+                (strbuf-new 64)
+                (vec-push acc (make-cue cue-i st1 (if (f64> en1 st1) en1 st1) (strbuf-to-str b1))))
+              (group-cues-loop ws n (fx+ i 1) max-w max-d cue-i st1 en1 cnt1 b1 acc)))))))
+
+  ;; Groups WordSpan vector into timed subtitle cues with safe parameter clamps.
+  (def words-to-cues ((ws (vec WordSpan)) (max-words i64) (max-dur-s f64)) -> (vec Cue)
+    (let* ((md (if (or (not (f64= (f64- max-dur-s max-dur-s) 0.0)) (f64< max-dur-s 0.1))
+                 5.0
+                 max-dur-s))
+           ((empty (vec Cue)) (vec)))
+      (group-cues-loop ws (vec-len ws) 0 max-words md 1 0.0 0.0 0 (strbuf-new 64) empty)))
+
+  ;; Appends SRT cue payload stripping CR and collapsing blank lines ("\n\n" -> "\n") so cues cannot split.
+  (def- push-srt-text! ((s str) (n i64) (i i64) (prev-nl bool) (out !strbuf)) -> !strbuf
+    (if (fx>= i n)
+      out
+      (let ((b (byte s i)))
+        (cond
+          ((fx= b 13) (push-srt-text! s n (fx+ i 1) prev-nl out))
+          ((fx= b 10)
+           (if prev-nl
+             (push-srt-text! s n (fx+ i 1) t out)
+             (push-srt-text! s n (fx+ i 1) t (strbuf-push-byte! out 10))))
+          (t
+           (push-srt-text! s n (fx+ i 1) nil (strbuf-push-byte! out b)))))))
+
+  ;; Formats cue list as SubRip (.srt) text.
+  (def- srt-loop ((cues (vec Cue)) (n i64) (i i64) (out !strbuf)) -> str
+    (if (fx>= i n)
+      (strbuf-to-str out)
+      (let* ((c (vec-ref cues i))
+             (txt (cue-text c))
+             ((o1 !strbuf) (if (fx> i 0) (strbuf-push-byte! out 10) out))
+             ((o2 !strbuf) (strbuf-push-str! o1 (str (cue-idx c))))
+             ((o3 !strbuf) (strbuf-push-byte! o2 10))
+             ((o4 !strbuf) (push-ts-hms! o3 (cue-start-s c) 44))
+             ((o5 !strbuf) (strbuf-push-str! o4 " --> "))
+             ((o6 !strbuf) (push-ts-hms! o5 (cue-end-s c) 44))
+             ((o7 !strbuf) (strbuf-push-byte! o6 10))
+             ((o8 !strbuf) (push-srt-text! txt (len txt) 0 t o7)))
+        (srt-loop cues n (fx+ i 1) (strbuf-push-byte! o8 10)))))
+
+  ;; Exports cues as SubRip (.srt) subtitle string.
+  (def cues-to-srt ((cues (vec Cue))) -> str
+    (srt-loop cues (vec-len cues) 0 (strbuf-new 128)))
+
+  ;; Appends WebVTT cue payload collapsing blank lines ("\n\n" -> "\n") and escaping "-->" as "--&gt;".
+  (def- push-vtt-text! ((s str) (n i64) (i i64) (prev-nl bool) (out !strbuf)) -> !strbuf
+    (if (fx>= i n)
+      out
+      (let ((b (byte s i)))
+        (cond
+          ((fx= b 13) (push-vtt-text! s n (fx+ i 1) prev-nl out))
+          ((fx= b 10)
+           (if prev-nl
+             (push-vtt-text! s n (fx+ i 1) t out)
+             (push-vtt-text! s n (fx+ i 1) t (strbuf-push-byte! out 10))))
+          ((and (fx< (fx+ i 2) n)
+                (fx= b 45)
+                (fx= (byte s (fx+ i 1)) 45)
+                (fx= (byte s (fx+ i 2)) 62))
+           (push-vtt-text! s n (fx+ i 3) nil (strbuf-push-str! out "--&gt;")))
+          (t
+           (push-vtt-text! s n (fx+ i 1) nil (strbuf-push-byte! out b)))))))
+
+  ;; Formats cue list as WebVTT (.vtt) text.
+  (def- vtt-loop ((cues (vec Cue)) (n i64) (i i64) (out !strbuf)) -> str
+    (if (fx>= i n)
+      (strbuf-to-str out)
+      (let* ((c (vec-ref cues i))
+             (txt (cue-text c))
+             ((o1 !strbuf) (strbuf-push-byte! out 10))
+             ((o2 !strbuf) (push-ts-hms! o1 (cue-start-s c) 46))
+             ((o3 !strbuf) (strbuf-push-str! o2 " --> "))
+             ((o4 !strbuf) (push-ts-hms! o3 (cue-end-s c) 46))
+             ((o5 !strbuf) (strbuf-push-byte! o4 10))
+             ((o6 !strbuf) (push-vtt-text! txt (len txt) 0 t o5)))
+        (vtt-loop cues n (fx+ i 1) (strbuf-push-byte! o6 10)))))
+
+  ;; Exports cues as WebVTT (.vtt) subtitle string with WEBVTT header.
+  (def cues-to-vtt ((cues (vec Cue))) -> str
+    (vtt-loop cues (vec-len cues) 0 (strbuf-push-str! (strbuf-new 128) "WEBVTT\n")))
+
+  ;; Appends RFC 4180 CSV-escaped string field wrapped in double quotes.
+  (def- push-csv-esc ((s str) (n i64) (i i64) (out !strbuf)) -> !strbuf
+    (if (fx>= i n)
+      (strbuf-push-byte! out 34)
+      (let* ((b (byte s i))
+             ((o1 !strbuf) (if (fx= b 34) (strbuf-push-byte! out 34) out)))
+        (push-csv-esc s n (fx+ i 1) (strbuf-push-byte! o1 b)))))
+
+  ;; Formats cue list as CSV rows (start,end,text).
+  (def- csv-loop ((cues (vec Cue)) (n i64) (i i64) (out !strbuf)) -> str
+    (if (fx>= i n)
+      (strbuf-to-str out)
+      (let* ((c (vec-ref cues i))
+             (txt (cue-text c))
+             ((o1 !strbuf) (strbuf-push-str! out (str (clamp-time-ms (cue-start-s c)))))
+             ((o2 !strbuf) (strbuf-push-byte! o1 44))
+             ((o3 !strbuf) (strbuf-push-str! o2 (str (clamp-time-ms (cue-end-s c)))))
+             ((o4 !strbuf) (strbuf-push-str! o3 ",\""))
+             ((o5 !strbuf) (push-csv-esc txt (len txt) 0 o4)))
+        (csv-loop cues n (fx+ i 1) (strbuf-push-byte! o5 10)))))
+
+  ;; Exports cues as CSV string with millisecond start/end columns.
+  (def cues-to-csv ((cues (vec Cue))) -> str
+    (csv-loop cues (vec-len cues) 0 (strbuf-push-str! (strbuf-new 128) "start,end,text\n")))
+
+  ;; Formats cue list as LRC lines.
+  (def- lrc-loop ((cues (vec Cue)) (n i64) (i i64) (out !strbuf)) -> str
+    (if (fx>= i n)
+      (strbuf-to-str out)
+      (let* ((c (vec-ref cues i))
+             ((o1 !strbuf) (push-ts-lrc! out (cue-start-s c)))
+             ((o2 !strbuf) (strbuf-push-str! o1 (cue-text c))))
+        (lrc-loop cues n (fx+ i 1) (strbuf-push-byte! o2 10)))))
+
+  ;; Exports cues as LRC lyric timestamp format.
+  (def cues-to-lrc ((cues (vec Cue))) -> str
+    (lrc-loop cues (vec-len cues) 0 (strbuf-new 128)))
+
+  ;; Formats cue list as a strict RFC 8259 JSON object array string.
+  (def- json-cues-loop ((cues (vec Cue)) (n i64) (i i64) (out !strbuf)) -> str
+    (if (fx>= i n)
+      (strbuf-to-str (strbuf-push-byte! out 93))
+      (let* ((c (vec-ref cues i))
+             ((o0 !strbuf) (if (fx> i 0) (strbuf-push-byte! out 44) out))
+             ((o1 !strbuf) (strbuf-push-str! o0 "{\"index\":"))
+             ((o2 !strbuf) (strbuf-push-str! o1 (str (cue-idx c))))
+             ((o3 !strbuf) (strbuf-push-str! o2 ",\"start\":"))
+             ((o4 !strbuf) (strbuf-push-str! o3 (json-f64 (cue-start-s c))))
+             ((o5 !strbuf) (strbuf-push-str! o4 ",\"end\":"))
+             ((o6 !strbuf) (strbuf-push-str! o5 (json-f64 (cue-end-s c))))
+             ((o7 !strbuf) (strbuf-push-str! o6 ",\"text\":\""))
+             ((o8 !strbuf) (strbuf-push-str! o7 (sj/json-escape (cue-text c)))))
+        (json-cues-loop cues n (fx+ i 1) (strbuf-push-str! o8 "\"}")))))
+
+  ;; Exports cues as strict RFC 8259 JSON array string.
+  (def cues-to-json ((cues (vec Cue))) -> str
+    (json-cues-loop cues (vec-len cues) 0 (strbuf-push-byte! (strbuf-new 128) 91)))
+
+  ;; Joins WordSpan texts into a plain transcript string respecting join flags.
+  (def- join-spans-loop ((ws (vec WordSpan)) (n i64) (i i64) (cnt i64) (out !strbuf)) -> str
+    (if (fx>= i n)
+      (strbuf-to-str out)
+      (let ((w (vec-ref ws i)))
+        (if (fx= (len (wordspan-text w)) 0)
+          (join-spans-loop ws n (fx+ i 1) cnt out)
+          (join-spans-loop ws n (fx+ i 1) (fx+ cnt 1) (push-cue-word out w cnt))))))
+
+  ;; Formats Vosk final word-confidence result array entries.
+  (def- vosk-words-loop ((ws (vec WordSpan)) (n i64) (i i64) (emitted i64)
+                         (out !strbuf)) -> !strbuf
+    (if (fx>= i n)
+      (strbuf-push-byte! out 93)
+      (let* ((w (vec-ref ws i))
+             (wt (wordspan-text w)))
+        (if (fx= (len wt) 0)
+          (vosk-words-loop ws n (fx+ i 1) emitted out)
+          (let* ((conf (logp-to-prob (wordspan-logp w)))
+                 ((o0 !strbuf) (if (fx> emitted 0) (strbuf-push-byte! out 44) out))
+                 ((o1 !strbuf) (strbuf-push-str! o0 "{\"conf\":"))
+                 ((o2 !strbuf) (strbuf-push-str! o1 (json-f64 conf)))
+                 ((o3 !strbuf) (strbuf-push-str! o2 ",\"end\":"))
+                 ((o4 !strbuf) (strbuf-push-str! o3 (json-f64 (wordspan-t-end w))))
+                 ((o5 !strbuf) (strbuf-push-str! o4 ",\"start\":"))
+                 ((o6 !strbuf) (strbuf-push-str! o5 (json-f64 (wordspan-t-start w))))
+                 ((o7 !strbuf) (strbuf-push-str! o6 ",\"word\":\""))
+                 ((o8 !strbuf) (strbuf-push-str! o7 (sj/json-escape wt))))
+            (vosk-words-loop ws n (fx+ i 1) (fx+ emitted 1) (strbuf-push-str! o8 "\"}")))))))
+
+  ;; Formats Vosk-compatible partial or final word-confidence JSON payload.
+  (def vosk-result-json ((ws (vec WordSpan)) (is-final bool)) -> str
+    (let ((text (join-spans-loop ws (vec-len ws) 0 0 (strbuf-new 64))))
+      (if (not is-final)
+        (let* (((o1 !strbuf) (strbuf-push-str! (strbuf-new 64) "{\"partial\":\""))
+               ((o2 !strbuf) (strbuf-push-str! o1 (sj/json-escape text))))
+          (strbuf-to-str (strbuf-push-str! o2 "\"}")))
+        (let* (((o1 !strbuf) (strbuf-push-str! (strbuf-new 128) "{\"result\":["))
+               ((o2 !strbuf) (vosk-words-loop ws (vec-len ws) 0 0 o1))
+               ((o3 !strbuf) (strbuf-push-str! o2 ",\"text\":\""))
+               ((o4 !strbuf) (strbuf-push-str! o3 (sj/json-escape text))))
+          (strbuf-to-str (strbuf-push-str! o4 "\"}"))))))
+
+  ;; Finds byte index right after closing "|>" starting from i, or -1 if unclosed or nested.
+  (def- find-tag-end ((s str) (n i64) (i i64)) -> i64
+    (decreases (if (fx>= i n) 0 (fx- n i)))
+    (cond
+      ((fx>= (fx+ i 1) n) -1)
+      ((and (fx= (byte s i) 60) (fx= (byte s (fx+ i 1)) 124)) -1)
+      ((and (fx= (byte s i) 124) (fx= (byte s (fx+ i 1)) 62)) (fx+ i 2))
+      (t (find-tag-end s n (fx+ i 1)))))
+
+  ;; Scans s extracting SenseVoice "<|...|>" rich tags into tags and plain text into out.
+  (def- scan-tags-loop ((s str) (n i64) (i i64) (tags (vec str)) (out !strbuf)) -> (tuple (vec str) str)
+    (cond
+      ((fx>= i n) (vec tags (strbuf-to-str out)))
+      ((and (fx< (fx+ i 1) n) (fx= (byte s i) 60) (fx= (byte s (fx+ i 1)) 124))
+       (let ((end (find-tag-end s n (fx+ i 2))))
+         (if (fx= end -1)
+           (scan-tags-loop s n (fx+ i 1) tags (strbuf-push-byte! out (byte s i)))
+           (scan-tags-loop s n end (vec-push tags (sub s i end)) out))))
+      (t
+       (scan-tags-loop s n (fx+ i 1) tags (strbuf-push-byte! out (byte s i))))))
+
+  ;; Extracts all inline "<|...|>" rich tags and returns (tags, cleaned-text).
+  (def keep-rich-tags ((s str)) -> (tuple (vec str) str)
+    (let (((empty (vec str)) (vec)))
+      (scan-tags-loop s (len s) 0 empty (strbuf-new (len s)))))
+
+  ;; Strips all inline SenseVoice "<|...|>" rich tags while leaving unclosed text intact.
+  (def strip-rich-tags ((s str)) -> str
+    (at (keep-rich-tags s) 1)))

@@ -1,0 +1,65 @@
+;;; lib/bitwriter.aln -- Big-endian bit writer with Exp-Golomb codes over a caller-owned vector.
+;;; Cells: 0 pending bits, 1 pending count, 2 next word, 3 word limit, 4 overflow, 5 byte length.
+(module bitwriter
+  (export S-OVER S-NBYTES bits-reset put-bits put-ue put-se bits-finish)
+
+  (def S-OVER () -> i64 4)
+
+  (def S-NBYTES () -> i64 5)
+
+  (def- to-i32 ((v i64)) -> i64
+    (if (fx>= v 2147483648) (fx- v 4294967296) v))
+
+  (def bits-reset ((st !i32-vec) (first i64) (end i64)) -> !i32-vec
+    (i32-vec-set (i32-vec-set (i32-vec-set (i32-vec-set (i32-vec-set (i32-vec-set st 0 0) 1 0) 2 first) 3 end) 4 0) 5 0))
+
+  ;; Append the low n bits of v for 1 <= n <= 30. With pending <= 31, (pending + n) <= 61 bits:
+  ;; bit 60 lands in the 61-bit fixnum sign bit, and arithmetic shift right by rest=29 places
+  ;; it directly at i32 bit 31 with zero bit loss.
+  (def- put-bits-small ((st !i32-vec) (n i64) (v i64)) -> !i32-vec
+    (let* ((mask (fx- (fxshl 1 n) 1))
+           (acc (fxor (fxshl (fxand (i32-vec-ref st 0) 4294967295) n) (fxand v mask)))
+           (nb (fx+ (i32-vec-ref st 1) n)))
+      (if (fx< nb 32)
+        (i32-vec-set (i32-vec-set st 0 (to-i32 acc)) 1 nb)
+        (let* ((rest (fx- nb 32))
+               (at (i32-vec-ref st 2))
+               (end (i32-vec-ref st 3))
+               (word (to-i32 (fxshr acc rest)))
+               ((a !i32-vec) (i32-vec-set st 0 (fxand acc (fx- (fxshl 1 rest) 1))))
+               ((b !i32-vec) (i32-vec-set a 1 rest)))
+          (if (fx>= at end)
+            (i32-vec-set b 4 1)
+            (i32-vec-set (i32-vec-set b at word) 2 (fx+ at 1)))))))
+
+  ;; Append the low n bits of v, 0 <= n <= 61. Writes wider than 30 bits are split so pending + n
+  ;; never exceeds 61 bits. A full buffer sets the overflow cell instead of writing.
+  (def put-bits ((st !i32-vec) (n i64) (v i64)) -> !i32-vec
+    (cond
+      ((fx< n 1) st)
+      ((fx< n 31) (put-bits-small st n v))
+      (t (let ((lo (fx- n 30)))
+           (put-bits (put-bits-small st 30 (fxshr v lo)) lo v)))))
+
+  (def- bit-len ((v i64) (n i64)) -> i64
+    (if (fx= v 0) n (bit-len (fxshr v 1) (fx+ n 1))))
+
+  (def put-ue ((st !i32-vec) (v i64)) -> !i32-vec
+    (if (fx< v 0)
+      st
+      (let* ((k (fx+ v 1)) (n (bit-len k 0)))
+        (put-bits (put-bits st (fx- n 1) 0) n k))))
+
+  (def put-se ((st !i32-vec) (v i64)) -> !i32-vec
+    (put-ue st (if (fx> v 0) (fx- (fx* 2 v) 1) (fx* -2 v))))
+
+  ;; rbsp_trailing_bits. The byte length lands in cell S-NBYTES and the last word is left-aligned.
+  (def bits-finish ((st !i32-vec) (first i64)) -> !i32-vec
+    (let* (((a !i32-vec) (put-bits st 1 1))
+           (odd (fxand (i32-vec-ref a 1) 7))
+           ((b !i32-vec) (if (fx= odd 0) a (put-bits a (fx- 8 odd) 0)))
+           (nb (i32-vec-ref b 1))
+           (at (i32-vec-ref b 2))
+           (size (fx+ (fx* 4 (fx- at first)) (fxshr nb 3)))
+           ((c !i32-vec) (i32-vec-set b (S-NBYTES) size)))
+      (if (fx= nb 0) c (put-bits c (fx- 32 nb) 0)))))

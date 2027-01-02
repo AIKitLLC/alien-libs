@@ -1,0 +1,368 @@
+;;; lib/lockcheck.aln -- Canonical Lockfile Integrity, Provenance & SBOM Manifest Verifier
+;;;
+;;; Standalone zero-import pure-Alien leaf (--caps none --strict-types).
+;;; Inspired by Zig build.zig.zon content pinning, Go go.sum tamper checks, and Deno JSR provenance:
+;;;   - Parses canonical pipe-delimited lockfiles: name|version|sha256_64hex|spdx_license|caps_mask
+;;;   - Constant-scan 64-hex SHA-256 verification and duplicate-entry rejection
+;;;   - Permissive SPDX license allowlist & deny-by-default capability ceiling enforcement
+;;;   - Tamper & capability-escalation diff between old and new lockfiles
+;;;   - Deterministic dual-lane 64-bit fingerprint and RFC-8259 escaped JSON SBOM manifest
+
+(module lockcheck
+  (export LC-MAX-BYTES LC-MAX-ENTRIES LC-MAX-CAPS
+          LC-OK LC-ERR-OVERSIZE LC-ERR-TOO-MANY LC-ERR-BAD-FORMAT
+          LC-ERR-BAD-HASH LC-ERR-DUPLICATE LC-ERR-DISALLOWED-LICENSE
+          LC-ERR-CAPS-EXCEEDED LC-ERR-HASH-TAMPER LC-ERR-CAPS-ESCALATION
+          LockEntry make-LockEntry
+          LockEntry-name LockEntry-version LockEntry-sha256 LockEntry-license LockEntry-caps
+          LockAudit make-LockAudit
+          LockAudit-ok LockAudit-flags LockAudit-entry-count LockAudit-union-caps LockAudit-fingerprint
+          LockDiff make-LockDiff
+          LockDiff-ok LockDiff-flags LockDiff-added LockDiff-removed
+          LockDiff-changed LockDiff-tampered LockDiff-escalated
+          lc-valid-sha256? lc-ct-hash-eq? lc-license-allowed? lc-fingerprint
+          lc-audit lc-diff lc-sbom-json)
+
+  ;; Hard DoS caps & capability upper bound (10 capability bits: 0..1023).
+  (def LC-MAX-BYTES () -> i64 65536)
+  (def LC-MAX-ENTRIES () -> i64 256)
+  (def LC-MAX-CAPS () -> i64 1023)
+
+  ;; Audit & diff bitmask flags.
+  (def LC-OK () -> i64 0)
+  (def LC-ERR-OVERSIZE () -> i64 1)
+  (def LC-ERR-TOO-MANY () -> i64 2)
+  (def LC-ERR-BAD-FORMAT () -> i64 4)
+  (def LC-ERR-BAD-HASH () -> i64 8)
+  (def LC-ERR-DUPLICATE () -> i64 16)
+  (def LC-ERR-DISALLOWED-LICENSE () -> i64 32)
+  (def LC-ERR-CAPS-EXCEEDED () -> i64 64)
+  (def LC-ERR-HASH-TAMPER () -> i64 128)
+  (def LC-ERR-CAPS-ESCALATION () -> i64 256)
+
+  (struct LockEntry
+    (name str)
+    (version str)
+    (sha256 str)
+    (license str)
+    (caps i64))
+
+  (struct LockAudit
+    (ok bool)
+    (flags i64)
+    (entry-count i64)
+    (union-caps i64)
+    (fingerprint str))
+
+  (struct LockDiff
+    (ok bool)
+    (flags i64)
+    (added i64)
+    (removed i64)
+    (changed i64)
+    (tampered i64)
+    (escalated i64))
+
+  ;; Internal parsed state across lines.
+  (struct ParseState
+    (entries (list LockEntry))
+    (count i64)
+    (flags i64)
+    (union-caps i64))
+
+  ;; ---- SHA-256 Format & Constant-Scan Equality ----
+
+  (def- hex-lower? ((b i64)) -> bool
+    (or (and (fx>= b 48) (fx<= b 57))
+        (and (fx>= b 97) (fx<= b 102))))
+
+  (def- all-hex? ((s str) (i i64) (n i64)) -> bool
+    (cond
+      ((fx>= i n) t)
+      ((hex-lower? (byte s i)) (all-hex? s (fx+ i 1) n))
+      (t nil)))
+
+  ;; True iff s is a canonical 64-character lowercase SHA-256 hex digest.
+  (def lc-valid-sha256? ((s str)) -> bool
+    (and (fx= (len s) 64) (all-hex? s 0 64)))
+
+  (def- ct-xor-loop ((a str) (b str) (i i64) (n i64) (acc i64)) -> i64
+    (if (fx>= i n)
+      acc
+      (ct-xor-loop a b (fx+ i 1) n (fxor acc (fxxor (byte a i) (byte b i))))))
+
+  ;; Constant-scan equality for canonical 64-hex SHA-256 digests.
+  (def lc-ct-hash-eq? ((a str) (b str)) -> bool
+    (and (lc-valid-sha256? a)
+         (lc-valid-sha256? b)
+         (fx= (ct-xor-loop a b 0 64 0) 0)))
+
+  ;; ---- Permissive SPDX License Allowlist ----
+
+  (def lc-license-allowed? ((spdx str)) -> bool
+    (or (equal spdx "MIT")
+        (equal spdx "Apache-2.0")
+        (equal spdx "MIT OR Apache-2.0")
+        (equal spdx "BSD-3-Clause")
+        (equal spdx "BSD-2-Clause")
+        (equal spdx "ISC")
+        (equal spdx "Zlib")))
+
+  ;; ---- Dual-Lane 64-Bit FNV-1a Fingerprint (61-bit fixnum safe) ----
+
+  (def- fnv32-step ((h i64) (b i64)) -> i64
+    (fxand (fx* (fxxor h (fxand b 255)) 16777619) 4294967295))
+
+  (def- hash-lane1 ((s str) (i i64) (n i64) (h i64)) -> i64
+    (if (fx>= i n) h (hash-lane1 s (fx+ i 1) n (fnv32-step h (byte s i)))))
+
+  (def- hash-lane2 ((s str) (i i64) (n i64) (h i64)) -> i64
+    (if (fx>= i n)
+      h
+      (hash-lane2 s (fx+ i 1) n (fnv32-step h (fxxor (byte s i) (fxand (fx+ i 17) 255))))))
+
+  (def- push-hex-nib ((sb !strbuf) (nib i64)) -> !strbuf
+    (strbuf-push-slice! sb "0123456789abcdef" nib (fx+ nib 1)))
+
+  (def- push-hex-u32 ((sb !strbuf) (v i64) (shift i64)) -> !strbuf
+    (if (fx< shift 0)
+      sb
+      (push-hex-u32 (push-hex-nib sb (fxand (fxshr v shift) 15)) v (fx- shift 4))))
+
+  (def lc-fingerprint ((text str)) -> str
+    (let* ((n (len text))
+           (h1 (hash-lane1 text 0 n 2166136261))
+           (h2 (hash-lane2 text 0 n (fnv32-step 33554467 n)))
+           ((sb0 !strbuf) (strbuf-new 16))
+           ((sb1 !strbuf) (push-hex-u32 sb0 h1 28))
+           ((sb2 !strbuf) (push-hex-u32 sb1 h2 28)))
+      (strbuf-to-str sb2)))
+
+  ;; ---- Lockfile Line Parser ----
+
+  (def- find-byte ((s str) (i i64) (n i64) (target i64)) -> i64
+    (cond
+      ((fx>= i n) -1)
+      ((fx= (byte s i) target) i)
+      (t (find-byte s (fx+ i 1) n target))))
+
+  ;; Parses non-negative decimal integer in 0..LC-MAX-CAPS; returns -1 on invalid/empty/overflow.
+  (def- parse-caps-loop ((s str) (i i64) (n i64) (acc i64)) -> i64
+    (if (fx>= i n)
+      acc
+      (let ((b (byte s i)))
+        (if (and (fx>= b 48) (fx<= b 57))
+          (let ((nxt (fx+ (fx* acc 10) (fx- b 48))))
+            (if (fx> nxt (LC-MAX-CAPS))
+              -1
+              (parse-caps-loop s (fx+ i 1) n nxt)))
+          -1))))
+
+  (def- parse-caps ((s str)) -> i64
+    (let ((n (len s)))
+      (if (fx<= n 0) -1 (parse-caps-loop s 0 n 0))))
+
+  (def- has-name? ((xs (list LockEntry)) (name str)) -> bool
+    (cond
+      ((not (pairp xs)) nil)
+      ((equal (LockEntry-name (car xs)) name) t)
+      (t (has-name? (cdr xs) name))))
+
+  (def- valid-name-chars? ((s str) (i i64) (n i64)) -> bool
+    (if (fx>= i n)
+      t
+      (let ((b (byte s i)))
+        (if (or (and (fx>= b 97) (fx<= b 122))
+                (and (fx>= b 48) (fx<= b 57))
+                (fx= b 45)
+                (fx= b 95))
+          (valid-name-chars? s (fx+ i 1) n)
+          nil))))
+
+  ;; Parses one non-empty, non-comment line into updated ParseState.
+  (def- parse-line ((line str) (st ParseState) (max-caps i64) (enforce-spdx bool)) -> ParseState
+    (let* ((ln (len line))
+           (p1 (find-byte line 0 ln 124))
+           (p2 (if (fx>= p1 0) (find-byte line (fx+ p1 1) ln 124) -1))
+           (p3 (if (fx>= p2 0) (find-byte line (fx+ p2 1) ln 124) -1))
+           (p4 (if (fx>= p3 0) (find-byte line (fx+ p3 1) ln 124) -1))
+           (p5 (if (fx>= p4 0) (find-byte line (fx+ p4 1) ln 124) -1)))
+      (if (or (fx< p4 0) (fx>= p5 0))
+        (make-ParseState (ParseState-entries st) (ParseState-count st)
+                         (fxor (ParseState-flags st) (LC-ERR-BAD-FORMAT))
+                         (ParseState-union-caps st))
+        (let* ((name (sub line 0 p1))
+               (ver (sub line (fx+ p1 1) p2))
+               (sha (sub line (fx+ p2 1) p3))
+               (lic (sub line (fx+ p3 1) p4))
+               (caps (parse-caps (sub line (fx+ p4 1) ln)))
+               (nlen (len name))
+               (vlen (len ver))
+               (llen (len lic))
+               (bad-fmt (or (fx<= nlen 0)
+                            (not (valid-name-chars? name 0 nlen))
+                            (fx<= vlen 0)
+                            (fx<= llen 0)
+                            (fx< caps 0))))
+          (if bad-fmt
+            (make-ParseState (ParseState-entries st) (ParseState-count st)
+                             (fxor (ParseState-flags st) (LC-ERR-BAD-FORMAT))
+                             (ParseState-union-caps st))
+            (let* ((f0 (ParseState-flags st))
+                   (f1 (if (lc-valid-sha256? sha) f0 (fxor f0 (LC-ERR-BAD-HASH))))
+                   (f2 (if (has-name? (ParseState-entries st) name) (fxor f1 (LC-ERR-DUPLICATE)) f1))
+                   (f3 (if (and enforce-spdx (not (lc-license-allowed? lic)))
+                         (fxor f2 (LC-ERR-DISALLOWED-LICENSE))
+                         f2))
+                   (f4 (if (not (fx= (fxand caps (fxxor max-caps (LC-MAX-CAPS))) 0))
+                         (fxor f3 (LC-ERR-CAPS-EXCEEDED))
+                         f3))
+                   (ncnt (fx+ (ParseState-count st) 1))
+                   (f5 (if (fx> ncnt (LC-MAX-ENTRIES)) (fxor f4 (LC-ERR-TOO-MANY)) f4))
+                   (entry (make-LockEntry name ver sha lic caps)))
+              (make-ParseState (cons entry (ParseState-entries st))
+                               ncnt
+                               f5
+                               (fxor (ParseState-union-caps st) caps))))))))
+
+  (def- strip-cr ((s str) (a i64) (b i64)) -> str
+    (if (and (fx> b a) (fx= (byte s (fx- b 1)) 13))
+      (sub s a (fx- b 1))
+      (sub s a b)))
+
+  (def- parse-text-loop ((text str) (pos i64) (n i64) (st ParseState) (max-caps i64) (enforce-spdx bool)) -> ParseState
+    (if (fx>= pos n)
+      st
+      (let* ((nl (find-byte text pos n 10))
+             (end (if (fx< nl 0) n nl))
+             (next-pos (if (fx< nl 0) n (fx+ nl 1)))
+             (line (strip-cr text pos end))
+             (ln (len line)))
+        (if (or (fx= ln 0) (fx= (byte line 0) 35))
+          (parse-text-loop text next-pos n st max-caps enforce-spdx)
+          (parse-text-loop text next-pos n (parse-line line st max-caps enforce-spdx) max-caps enforce-spdx)))))
+
+  (def- parse-lockfile ((text str) (max-caps i64) (enforce-spdx bool)) -> ParseState
+    (cond
+      ((fx> (len text) (LC-MAX-BYTES))
+       (make-ParseState nil 0 (LC-ERR-OVERSIZE) 0))
+      ((or (fx< max-caps 0) (fx> max-caps (LC-MAX-CAPS)))
+       (make-ParseState nil 0 (LC-ERR-BAD-FORMAT) 0))
+      (t (parse-text-loop text 0 (len text) (make-ParseState nil 0 0 0) max-caps enforce-spdx))))
+
+  ;; Audits a canonical lockfile against format, SHA-256, uniqueness, SPDX allowlist, and capability ceiling.
+  (def lc-audit ((text str) (max-caps i64) (enforce-spdx bool)) -> LockAudit
+    (let* ((st (parse-lockfile text max-caps enforce-spdx))
+           (fl (ParseState-flags st)))
+      (make-LockAudit (fx= fl 0) fl (ParseState-count st) (ParseState-union-caps st) (lc-fingerprint text))))
+
+  ;; ---- Lockfile Diff (Tamper & Capability Escalation Detection) ----
+
+  (def- find-entry ((xs (list LockEntry)) (name str)) -> (list LockEntry)
+    (cond
+      ((not (pairp xs)) nil)
+      ((equal (LockEntry-name (car xs)) name) xs)
+      (t (find-entry (cdr xs) name))))
+
+  (def- count-removed ((olds (list LockEntry)) (news (list LockEntry)) (acc i64)) -> i64
+    (if (not (pairp olds))
+      acc
+      (let ((e (car olds)))
+        (if (pairp (find-entry news (LockEntry-name e)))
+          (count-removed (cdr olds) news acc)
+          (count-removed (cdr olds) news (fx+ acc 1))))))
+
+  (def- diff-news-loop ((news (list LockEntry)) (olds (list LockEntry))
+                        (added i64) (changed i64) (tampered i64) (escalated i64) (flags i64) (removed i64)) -> LockDiff
+    (if (not (pairp news))
+      (make-LockDiff (fx= flags 0) flags added removed changed tampered escalated)
+      (let* ((ne (car news))
+             (hit (find-entry olds (LockEntry-name ne))))
+        (if (not (pairp hit))
+          (diff-news-loop (cdr news) olds (fx+ added 1) changed tampered escalated flags removed)
+          (let* ((oe (car hit))
+                 (same-ver (equal (LockEntry-version oe) (LockEntry-version ne)))
+                 (same-sha (lc-ct-hash-eq? (LockEntry-sha256 oe) (LockEntry-sha256 ne)))
+                 (is-tamper (and same-ver (not same-sha)))
+                 (is-chg (not same-ver))
+                 (esc-bits (fxand (LockEntry-caps ne) (fxxor (LockEntry-caps oe) (LC-MAX-CAPS))))
+                 (is-esc (not (fx= esc-bits 0)))
+                 (f1 (if is-tamper (fxor flags (LC-ERR-HASH-TAMPER)) flags))
+                 (f2 (if is-esc (fxor f1 (LC-ERR-CAPS-ESCALATION)) f1)))
+            (diff-news-loop (cdr news) olds added
+                            (if is-chg (fx+ changed 1) changed)
+                            (if is-tamper (fx+ tampered 1) tampered)
+                            (if is-esc (fx+ escalated 1) escalated)
+                            f2 removed))))))
+
+  ;; Compares old-text vs new-text; fails closed if either lockfile is invalid, hash-tampered, or capability-escalated.
+  (def lc-diff ((old-text str) (new-text str)) -> LockDiff
+    (let* ((st-old (parse-lockfile old-text (LC-MAX-CAPS) nil))
+           (st-new (parse-lockfile new-text (LC-MAX-CAPS) nil))
+           (pf (fxor (ParseState-flags st-old) (ParseState-flags st-new))))
+      (if (not (fx= pf 0))
+        (make-LockDiff nil pf 0 0 0 0 0)
+        (let* ((olds (ParseState-entries st-old))
+               (news (ParseState-entries st-new))
+               (rem (count-removed olds news 0)))
+          (diff-news-loop news olds 0 0 0 0 0 rem)))))
+
+  ;; ---- Deterministic JSON SBOM Emitter ----
+
+  (def- rev-entries ((xs (list LockEntry)) (acc (list LockEntry))) -> (list LockEntry)
+    (if (not (pairp xs)) acc (rev-entries (cdr xs) (cons (car xs) acc))))
+
+  (def- push-json-byte ((sb !strbuf) (s str) (i i64) (b i64)) -> !strbuf
+    (cond
+      ((fx= b 34) (strbuf-push-str! sb "\\\""))
+      ((fx= b 92) (strbuf-push-str! sb "\\\\"))
+      ((fx< b 32)
+       (let* (((s1 !strbuf) (strbuf-push-str! sb "\\u00"))
+              ((s2 !strbuf) (push-hex-nib s1 (fxand (fxshr b 4) 15))))
+         (push-hex-nib s2 (fxand b 15))))
+      (t (strbuf-push-slice! sb s i (fx+ i 1)))))
+
+  (def- json-esc-loop ((s str) (i i64) (n i64) (sb !strbuf)) -> str
+    (if (fx>= i n)
+      (strbuf-to-str sb)
+      (json-esc-loop s (fx+ i 1) n (push-json-byte sb s i (byte s i)))))
+
+  (def- json-esc ((s str)) -> str
+    (json-esc-loop s 0 (len s) (strbuf-new (fx+ (len s) 8))))
+
+  (def- push-sbom-entries ((xs (list LockEntry)) (sb !strbuf) (first bool)) -> !strbuf
+    (if (not (pairp xs))
+      sb
+      (let* ((e (car xs))
+             ((s0 !strbuf) (if first sb (strbuf-push-str! sb ",")))
+             ((s1 !strbuf) (strbuf-push-str! s0 "{\"name\":\""))
+             ((s2 !strbuf) (strbuf-push-str! s1 (LockEntry-name e)))
+             ((s3 !strbuf) (strbuf-push-str! s2 "\",\"version\":\""))
+             ((s4 !strbuf) (strbuf-push-str! s3 (json-esc (LockEntry-version e))))
+             ((s5 !strbuf) (strbuf-push-str! s4 "\",\"sha256\":\""))
+             ((s6 !strbuf) (strbuf-push-str! s5 (LockEntry-sha256 e)))
+             ((s7 !strbuf) (strbuf-push-str! s6 "\",\"license\":\""))
+             ((s8 !strbuf) (strbuf-push-str! s7 (json-esc (LockEntry-license e))))
+             ((s9 !strbuf) (strbuf-push-str! s8 "\",\"caps\":"))
+             ((s10 !strbuf) (strbuf-push-str! s9 (format-sexp (LockEntry-caps e))))
+             ((s11 !strbuf) (strbuf-push-str! s10 "}")))
+        (push-sbom-entries (cdr xs) s11 nil))))
+
+  ;; Emits deterministic JSON SBOM manifest; fail-closed error payload if lockfile violates policy.
+  (def lc-sbom-json ((text str) (max-caps i64)) -> str
+    (let* ((st (parse-lockfile text max-caps t))
+           (fl (ParseState-flags st)))
+      (if (not (fx= fl 0))
+        (cat "{\"schema\":\"alien-sbom-v1\",\"ok\":false,\"flags\":" (format-sexp fl) "}")
+        (let* ((ordered (rev-entries (ParseState-entries st) nil))
+               ((s0 !strbuf) (strbuf-new 512))
+               ((s1 !strbuf) (strbuf-push-str! s0 "{\"schema\":\"alien-sbom-v1\",\"ok\":true,\"entryCount\":"))
+               ((s2 !strbuf) (strbuf-push-str! s1 (format-sexp (ParseState-count st))))
+               ((s3 !strbuf) (strbuf-push-str! s2 ",\"unionCaps\":"))
+               ((s4 !strbuf) (strbuf-push-str! s3 (format-sexp (ParseState-union-caps st))))
+               ((s5 !strbuf) (strbuf-push-str! s4 ",\"fingerprint\":\""))
+               ((s6 !strbuf) (strbuf-push-str! s5 (lc-fingerprint text)))
+               ((s7 !strbuf) (strbuf-push-str! s6 "\",\"packages\":["))
+               ((s8 !strbuf) (push-sbom-entries ordered s7 t))
+               ((s9 !strbuf) (strbuf-push-str! s8 "]}")))
+          (strbuf-to-str s9))))))

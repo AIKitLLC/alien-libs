@@ -1,0 +1,170 @@
+;;; tests/bitwriter_test.aln -- Bits against a reference string of ones and zeros.
+(import bitwriter :as x)
+
+(def- eq-i ((name str) (got i64) (want i64)) -> i64 !io
+  (if (fx= got want) 0 (progn (print (cat "FAIL " name ": got " (str got) " want " (str want))) 1)))
+(def- eq-s ((name str) (got str) (want str)) -> i64 !io
+  (if (equal got want) 0 (progn (print (cat "FAIL " name ": got " got " want " want)) 1)))
+(def- sum-cells-of ((v &i32-vec) (at i64) (n i64) (acc i64)) -> i64
+  (if (fx<= n 0) acc
+    (sum-cells-of v (fx+ at 1) (fx- n 1) (fxmod (fx+ (fx+ (fx* acc 131) (i32-vec-ref v at)) 4000000028) 1000000007))))
+(def- sum-list ((xs (list i64)) (acc i64)) -> i64
+  (if (null xs) acc (sum-list (cdr xs) (fx+ acc (car xs)))))
+(def- finish ((suite str) (xs (list i64))) -> i64 !io
+  (let ((bad (sum-list xs 0)))
+    (if (fx= bad 0) (progn (print (cat "[PASS] " suite)) 0)
+      (progn (print (cat "[FAIL] " suite ": " (str bad) " failed")) 1))))
+
+(def- fresh ((end i64)) -> !i32-vec
+  (x/bits-reset (i32-vec-set (i32-vec-set (i32-vec-make 120 0) (x/S-OVER) 1) (x/S-NBYTES) 99) 16 end))
+(def- raws ((v !i32-vec) (xs (list i64))) -> !i32-vec (if (null xs) v (raws (x/put-bits v (car xs) (car (cdr xs))) (cdr (cdr xs)))))
+(def- ues ((v !i32-vec) (xs (list i64))) -> !i32-vec (if (null xs) v (ues (x/put-ue v (car xs)) (cdr xs))))
+(def- ses ((v !i32-vec) (xs (list i64))) -> !i32-vec (if (null xs) v (ses (x/put-se v (car xs)) (cdr xs))))
+(def- ones ((v !i32-vec) (n i64) (i i64)) -> !i32-vec (if (fx>= i n) v (ones (x/put-bits v 1 (fx- 1 (fxand i 1))) n (fx+ i 1))))
+;; "<bytes> <checksum of 80 words>", or OVERFLOW.
+(def- done ((v !i32-vec)) -> str
+  (let* (((w !i32-vec) (x/bits-finish v 16)) (over (i32-vec-ref w (x/S-OVER))) (n (i32-vec-ref w (x/S-NBYTES))))
+    (if (fx= over 0) (cat (str n) " " (str (sum-cells-of w 16 80 0))) "OVERFLOW")))
+(def- after ((v !i32-vec)) -> i64 (i32-vec-ref v 18))
+
+;; Reference 1-bit-at-a-time emitter (never shifts by > 1 bit).
+(def- put-bits-1 ((v !i32-vec) (n i64) (val i64)) -> !i32-vec
+  (if (fx<= n 0) v
+    (let ((b (fxand (fxshr val (fx- n 1)) 1)))
+      (put-bits-1 (x/put-bits v 1 b) (fx- n 1) val))))
+
+(def- mask-n ((n i64)) -> i64
+  (if (fx<= n 0) 0 (fx- (fxshl 1 n) 1)))
+
+(def- wide-one ((p i64) (vp i64) (w i64) (vw i64)) -> i64
+  (let ((got (done (x/put-bits (x/put-bits (fresh 100) p vp) w vw)))
+        (want (done (put-bits-1 (put-bits-1 (fresh 100) p vp) w vw))))
+    (if (equal got want) 0 1)))
+
+(def- wide-widths ((p i64) (w i64) (bad i64)) -> i64
+  (if (fx> w 32) bad
+    (let* ((mp (mask-n p))
+           (mw (mask-n w))
+           (msb-p (if (fx> p 0) (fxor (fxshl 1 (fx- p 1)) 1) 0))
+           (msb-w (fxor (fxshl 1 (fx- w 1)) 1))
+           (e1 (wide-one p msb-p w msb-w))
+           (e2 (wide-one p (fxand 2863311530 mp) w (fxand 1431655765 mw)))
+           (e3 (wide-one p mp w mw)))
+      (wide-widths p (fx+ w 1) (fx+ bad (fx+ e1 (fx+ e2 e3)))))))
+
+(def- wide-all ((p i64) (bad i64)) -> i64
+  (if (fx> p 31) bad (wide-all (fx+ p 1) (wide-widths p 25 bad))))
+
+(def- wide-61-all ((p i64) (bad i64)) -> i64
+  (if (fx> p 31) bad
+    (let* ((mp (mask-n p))
+           (v45 23456789012345)
+           (v60 1152921504606846975)
+           (v61 -384307168202282326)
+           (e1 (wide-one p mp 45 v45))
+           (e2 (wide-one p mp 60 v60))
+           (e3 (wide-one p mp 61 v61)))
+      (wide-61-all (fx+ p 1) (fx+ bad (fx+ e1 (fx+ e2 e3)))))))
+
+(def- bit-len-ref ((x i64) (c i64)) -> i64
+  (if (fx= x 0) c (bit-len-ref (fxshr x 1) (fx+ c 1))))
+
+(def- ue-ref ((v !i32-vec) (val i64)) -> !i32-vec
+  (let* ((k (fx+ val 1))
+         (n (bit-len-ref k 0)))
+    (put-bits-1 (put-bits-1 v (fx- n 1) 0) n k)))
+
+(def- se-ref ((v !i32-vec) (val i64)) -> !i32-vec
+  (ue-ref v (if (fx> val 0) (fx- (fx* 2 val) 1) (fx* -2 val))))
+
+(def- ue-wide-ok? ((p i64) (val i64)) -> i64
+  (let ((got (done (x/put-ue (x/put-bits (fresh 100) p (mask-n p)) val)))
+        (want (done (ue-ref (put-bits-1 (fresh 100) p (mask-n p)) val))))
+    (if (equal got want) 0 1)))
+
+(def- se-wide-ok? ((p i64) (val i64)) -> i64
+  (let ((got (done (x/put-se (x/put-bits (fresh 100) p (mask-n p)) val)))
+        (want (done (se-ref (put-bits-1 (fresh 100) p (mask-n p)) val))))
+    (if (equal got want) 0 1)))
+
+(def- exact-31-32-word () -> i64
+  (let (((w !i32-vec) (x/put-bits (x/put-bits (fresh 100) 31 1073741824) 32 0)))
+    (if (fx= (i32-vec-ref w (x/S-OVER)) 0) (i32-vec-ref w 16) 0)))
+
+(def- dirty-high-bits-ok? () -> i64
+  (let ((got (done (x/put-bits (x/put-bits (fresh 100) 4 5) 4 -1)))
+        (want (done (put-bits-1 (put-bits-1 (fresh 100) 4 5) 4 15))))
+    (if (equal got want) 0 1)))
+
+(def- nonpos-n-noop-ok? () -> i64
+  (let* (((a !i32-vec) (x/put-bits (fresh 100) 5 19))
+         ((b !i32-vec) (x/put-bits (x/put-bits a 0 255) -3 255))
+         ((c !i32-vec) (x/put-ue b -5)))
+    (if (and (fx= (i32-vec-ref c 0) 19)
+             (fx= (i32-vec-ref c 1) 5)
+             (fx= (i32-vec-ref c 2) 16)
+             (fx= (i32-vec-ref c (x/S-OVER)) 0)
+             (fx= (i32-vec-ref c (x/S-NBYTES)) 0))
+      0 1)))
+
+(def- finish-exact-1word-ok? () -> i64
+  (let* (((s0 !i32-vec) (i32-vec-set (fresh 17) 17 1234567))
+         ((w !i32-vec) (x/bits-finish (ones s0 23 0) 16)))
+    (if (and (fx= (i32-vec-ref w (x/S-OVER)) 0)
+             (fx= (i32-vec-ref w (x/S-NBYTES)) 3)
+             (fx= (i32-vec-ref w 2) 17)
+             (fx= (i32-vec-ref w 17) 1234567))
+      0 1)))
+
+(def xa-cli-main () -> i64 (!io)
+  (finish "bitwriter" (list
+    (eq-s "raw bits" (done (raws (fresh 100) (list 13 703 23 8382161 19 206688 13 3957 10 808 4 3 21 1718190 2 3 13 1814 9 411 5 15 21 1695612 3 5 18 186020 21 668558 19 441413 16 46192 10 172 1 1 13 674 24 6050612 22 1925581 23 4102233 10 14 6 45 18 58852 1 1 4 7 7 102 10 652 4 0 1 1 7 45 2 3 4 13 10 458 10 396 21 1535171 21 1298993 14 10574 20 128079 16 16969 10 311 23 6732685 24 959876 22 852048 8 253 2 0 19 181109 13 3382 19 71597 19 226287 16 15663 23 2480405 6 52 6 9 21 1238654 1 0 23 2324542 6 15))) "97 581374810")
+    (eq-s "unsigned codes" (done (ues (fresh 100) (list 2958 743 1837 1336 2018 1603 2320 998 344 802 1917 2813 806 1985 702 1899 1694 660 1488 2466 1413 2686 2663 7 1151 1252 2743 2269 423 1274 995 850 386 2164 848 288 1532 822 1458 2140 0 1 2 62 63 64 4094 4095 4096 65534 65535 100000))) "129 300968300")
+    (eq-s "signed codes" (done (ses (fresh 100) (list 379 -713 -898 -548 -12 129 -168 -407 -14 -414 -416 309 -655 -378 -25 374 -537 -574 -900 -842 684 -762 649 -815 753 -12 -590 -456 -220 127 78 -821 -163 237 -472 -387 182 -776 -166 28 0 1 -1 2 -2))) "93 652957529")
+    (eq-s "ends after 0 bits" (done (ones (fresh 100) 0 0)) "1 874278307")
+    (eq-s "ends after 1 bits" (done (ones (fresh 100) 1 0)) "1 937139157")
+    (eq-s "ends after 2 bits" (done (ones (fresh 100) 2 0)) "1 905708732")
+    (eq-s "ends after 3 bits" (done (ones (fresh 100) 3 0)) "1 421423941")
+    (eq-s "ends after 4 bits" (done (ones (fresh 100) 4 0)) "1 163566333")
+    (eq-s "ends after 5 bits" (done (ones (fresh 100) 5 0)) "1 292495137")
+    (eq-s "ends after 6 bits" (done (ones (fresh 100) 6 0)) "1 228030735")
+    (eq-s "ends after 7 bits" (done (ones (fresh 100) 7 0)) "1 260262936")
+    (eq-s "ends after 8 bits" (done (ones (fresh 100) 8 0)) "2 744146839")
+    (eq-s "ends after 9 bits" (done (ones (fresh 100) 9 0)) "2 2204884")
+    (eq-s "ends after 10 bits" (done (ones (fresh 100) 10 0)) "2 873175865")
+    (eq-s "ends after 11 bits" (done (ones (fresh 100) 11 0)) "2 937690378")
+    (eq-s "ends after 12 bits" (done (ones (fresh 100) 12 0)) "2 405433118")
+    (eq-s "ends after 13 bits" (done (ones (fresh 100) 13 0)) "2 671561748")
+    (eq-s "ends after 14 bits" (done (ones (fresh 100) 14 0)) "2 538497433")
+    (eq-s "ends after 15 bits" (done (ones (fresh 100) 15 0)) "2 105029587")
+    (eq-s "ends after 16 bits" (done (ones (fresh 100) 16 0)) "3 321763510")
+    (eq-s "ends after 17 bits" (done (ones (fresh 100) 17 0)) "3 713396552")
+    (eq-s "ends after 18 bits" (done (ones (fresh 100) 18 0)) "3 517580031")
+    (eq-s "ends after 19 bits" (done (ones (fresh 100) 19 0)) "3 115488288")
+    (eq-s "ends after 20 bits" (done (ones (fresh 100) 20 0)) "3 816534163")
+    (eq-s "ends after 21 bits" (done (ones (fresh 100) 21 0)) "3 966011229")
+    (eq-s "ends after 22 bits" (done (ones (fresh 100) 22 0)) "3 891272696")
+    (eq-s "ends after 23 bits" (done (ones (fresh 100) 23 0)) "3 428641959")
+    (eq-s "ends after 24 bits" (done (ones (fresh 100) 24 0)) "4 159957324")
+    (eq-s "ends after 25 bits" (done (ones (fresh 100) 25 0)) "4 794299645")
+    (eq-s "ends after 26 bits" (done (ones (fresh 100) 26 0)) "4 977128488")
+    (eq-s "ends after 27 bits" (done (ones (fresh 100) 27 0)) "4 385714063")
+    (eq-s "ends after 28 bits" (done (ones (fresh 100) 28 0)) "4 181421272")
+    (eq-s "ends after 29 bits" (done (ones (fresh 100) 29 0)) "4 783567671")
+    (eq-s "ends after 30 bits" (done (ones (fresh 100) 30 0)) "4 982494475")
+    (eq-s "ends after 31 bits" (done (ones (fresh 100) 31 0)) "4 883031073")
+    (eq-s "ends after 32 bits" (done (ones (fresh 100) 32 0)) "5 141840105")
+    (eq-s "ends after 33 bits" (done (ones (fresh 100) 33 0)) "5 562167290")
+    (eq-s "two words fill two words" (sub (done (ones (fresh 18) 63 0)) 0 2) "8 ")
+    (eq-s "one bit more overflows" (done (ones (fresh 18) 64 0)) "OVERFLOW")
+    (eq-i "nothing is written past the end" (after (ones (fresh 18) 100 0)) 0)
+    (eq-i "31 pending + 32-bit zero emits 0x80000000" (exact-31-32-word) -2147483648)
+    (eq-i "all widths 25..32 across all pending 0..31 (768 cases)" (wide-all 0 0) 0)
+    (eq-i "wide 45/60/61-bit writes across pending 0..31" (wide-61-all 0 0) 0)
+    (eq-i "dirty high bits masked cleanly" (dirty-high-bits-ok?) 0)
+    (eq-i "n<=0 and put-ue<0 are no-ops" (nonpos-n-noop-ok?) 0)
+    (eq-i "bits-finish exact 1-word no over-flush" (finish-exact-1word-ok?) 0)
+    (eq-i "put-ue 31-bit at pending 30" (ue-wide-ok? 30 1073741823) 0)
+    (eq-i "put-ue 32-bit at pending 31" (ue-wide-ok? 31 2147483646) 0)
+    (eq-i "put-se +31-bit at pending 31" (se-wide-ok? 31 536870912) 0)
+    (eq-i "put-se -31-bit at pending 31" (se-wide-ok? 31 -536870912) 0))))

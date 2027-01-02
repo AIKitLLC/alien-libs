@@ -1,0 +1,316 @@
+;;; benchmarks/redteam_score_verify.aln -- Deterministic Pure-Alien Red-Team 30-Axis & 30-Addon Scorer
+;;;
+;;; Directly imports weightedaxes/lib/weightedaxes.aln to compute and verify every score,
+;;; level rollup, competition rank, sensitivity delta, weighted axis gap, and ICE priority
+;;; across 10 real frontier competitors + AIKitLLC/alien-libs (BEFORE and AFTER).
+;;;
+;;; Run:
+;;;   alien-run -O2 --strict-types --lib-dir weightedaxes/lib benchmarks/redteam_score_verify.aln
+
+(import weightedaxes :as wa)
+
+;; 12 entities: 0..9 = 10 frontier competitors, 10 = alien-libs-before, 11 = alien-libs-after.
+(def entity-id ((idx i64)) -> str
+  (cond
+    ((fx= idx 0) "rust-candle")
+    ((fx= idx 1) "ggml-llamacpp")
+    ((fx= idx 2) "zig-std")
+    ((fx= idx 3) "go-stdlib")
+    ((fx= idx 4) "python-hf")
+    ((fx= idx 5) "cpp-abseil")
+    ((fx= idx 6) "deno-std-jsr")
+    ((fx= idx 7) "gleam-stdlib")
+    ((fx= idx 8) "ocaml-base")
+    ((fx= idx 9) "wasi-wasmtime")
+    ((fx= idx 10) "alien-libs-before")
+    (t "alien-libs-after")))
+
+(def entity-scores ((idx i64)) -> (vec i64)
+  (cond
+    ;; 0: Rust HuggingFace Candle + tokenizers + safetensors
+    ((fx= idx 0)
+     (vec
+       93 94 88 92 90 88
+       42 95 58 90 88 86
+       74 94 86 92 92 82
+       98 86 94 62 90 92
+       92 92 94 88 88 90))
+    ;; 1: GGML / llama.cpp
+    ((fx= idx 1)
+     (vec
+       95 98 90 95 86 78
+       22 46 48 56 76 74
+       76 94 70 52 80 68
+       42 80 74 68 88 90
+       64 96 76 98 78 92))
+    ;; 2: Zig std + ecosystem (build.zig.zon)
+    ((fx= idx 2)
+     (vec
+       94 82 96 96 94 86
+       36 76 54 86 84 80
+       86 96 46 80 74 80
+       76 92 80 44 78 86
+       82 42 74 84 76 94))
+    ;; 3: Go stdlib + golang.org/x
+    ((fx= idx 3)
+     (vec
+       84 58 78 88 84 82
+       38 86 60 94 92 86
+       88 96 98 96 98 92
+       96 96 96 72 94 94
+       96 56 96 99 96 80))
+    ;; 4: Python HuggingFace ecosystem (transformers + tokenizers + safetensors)
+    ((fx= idx 4)
+     (vec
+       70 92 34 24 52 74
+       20 74 52 72 62 72
+       32 86 74 72 76 82
+       92 74 86 84 82 92
+       98 99 96 99 86 94))
+    ;; 5: C++ Abseil
+    ((fx= idx 5)
+     (vec
+       96 84 92 95 86 80
+       24 48 60 74 88 82
+       74 90 90 72 86 84
+       66 90 84 40 92 78
+       86 38 82 92 92 84))
+    ;; 6: Deno Standard Library / JSR
+    ((fx= idx 6)
+     (vec
+       66 36 48 46 62 74
+       86 84 56 88 62 80
+       86 86 80 86 84 88
+       90 86 92 74 80 88
+       84 46 92 78 82 86))
+    ;; 7: Gleam stdlib / Hex
+    ((fx= idx 7)
+     (vec
+       62 24 54 48 72 84
+       42 90 52 82 60 86
+       84 86 84 84 96 90
+       90 88 84 48 62 82
+       68 28 90 68 82 84))
+    ;; 8: OCaml Core / Base
+    ((fx= idx 8)
+     (vec
+       86 52 78 86 80 86
+       44 92 68 80 86 84
+       76 80 84 82 88 86
+       84 88 84 42 86 76
+       80 34 78 76 84 74))
+    ;; 9: WebAssembly WASI 0.2 / Component Model (Wasmtime)
+    ((fx= idx 9)
+     (vec
+       86 68 84 90 86 84
+       96 94 70 82 96 92
+       84 94 82 78 84 82
+       74 84 78 66 86 88
+       74 52 84 84 90 96))
+    ;; 10: AIKitLLC/alien-libs BEFORE (main @ 1160269, 17 packages incl. registry/regcheck; brutally honest SKY audit)
+    ((fx= idx 10)
+     (vec
+       72 10 84 84 66 82
+       84 82 80 36 22 80
+       86 30 26 18 14 64
+       18 44 40 76 42 14
+       16 30 26  6 22 20))
+    ;; 11: AIKitLLC/alien-libs AFTER (strictly PR #19 standalone on 1160269: +depgraph, +lockcheck, +witcap, +ringbuf + Red-Team bench, 21 packages)
+    (t
+     (vec
+       74 10 86 84 76 83
+       90 82 86 58 22 84
+       89 30 26 46 22 67
+       18 44 40 76 56 14
+       20 30 28  6 22 20))))
+
+;; 30 competitor add-on (I, C, E) vectors: 3 add-ons per competitor (indices 0..29).
+(def addon-impacts () -> (vec i64)
+  (vec 5 4 5  5 5 4  5 4 5  5 5 4  5 4 4  4 4 4  5 4 4  4 4 4  4 4 4  5 5 4))
+
+(def addon-confidences () -> (vec i64)
+  (vec 4 4 3  4 4 3  5 4 4  5 4 4  4 4 3  5 4 4  5 5 4  4 5 4  5 4 4  5 4 4))
+
+(def addon-efforts () -> (vec i64)
+  (vec 4 3 5  4 4 5  2 3 4  2 3 2  3 3 4  2 3 3  3 2 3  3 2 2  2 3 2  2 4 3))
+
+(def all-scores-valid? ((idx i64)) -> bool
+  (cond
+    ((fx>= idx 12) t)
+    ((wa/scores-valid? (entity-scores idx)) (all-scores-valid? (fx+ idx 1)))
+    (t nil)))
+
+(def build-cohort-totals ((w (vec i64)) (subject-idx i64) (i i64) (dst (!vec i64))) -> (vec i64)
+  (if (fx>= i 11)
+    (let ((res dst)) res)
+    (let ((eidx (if (fx= i 10) subject-idx i)))
+      (build-cohort-totals w subject-idx (fx+ i 1) (put dst i (wa/weighted-score-bps (entity-scores eidx) w))))))
+
+(def max-comp-axis ((axis i64) (c i64) (best i64)) -> i64
+  (if (fx>= c 10)
+    best
+    (let ((s (vec-ref (entity-scores c) axis)))
+      (max-comp-axis axis (fx+ c 1) (if (fx> s best) s best)))))
+
+(def emit-int-vec ((v (vec i64)) (i i64) (n i64) (sb !strbuf)) -> !strbuf
+  (if (fx>= i n)
+    sb
+    (let* (((s1 !strbuf) (if (fx> i 0) (strbuf-push-str! sb ",") sb))
+           ((s2 !strbuf) (strbuf-push-str! s1 (format-sexp (vec-ref v i)))))
+      (emit-int-vec v (fx+ i 1) n s2))))
+
+(def emit-entity-json ((idx i64) (dw (vec i64)) (ew (vec i64)) (iw (vec i64))
+                       (tot-bef-d (vec i64)) (tot-aft-d (vec i64))
+                       (tot-bef-e (vec i64)) (tot-aft-e (vec i64))
+                       (tot-bef-i (vec i64)) (tot-aft-i (vec i64))) -> str
+  (let* ((sc (entity-scores idx))
+         (raw-d (wa/weighted-raw-sum sc dw))
+         (bps-d (wa/weighted-score-bps sc dw))
+         (bps-e (wa/weighted-score-bps sc ew))
+         (bps-i (wa/weighted-score-bps sc iw))
+         (del-e (wa/sensitivity-delta-bps sc dw ew))
+         (del-i (wa/sensitivity-delta-bps sc dw iw))
+         (l0 (wa/level-score-bps sc dw 0))
+         (l1 (wa/level-score-bps sc dw 1))
+         (l2 (wa/level-score-bps sc dw 2))
+         (l3 (wa/level-score-bps sc dw 3))
+         (l4 (wa/level-score-bps sc dw 4))
+         (c0 (wa/level-contrib-bps sc dw 0))
+         (c1 (wa/level-contrib-bps sc dw 1))
+         (c2 (wa/level-contrib-bps sc dw 2))
+         (c3 (wa/level-contrib-bps sc dw 3))
+         (c4 (wa/level-contrib-bps sc dw 4))
+         (rb-d (if (fx<= idx 10) (wa/rank-of-index tot-bef-d idx) -1))
+         (ra-d (if (fx= idx 10) -1 (wa/rank-of-index tot-aft-d (if (fx= idx 11) 10 idx))))
+         (rb-e (if (fx<= idx 10) (wa/rank-of-index tot-bef-e idx) -1))
+         (ra-e (if (fx= idx 10) -1 (wa/rank-of-index tot-aft-e (if (fx= idx 11) 10 idx))))
+         (rb-i (if (fx<= idx 10) (wa/rank-of-index tot-bef-i idx) -1))
+         (ra-i (if (fx= idx 10) -1 (wa/rank-of-index tot-aft-i (if (fx= idx 11) 10 idx))))
+         ((s0 !strbuf) (strbuf-new 512))
+         ((s1 !strbuf) (strbuf-push-str! s0 "{\"id\":\""))
+         ((s2 !strbuf) (strbuf-push-str! s1 (entity-id idx)))
+         ((s3 !strbuf) (strbuf-push-str! s2 "\",\"rawDefault\":"))
+         ((s4 !strbuf) (strbuf-push-str! s3 (format-sexp raw-d)))
+         ((s5 !strbuf) (strbuf-push-str! s4 ",\"defaultBps\":"))
+         ((s6 !strbuf) (strbuf-push-str! s5 (format-sexp bps-d)))
+         ((s7 !strbuf) (strbuf-push-str! s6 ",\"equalBps\":"))
+         ((s8 !strbuf) (strbuf-push-str! s7 (format-sexp bps-e)))
+         ((s9 !strbuf) (strbuf-push-str! s8 ",\"incumbentBps\":"))
+         ((s10 !strbuf) (strbuf-push-str! s9 (format-sexp bps-i)))
+         ((s11 !strbuf) (strbuf-push-str! s10 ",\"deltaEqualBps\":"))
+         ((s12 !strbuf) (strbuf-push-str! s11 (format-sexp del-e)))
+         ((s13 !strbuf) (strbuf-push-str! s12 ",\"deltaIncumbentBps\":"))
+         ((s14 !strbuf) (strbuf-push-str! s13 (format-sexp del-i)))
+         ((s15 !strbuf) (strbuf-push-str! s14 ",\"levelBps\":["))
+         ((s16 !strbuf) (emit-int-vec (vec l0 l1 l2 l3 l4) 0 5 s15))
+         ((s17 !strbuf) (strbuf-push-str! s16 "],\"levelContribBps\":["))
+         ((s18 !strbuf) (emit-int-vec (vec c0 c1 c2 c3 c4) 0 5 s17))
+         ((s19 !strbuf) (strbuf-push-str! s18 "],\"rankBeforeDefault\":"))
+         ((s20 !strbuf) (strbuf-push-str! s19 (format-sexp rb-d)))
+         ((s21 !strbuf) (strbuf-push-str! s20 ",\"rankAfterDefault\":"))
+         ((s22 !strbuf) (strbuf-push-str! s21 (format-sexp ra-d)))
+         ((s23 !strbuf) (strbuf-push-str! s22 ",\"rankBeforeEqual\":"))
+         ((s24 !strbuf) (strbuf-push-str! s23 (format-sexp rb-e)))
+         ((s25 !strbuf) (strbuf-push-str! s24 ",\"rankAfterEqual\":"))
+         ((s26 !strbuf) (strbuf-push-str! s25 (format-sexp ra-e)))
+         ((s27 !strbuf) (strbuf-push-str! s26 ",\"rankBeforeIncumbent\":"))
+         ((s28 !strbuf) (strbuf-push-str! s27 (format-sexp rb-i)))
+         ((s29 !strbuf) (strbuf-push-str! s28 ",\"rankAfterIncumbent\":"))
+         ((s30 !strbuf) (strbuf-push-str! s29 (format-sexp ra-i)))
+         ((s31 !strbuf) (strbuf-push-str! s30 ",\"scores\":["))
+         ((s32 !strbuf) (emit-int-vec sc 0 30 s31))
+         ((s33 !strbuf) (strbuf-push-str! s32 "]}")))
+    (strbuf-to-str s33)))
+
+(def emit-all-entities ((idx i64) (dw (vec i64)) (ew (vec i64)) (iw (vec i64))
+                        (tbd (vec i64)) (tad (vec i64))
+                        (tbe (vec i64)) (tae (vec i64))
+                        (tbi (vec i64)) (tai (vec i64)) (sb !strbuf)) -> !strbuf
+  (if (fx>= idx 12)
+    sb
+    (let* (((s1 !strbuf) (if (fx> idx 0) (strbuf-push-str! sb ",") sb))
+           ((s2 !strbuf) (strbuf-push-str! s1 (emit-entity-json idx dw ew iw tbd tad tbe tae tbi tai))))
+      (emit-all-entities (fx+ idx 1) dw ew iw tbd tad tbe tae tbi tai s2))))
+
+(def emit-axis-gaps ((axis i64) (dw (vec i64)) (sb !strbuf)) -> !strbuf
+  (if (fx>= axis 30)
+    sb
+    (let* ((leader (max-comp-axis axis 0 0))
+           (bef (vec-ref (entity-scores 10) axis))
+           (aft (vec-ref (entity-scores 11) axis))
+           (w (vec-ref dw axis))
+           (gb (wa/axis-gap-raw leader bef w))
+           (ga (wa/axis-gap-raw leader aft w))
+           ((s1 !strbuf) (if (fx> axis 0) (strbuf-push-str! sb ",") sb))
+           ((s2 !strbuf) (strbuf-push-str! s1 "{\"axisIndex\":"))
+           ((s3 !strbuf) (strbuf-push-str! s2 (format-sexp axis)))
+           ((s4 !strbuf) (strbuf-push-str! s3 ",\"weightBps\":"))
+           ((s5 !strbuf) (strbuf-push-str! s4 (format-sexp w)))
+           ((s6 !strbuf) (strbuf-push-str! s5 ",\"leader\":"))
+           ((s7 !strbuf) (strbuf-push-str! s6 (format-sexp leader)))
+           ((s8 !strbuf) (strbuf-push-str! s7 ",\"before\":"))
+           ((s9 !strbuf) (strbuf-push-str! s8 (format-sexp bef)))
+           ((s10 !strbuf) (strbuf-push-str! s9 ",\"after\":"))
+           ((s11 !strbuf) (strbuf-push-str! s10 (format-sexp aft)))
+           ((s12 !strbuf) (strbuf-push-str! s11 ",\"gapRawBefore\":"))
+           ((s13 !strbuf) (strbuf-push-str! s12 (format-sexp gb)))
+           ((s14 !strbuf) (strbuf-push-str! s13 ",\"gapRawAfter\":"))
+           ((s15 !strbuf) (strbuf-push-str! s14 (format-sexp ga)))
+           ((s16 !strbuf) (strbuf-push-str! s15 "}")))
+      (emit-axis-gaps (fx+ axis 1) dw s16))))
+
+(def compute-ice-vec ((imps (vec i64)) (confs (vec i64)) (effs (vec i64)) (i i64) (dst (!vec i64))) -> (vec i64)
+  (if (fx>= i 30)
+    (let ((res dst)) res)
+    (compute-ice-vec imps confs effs (fx+ i 1)
+                     (put dst i (wa/ice-score-x100 (vec-ref imps i) (vec-ref confs i) (vec-ref effs i))))))
+
+(def compute-tier-vec ((ices (vec i64)) (i i64) (dst (!vec i64))) -> (vec i64)
+  (if (fx>= i 30)
+    (let ((res dst)) res)
+    (compute-tier-vec ices (fx+ i 1) (put dst i (wa/ice-tier-code (vec-ref ices i))))))
+
+(def xa-cli-main () -> i64 !io
+  (let* ((dw (wa/default-axis-weights))
+         (dl (wa/default-level-weights))
+         (ew (wa/equal-level-axis-weights))
+         (el (wa/equal-level-weights))
+         (iw (wa/incumbent-stress-axis-weights))
+         (il (wa/incumbent-stress-level-weights))
+         (w-ok (and (wa/weights-valid? dw dl)
+                    (wa/weights-valid? ew el)
+                    (wa/weights-valid? iw il)))
+         (s-ok (all-scores-valid? 0)))
+    (if (not (and w-ok s-ok))
+      (progn
+        (print "ERROR: weight or score validation failed in weightedaxes")
+        1)
+      (let* ((tbd (build-cohort-totals dw 10 0 (vec-make 11 0)))
+             (tad (build-cohort-totals dw 11 0 (vec-make 11 0)))
+             (tbe (build-cohort-totals ew 10 0 (vec-make 11 0)))
+             (tae (build-cohort-totals ew 11 0 (vec-make 11 0)))
+             (tbi (build-cohort-totals iw 10 0 (vec-make 11 0)))
+             (tai (build-cohort-totals iw 11 0 (vec-make 11 0)))
+             (ord-bef (wa/sort-indices-desc tbd))
+             (ord-aft (wa/sort-indices-desc tad))
+             (ices (compute-ice-vec (addon-impacts) (addon-confidences) (addon-efforts) 0 (vec-make 30 0)))
+             (tiers (compute-tier-vec ices 0 (vec-make 30 0)))
+             (ice-ord (wa/sort-indices-desc ices))
+             ((s0 !strbuf) (strbuf-new 8192))
+             ((s1 !strbuf) (strbuf-push-str! s0 "{\"weightsValid\":true,\"scoresValid\":true,\"entities\":["))
+             ((s2 !strbuf) (emit-all-entities 0 dw ew iw tbd tad tbe tae tbi tai s1))
+             ((s3 !strbuf) (strbuf-push-str! s2 "],\"orderBeforeDefault\":["))
+             ((s4 !strbuf) (emit-int-vec ord-bef 0 11 s3))
+             ((s5 !strbuf) (strbuf-push-str! s4 "],\"orderAfterDefault\":["))
+             ((s6 !strbuf) (emit-int-vec ord-aft 0 11 s5))
+             ((s7 !strbuf) (strbuf-push-str! s6 "],\"axisGaps\":["))
+             ((s8 !strbuf) (emit-axis-gaps 0 dw s7))
+             ((s9 !strbuf) (strbuf-push-str! s8 "],\"addonIceX100\":["))
+             ((s10 !strbuf) (emit-int-vec ices 0 30 s9))
+             ((s11 !strbuf) (strbuf-push-str! s10 "],\"addonTierCode\":["))
+             ((s12 !strbuf) (emit-int-vec tiers 0 30 s11))
+             ((s13 !strbuf) (strbuf-push-str! s12 "],\"addonOrderDesc\":["))
+             ((s14 !strbuf) (emit-int-vec ice-ord 0 30 s13))
+             ((s15 !strbuf) (strbuf-push-str! s14 "]}")))
+        (print (strbuf-to-str s15))
+        0))))

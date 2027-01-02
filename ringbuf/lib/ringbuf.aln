@@ -1,0 +1,222 @@
+;;; lib/ringbuf.aln -- Bounded Circular Ring Buffer & Backpressure Streaming Window
+;;;
+;;; Standalone zero-import pure-Alien leaf (--caps none --strict-types).
+;;; Inspired by Abseil/Zig fixed-buffer containers, Go container/ring, and WASI streaming backpressure:
+;;;   - Fixed capacity in 1..65536 (zero unbounded heap growth)
+;;;   - Persistent copy-on-write O(cap) push: lossless strict push & drop-oldest overwrite push
+;;;   - O(1) pop, indexed peek, clear, high-water-mark, fill-bps (0..10000), and 4-state backpressure
+;;;   - O(count) oldest-to-newest linearization and exact sliding-window sum, min, and max
+
+(module ringbuf
+  (export RB-MAX-CAP RB-BP-OK RB-BP-WARN RB-BP-FULL RB-BP-OVERFLOWED RB-BP-INVALID
+          RingBuf make-RingBuf
+          RingBuf-cap RingBuf-head RingBuf-count RingBuf-dropped RingBuf-high-water RingBuf-data
+          PopResult make-PopResult
+          PopResult-ok PopResult-val PopResult-ring
+          rb-new rb-valid? rb-empty? rb-full? rb-len rb-cap rb-free
+          rb-fill-bps rb-backpressure
+          rb-push-strict rb-push-overwrite rb-pop rb-peek-at rb-to-vec rb-clear
+          rb-window-sum rb-window-min rb-window-max)
+
+  (def RB-MAX-CAP () -> i64 65536)
+
+  ;; Backpressure status codes.
+  (def RB-BP-INVALID () -> i64 -1)
+  (def RB-BP-OK () -> i64 0)
+  (def RB-BP-WARN () -> i64 1)
+  (def RB-BP-FULL () -> i64 2)
+  (def RB-BP-OVERFLOWED () -> i64 3)
+
+  (struct RingBuf
+    (cap i64)
+    (head i64)
+    (count i64)
+    (dropped i64)
+    (high-water i64)
+    (data (vec i64)))
+
+  (struct PopResult
+    (ok bool)
+    (val i64)
+    (ring RingBuf))
+
+  (def- invalid-ring () -> RingBuf
+    (make-RingBuf 0 0 0 0 0 (vec)))
+
+  ;; Creates an empty fixed-capacity ring buffer; returns invalid sentinel (cap=0) if cap not in 1..RB-MAX-CAP.
+  (def rb-new ((cap i64)) -> RingBuf
+    (if (or (fx< cap 1) (fx> cap (RB-MAX-CAP)))
+      (invalid-ring)
+      (make-RingBuf cap 0 0 0 0 (let ((v (vec-make cap 0))) v))))
+
+  ;; Structural invariant check for RingBuf.
+  (def rb-valid? ((r RingBuf)) -> bool
+    (let ((cap (RingBuf-cap r))
+          (head (RingBuf-head r))
+          (cnt (RingBuf-count r))
+          (drp (RingBuf-dropped r))
+          (hw (RingBuf-high-water r)))
+      (and (fx>= cap 1)
+           (fx<= cap (RB-MAX-CAP))
+           (fx= (vec-len (RingBuf-data r)) cap)
+           (fx>= head 0)
+           (fx< head cap)
+           (fx>= cnt 0)
+           (fx<= cnt cap)
+           (fx>= drp 0)
+           (fx>= hw cnt)
+           (fx<= hw cap))))
+
+  (def rb-empty? ((r RingBuf)) -> bool
+    (and (rb-valid? r) (fx= (RingBuf-count r) 0)))
+
+  (def rb-full? ((r RingBuf)) -> bool
+    (and (rb-valid? r) (fx= (RingBuf-count r) (RingBuf-cap r))))
+
+  (def rb-len ((r RingBuf)) -> i64
+    (if (rb-valid? r) (RingBuf-count r) -1))
+
+  (def rb-cap ((r RingBuf)) -> i64
+    (if (rb-valid? r) (RingBuf-cap r) -1))
+
+  (def rb-free ((r RingBuf)) -> i64
+    (if (rb-valid? r) (fx- (RingBuf-cap r) (RingBuf-count r)) -1))
+
+  ;; Exact integer fill ratio in basis points (0..10000, half-up rounded); -1 if invalid.
+  (def rb-fill-bps ((r RingBuf)) -> i64
+    (if (not (rb-valid? r))
+      -1
+      (let ((cap (RingBuf-cap r))
+            (cnt (RingBuf-count r)))
+        (fx/ (fx+ (fx* cnt 10000) (fx/ cap 2)) cap))))
+
+  ;; Classifies backpressure state given warn-bps in [1, 10000].
+  (def rb-backpressure ((r RingBuf) (warn-bps i64)) -> i64
+    (cond
+      ((or (not (rb-valid? r)) (fx< warn-bps 1) (fx> warn-bps 10000))
+       (RB-BP-INVALID))
+      ((fx> (RingBuf-dropped r) 0) (RB-BP-OVERFLOWED))
+      ((fx= (RingBuf-count r) (RingBuf-cap r)) (RB-BP-FULL))
+      ((fx>= (rb-fill-bps r) warn-bps) (RB-BP-WARN))
+      (t (RB-BP-OK))))
+
+  (def- vec-set-copy ((src (vec i64)) (dst (!vec i64)) (i i64) (n i64) (idx i64) (val i64)) -> (vec i64)
+    (if (fx>= i n)
+      (let ((res dst)) res)
+      (vec-set-copy src (put dst i (if (fx= i idx) val (vec-ref src i))) (fx+ i 1) n idx val)))
+
+  (def- write-slot ((data (vec i64)) (cap i64) (idx i64) (val i64)) -> (vec i64)
+    (vec-set-copy data (vec-make cap 0) 0 cap idx val))
+
+  (def- max2 ((a i64) (b i64)) -> i64
+    (if (fx> a b) a b))
+
+  ;; Lossless strict push: if full, keeps existing entries intact and increments dropped counter.
+  (def rb-push-strict ((r RingBuf) (val i64)) -> RingBuf
+    (if (not (rb-valid? r))
+      (invalid-ring)
+      (let ((cap (RingBuf-cap r))
+            (head (RingBuf-head r))
+            (cnt (RingBuf-count r))
+            (drp (RingBuf-dropped r))
+            (hw (RingBuf-high-water r)))
+        (if (fx= cnt cap)
+          (make-RingBuf cap head cnt (fx+ drp 1) hw (RingBuf-data r))
+          (let* ((tail (fxmod (fx+ head cnt) cap))
+                 (ncnt (fx+ cnt 1))
+                 (ndata (write-slot (RingBuf-data r) cap tail val)))
+            (make-RingBuf cap head ncnt drp (max2 hw ncnt) ndata))))))
+
+  ;; Telemetry overwrite push: when full, overwrites oldest slot, advances head, and increments dropped.
+  (def rb-push-overwrite ((r RingBuf) (val i64)) -> RingBuf
+    (if (not (rb-valid? r))
+      (invalid-ring)
+      (let ((cap (RingBuf-cap r))
+            (head (RingBuf-head r))
+            (cnt (RingBuf-count r))
+            (drp (RingBuf-dropped r))
+            (hw (RingBuf-high-water r)))
+        (if (fx= cnt cap)
+          (let* ((ndata (write-slot (RingBuf-data r) cap head val))
+                 (nhead (fxmod (fx+ head 1) cap)))
+            (make-RingBuf cap nhead cap (fx+ drp 1) hw ndata))
+          (let* ((tail (fxmod (fx+ head cnt) cap))
+                 (ncnt (fx+ cnt 1))
+                 (ndata (write-slot (RingBuf-data r) cap tail val)))
+            (make-RingBuf cap head ncnt drp (max2 hw ncnt) ndata))))))
+
+  ;; Pops oldest entry in O(1); returns ok=nil if invalid or empty.
+  (def rb-pop ((r RingBuf)) -> PopResult
+    (if (or (not (rb-valid? r)) (fx= (RingBuf-count r) 0))
+      (make-PopResult nil 0 r)
+      (let* ((cap (RingBuf-cap r))
+             (head (RingBuf-head r))
+             (val (vec-ref (RingBuf-data r) head))
+             (nhead (fxmod (fx+ head 1) cap))
+             (nr (make-RingBuf cap nhead (fx- (RingBuf-count r) 1)
+                               (RingBuf-dropped r) (RingBuf-high-water r) (RingBuf-data r))))
+        (make-PopResult t val nr))))
+
+  ;; Peeks element at logical offset [0..count-1] (0 = oldest); returns default if invalid/out-of-range.
+  (def rb-peek-at ((r RingBuf) (offset i64) (default i64)) -> i64
+    (if (or (not (rb-valid? r)) (fx< offset 0) (fx>= offset (RingBuf-count r)))
+      default
+      (vec-ref (RingBuf-data r) (fxmod (fx+ (RingBuf-head r) offset) (RingBuf-cap r)))))
+
+  (def- linearize-loop ((data (vec i64)) (head i64) (cap i64) (cnt i64) (i i64) (dst (!vec i64))) -> (vec i64)
+    (if (fx>= i cnt)
+      (let ((res dst)) res)
+      (linearize-loop data head cap cnt (fx+ i 1)
+                      (put dst i (vec-ref data (fxmod (fx+ head i) cap))))))
+
+  ;; Returns oldest-to-newest snapshot vector of live entries; empty (vec) if invalid or empty.
+  (def rb-to-vec ((r RingBuf)) -> (vec i64)
+    (if (or (not (rb-valid? r)) (fx= (RingBuf-count r) 0))
+      (vec)
+      (let ((cnt (RingBuf-count r)))
+        (linearize-loop (RingBuf-data r) (RingBuf-head r) (RingBuf-cap r) cnt 0 (vec-make cnt 0)))))
+
+  ;; Clears live entries and dropped counter while retaining fixed capacity and high-water mark.
+  (def rb-clear ((r RingBuf)) -> RingBuf
+    (if (not (rb-valid? r))
+      (invalid-ring)
+      (make-RingBuf (RingBuf-cap r) 0 0 0 (RingBuf-high-water r) (RingBuf-data r))))
+
+  ;; ---- Sliding-Window Exact Aggregations ----
+
+  (def- sum-loop ((data (vec i64)) (head i64) (cap i64) (cnt i64) (i i64) (acc i64)) -> i64
+    (if (fx>= i cnt)
+      acc
+      (sum-loop data head cap cnt (fx+ i 1)
+                (fx+ acc (vec-ref data (fxmod (fx+ head i) cap))))))
+
+  (def rb-window-sum ((r RingBuf)) -> i64
+    (if (not (rb-valid? r))
+      0
+      (sum-loop (RingBuf-data r) (RingBuf-head r) (RingBuf-cap r) (RingBuf-count r) 0 0)))
+
+  (def- min-loop ((data (vec i64)) (head i64) (cap i64) (cnt i64) (i i64) (cur i64)) -> i64
+    (if (fx>= i cnt)
+      cur
+      (let ((v (vec-ref data (fxmod (fx+ head i) cap))))
+        (min-loop data head cap cnt (fx+ i 1) (if (fx< v cur) v cur)))))
+
+  (def rb-window-min ((r RingBuf) (default i64)) -> i64
+    (if (or (not (rb-valid? r)) (fx= (RingBuf-count r) 0))
+      default
+      (let ((head (RingBuf-head r)))
+        (min-loop (RingBuf-data r) head (RingBuf-cap r) (RingBuf-count r) 1
+                  (vec-ref (RingBuf-data r) head)))))
+
+  (def- max-loop ((data (vec i64)) (head i64) (cap i64) (cnt i64) (i i64) (cur i64)) -> i64
+    (if (fx>= i cnt)
+      cur
+      (let ((v (vec-ref data (fxmod (fx+ head i) cap))))
+        (max-loop data head cap cnt (fx+ i 1) (if (fx> v cur) v cur)))))
+
+  (def rb-window-max ((r RingBuf) (default i64)) -> i64
+    (if (or (not (rb-valid? r)) (fx= (RingBuf-count r) 0))
+      default
+      (let ((head (RingBuf-head r)))
+        (max-loop (RingBuf-data r) head (RingBuf-cap r) (RingBuf-count r) 1
+                  (vec-ref (RingBuf-data r) head))))))

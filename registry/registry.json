@@ -4,6 +4,20 @@
   "issueRef": "AIKitLLC/alien-libs#7",
   "packages": [
     {
+      "folder": "bitwriter",
+      "name": "alien-bitwriter",
+      "version": "0.1.0",
+      "alien_abi_min": "0.1.1",
+      "alien_abi_max": "0.2.0",
+      "caps": "none",
+      "pit_gated": true,
+      "alien_pit_bps": 10000,
+      "unviable": 0,
+      "source_repo": "AIKitLLC/alien-libs",
+      "summary": "Big-endian bit writer with unsigned and signed Exp-Golomb codes over a caller buffer",
+      "manifest_sha256": "dcdbe9e29fe5f9e7ac1415021e4fa0df924cc0d081d09d6e34644143b5341366"
+    },
+    {
       "folder": "coreprinciples",
       "name": "alien-coreprinciples",
       "version": "0.1.0",
@@ -32,6 +46,48 @@
       "manifest_sha256": "cf7459470d29e1b999cabc78fed9205dc77e02a008208071657a196c46bb17a5"
     },
     {
+      "folder": "depgraph",
+      "name": "alien-depgraph",
+      "version": "0.1.0",
+      "alien_abi_min": "0.1.1",
+      "alien_abi_max": "0.2.0",
+      "caps": "none",
+      "pit_gated": true,
+      "alien_pit_bps": 9407,
+      "unviable": 0,
+      "source_repo": "AIKitLLC/alien-libs",
+      "summary": "Deterministic dependency DAG Kahn topological scheduler, cycle counter, reverse-dep impact analyzer, and Go-style MVS resolver",
+      "manifest_sha256": "b9eb7268ccb623bb2f0c511ee6011c7b01a1f8752ae7725558c76d91f1923795"
+    },
+    {
+      "folder": "easing",
+      "name": "alien-easing",
+      "version": "0.1.0",
+      "alien_abi_min": "0.1.1",
+      "alien_abi_max": "0.2.0",
+      "caps": "none",
+      "pit_gated": true,
+      "alien_pit_bps": 10000,
+      "unviable": 0,
+      "source_repo": "AIKitLLC/alien-libs",
+      "summary": "Deterministic Q16 fixed-point animation easing and interpolation",
+      "manifest_sha256": "99fc7e356d50c387b36cdd90737a34396ab8b79767461dd65cb52416b1b84173"
+    },
+    {
+      "folder": "fbank",
+      "name": "alien-fbank",
+      "version": "0.1.0",
+      "alien_abi_min": "0.1.1",
+      "alien_abi_max": "0.2.0",
+      "caps": "none",
+      "pit_gated": true,
+      "alien_pit_bps": 10000,
+      "unviable": 0,
+      "source_repo": "AIKitLLC/alien-libs",
+      "summary": "Kaldi/Whisper log-mel filterbanks, real FFT/STFT, resampler and VAD DSP",
+      "manifest_sha256": "97731c9cce81652498db5e745e6ab89941995a54f4d54ed034fdb8f480b872c0"
+    },
+    {
       "folder": "flowmatch",
       "name": "alien-flowmatch",
       "version": "0.1.0",
@@ -44,6 +100,20 @@
       "source_repo": "AIKitLLC/alien-libs",
       "summary": "Flow-matching schedule for few-step image models",
       "manifest_sha256": "57f9642f73373015f5c86038b3c530584886c34463b577b23ee6622b57d6a7c2"
+    },
+    {
+      "folder": "gaussian",
+      "name": "alien-gaussian",
+      "version": "0.1.0",
+      "alien_abi_min": "0.1.1",
+      "alien_abi_max": "0.2.0",
+      "caps": "none",
+      "pit_gated": true,
+      "alien_pit_bps": 10000,
+      "unviable": 0,
+      "source_repo": "AIKitLLC/alien-libs",
+      "summary": "Repeatable Box-Muller Gaussian noise from a seed (xoshiro128++)",
+      "manifest_sha256": "63e9bc2e3e4ecd45e9c5f3919897c4664dc8d12be85336e6c12dae52e8a19f3e"
     },
     {
       "folder": "hybridbridge",
@@ -74,6 +144,20 @@
       "manifest_sha256": "01480a13ce368808f277701b24e9c288b30939a296da714d1f65b8793852bdbc"
     },
     {
+      "folder": "lockcheck",
+      "name": "alien-lockcheck",
+      "version": "0.1.0",
+      "alien_abi_min": "0.1.1",
+      "alien_abi_max": "0.2.0",
+      "caps": "none",
+      "pit_gated": true,
+      "alien_pit_bps": 9200,
+      "unviable": 0,
+      "source_repo": "AIKitLLC/alien-libs",
+      "summary": "Canonical lockfile integrity verifier, constant-scan SHA-256 tamper detector, SPDX allowlist gate, and deterministic JSON SBOM emitter",
+      "manifest_sha256": "9eb01d5342fc3acc931d3d1ad5790f6457560a5ae1659584a352c41dae3919ed"
+    },
+    {
       "folder": "membudget",
       "name": "alien-membudget",
       "version": "0.1.0",
@@ -86,6 +170,20 @@
       "source_repo": "AIKitLLC/alien-libs",
       "summary": "Overflow-safe unified-memory budget and bandwidth roofline estimator",
       "manifest_sha256": "56de949bd2d515799ec8e7082fd8de3e9bd9f13744230a5841dc16d13393d9f0"
+    },
+    {
+      "folder": "perfguard",
+      "name": "alien-perfguard",
+      "version": "0.1.0",
+      "alien_abi_min": "0.1.1",
+      "alien_abi_max": "0.2.0",
+      "caps": "none",
+      "pit_gated": true,
+      "alien_pit_bps": 9740,
+      "unviable": 0,
+      "source_repo": "AIKitLLC/alien-libs",
+      "summary": "Deterministic 3-size memory-growth classifier and fail-closed RSS and latency budget-cap verifier",
+      "manifest_sha256": "69209b70e38bda92b1c0e71f095dfcdaccf16f4787fed0496f689e71b84b6c93"
     },
     {
       "folder": "pitcore",
@@ -116,6 +214,20 @@
       "manifest_sha256": "610f76ffa3e822ad29661401b020adf451e43c0539348a5c8fa778df83f01c8f"
     },
     {
+      "folder": "quant",
+      "name": "alien-quant",
+      "version": "0.1.0",
+      "alien_abi_min": "0.1.1",
+      "alien_abi_max": "0.2.0",
+      "caps": "none",
+      "pit_gated": true,
+      "alien_pit_bps": 10000,
+      "unviable": 0,
+      "source_repo": "AIKitLLC/alien-libs",
+      "summary": "Weight quantization kernels (Q4_0/Q4_K, Q8_0, NF4/NF4-DQ)",
+      "manifest_sha256": "ad5a0dca4612085c5b0cbab2306647aa9a7ad86ea3b1d8a5dce0b2c1c9b5fa66"
+    },
+    {
       "folder": "redact",
       "name": "alien-redact",
       "version": "0.1.0",
@@ -142,6 +254,20 @@
       "source_repo": "AIKitLLC/alien-libs",
       "summary": "Deterministic Pure-Alien leaf registry and compiler ABI compatibility validator",
       "manifest_sha256": "2529a003333130cc79772a0d2dae5b98a6c4fdd20dc14c2aab768da2159b6769"
+    },
+    {
+      "folder": "ringbuf",
+      "name": "alien-ringbuf",
+      "version": "0.1.0",
+      "alien_abi_min": "0.1.1",
+      "alien_abi_max": "0.2.0",
+      "caps": "none",
+      "pit_gated": true,
+      "alien_pit_bps": 9701,
+      "unviable": 0,
+      "source_repo": "AIKitLLC/alien-libs",
+      "summary": "Bounded fixed-capacity circular ring buffer, 4-state backpressure classifier, and exact sliding-window stream aggregator",
+      "manifest_sha256": "6fab4de4f38acd61240546554e70f0f917323b1785e923cbc0f3a80a5ee85dfe"
     },
     {
       "folder": "rope",
@@ -186,6 +312,20 @@
       "manifest_sha256": "5a9bb0fed71cdad9221806e1d32a7cda02e5e7f7a0e95c43ae633c5b254a7cf5"
     },
     {
+      "folder": "statbench",
+      "name": "alien-statbench",
+      "version": "0.1.0",
+      "alien_abi_min": "0.1.1",
+      "alien_abi_max": "0.2.0",
+      "caps": "none",
+      "pit_gated": true,
+      "alien_pit_bps": 10000,
+      "unviable": 0,
+      "source_repo": "AIKitLLC/alien-libs",
+      "summary": "O(n log n) heapsort, quantiles, paired bootstrap CI and sign-flip permutation p-values",
+      "manifest_sha256": "da1e649821009191a877cefa4d8e73fc11423f9a50c3b8e0ea6c38dfee840377"
+    },
+    {
       "folder": "statemachine",
       "name": "alien-statemachine",
       "version": "0.1.0",
@@ -200,6 +340,20 @@
       "manifest_sha256": "e9a0cb7456789acb6deb39f7f946c18a5592278644354dd4649e334dfd494705"
     },
     {
+      "folder": "subtitle",
+      "name": "alien-subtitle",
+      "version": "0.1.0",
+      "alien_abi_min": "0.1.1",
+      "alien_abi_max": "0.2.0",
+      "caps": "none",
+      "pit_gated": true,
+      "alien_pit_bps": 10000,
+      "unviable": 0,
+      "source_repo": "AIKitLLC/alien-libs",
+      "summary": "SRT, WebVTT, CSV, LRC, JSON and Vosk subtitle formatters",
+      "manifest_sha256": "c063e4b8feea9eeba7d49f5a62891c4e1b8e57ccee392f8d601dc19125d4708c"
+    },
+    {
       "folder": "temporalflicker",
       "name": "alien-temporalflicker",
       "version": "0.1.0",
@@ -212,6 +366,20 @@
       "source_repo": "AIKitLLC/aikit-world-si-desktop",
       "summary": "Deterministic 16-frame luma flicker, block-motion optical-flow jitter and multi-viewport stability gate",
       "manifest_sha256": "7f74ecc4e1a5f403aec3a87565d70840d77f7001144d5f5e9a748c01e1a25c80"
+    },
+    {
+      "folder": "think",
+      "name": "alien-think",
+      "version": "0.1.0",
+      "alien_abi_min": "0.1.1",
+      "alien_abi_max": "0.2.0",
+      "caps": "none",
+      "pit_gated": true,
+      "alien_pit_bps": 10000,
+      "unviable": 0,
+      "source_repo": "AIKitLLC/alien-libs",
+      "summary": "Streaming <think>...</think> splitter, reasoning_effort policy and context guard",
+      "manifest_sha256": "a136cd21abc7d88b13d133a8c2248e2efbc811acf4c53177823a35f32a630e4e"
     },
     {
       "folder": "tilelod",
@@ -242,6 +410,34 @@
       "manifest_sha256": "b7236236d3911ac5665acbbe46f849621d8f23f763ccda1641a5817fb7a6d5f3"
     },
     {
+      "folder": "topk",
+      "name": "alien-topk",
+      "version": "0.1.0",
+      "alien_abi_min": "0.1.1",
+      "alien_abi_max": "0.2.0",
+      "caps": "none",
+      "pit_gated": true,
+      "alien_pit_bps": 10000,
+      "unviable": 0,
+      "source_repo": "AIKitLLC/alien-libs",
+      "summary": "Stable O(n log k) min-heap top-k selection over f64-vec scores",
+      "manifest_sha256": "f99dd44488917814cbf8a11881a0b937b8d1a6fd8081ca548f4b50154e3206e5"
+    },
+    {
+      "folder": "wcag",
+      "name": "alien-wcag",
+      "version": "0.1.0",
+      "alien_abi_min": "0.1.1",
+      "alien_abi_max": "0.2.0",
+      "caps": "none",
+      "pit_gated": true,
+      "alien_pit_bps": 10000,
+      "unviable": 0,
+      "source_repo": "AIKitLLC/alien-libs",
+      "summary": "Exact WCAG 2.1 sRGB luminance and contrast ratio via 256-entry integer LUT",
+      "manifest_sha256": "43ecbf0851682d003af89b029daa3ab06614edc2d5c99c250e89db5e9a587421"
+    },
+    {
       "folder": "weightedaxes",
       "name": "alien-weightedaxes",
       "version": "0.1.0",
@@ -254,6 +450,34 @@
       "source_repo": "AIKitLLC/alien-libs",
       "summary": "Deterministic 30-axis (5x6) multi-level weighted benchmark and ICE priority scorer",
       "manifest_sha256": "fd31ec030aa02a0a22d6af81e4648a45e900ef75a00eeb72d461c76b1631135e"
+    },
+    {
+      "folder": "wer",
+      "name": "alien-wer",
+      "version": "0.1.0",
+      "alien_abi_min": "0.1.1",
+      "alien_abi_max": "0.2.0",
+      "caps": "none",
+      "pit_gated": true,
+      "alien_pit_bps": 10000,
+      "unviable": 0,
+      "source_repo": "AIKitLLC/alien-libs",
+      "summary": "Exact Levenshtein S/D/I edit counts, WER, CER, RTFx and bootstrap CI",
+      "manifest_sha256": "18a761df7590377ecdea7fc358d207e711511dde5fb993d7b024dd974ff19f89"
+    },
+    {
+      "folder": "witcap",
+      "name": "alien-witcap",
+      "version": "0.1.0",
+      "alien_abi_min": "0.1.1",
+      "alien_abi_max": "0.2.0",
+      "caps": "none",
+      "pit_gated": true,
+      "alien_pit_bps": 9144,
+      "unviable": 0,
+      "source_repo": "AIKitLLC/alien-libs",
+      "summary": "WASI-inspired 10-bit deny-by-default capability lattice, transitive dependency propagation, and upgrade escalation auditor",
+      "manifest_sha256": "32799773ddb75fa7330bc412c9555acf300ed71e535b70d270d6488e3aebb530"
     }
   ]
 }

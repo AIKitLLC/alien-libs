@@ -1,0 +1,115 @@
+;;; Exhaustive small top-K oracle plus edge-case, Inf/NaN, and k=0/k>=n tests.
+(import topk :as top)
+
+(def- digits ((i i64) (x i64) (scores !f64-vec)) -> f64-vec
+  (if (fx< i 0) scores
+    (let ((q (fx/ x 3)))
+      (digits (fx- i 1) q (f64-vec-set scores i (f64 (fx- (fx- x (fx* q 3)) 1)))))))
+
+(def- rank-of ((scores f64-vec) (id i64) (j i64) (rank i64)) -> i64
+  (if (fx< j 0) rank
+    (let* ((x (f64-vec-ref scores id))
+           (y (f64-vec-ref scores j))
+           (ahead (or (f64> y x) (and (fx< j id) (f64= y x)))))
+      (rank-of scores id (fx- j 1) (if ahead (fx+ rank 1) rank)))))
+
+(def- verify ((scores f64-vec) (ids i64-vec) (i i64) (n i64)) -> bool
+  (if (fx< i 0) t
+    (and (fx= i (rank-of scores (i64-vec-ref ids i) (fx- n 1) 0))
+         (verify scores ids (fx- i 1) n))))
+
+(def- all-k ((scores f64-vec) (n i64) (k i64)) -> bool
+  (if (fx<= k 0) t
+    (let ((ids (top/sorted-ids scores k n)))
+      (and (fx= (i64-vec-len ids) k)
+           (verify scores ids (fx- k 1) n)
+           (fx= (top/cutoff scores k n) (i64-vec-ref ids (fx- k 1)))
+           (all-k scores n (fx- k 1))))))
+
+(def- sweep ((n i64) (limit i64) (x i64) (count i64)) -> i64
+  (cond ((fx> n 7) count)
+        ((fx>= x limit) (sweep (fx+ n 1) (fx* limit 3) 0 count))
+        ((all-k (digits (fx- n 1) x (f64-vec-make n 0.0)) n n)
+         (sweep n limit (fx+ x 1) (fx+ count n)))
+        (t (error "Unstable top-K or wrong cutoff" n x))))
+
+(def- eq-ids? ((got i64-vec) (want (list i64)) (i i64)) -> bool
+  (cond
+    ((and (null want) (fx= i (i64-vec-len got))) t)
+    ((or (null want) (fx>= i (i64-vec-len got))) nil)
+    ((fx= (i64-vec-ref got i) (car want)) (eq-ids? got (cdr want) (fx+ i 1)))
+    (t nil)))
+
+(def- err? ((r (or (tuple 'ok i64) (tuple 'err str)))) -> bool
+  (not (equal (at r 0) 'ok)))
+
+(def- check-edges () -> bool !try
+  (let* ((nan (f64/ 0.0 0.0))
+         (pinf (f64/ 1.0 0.0))
+         (ninf (f64/ -1.0 0.0))
+         ;; [NaN, -Inf, -1.5, 0.0, NaN, +Inf, +Inf, -Inf, 0.0]
+         ((s0 !f64-vec) (f64-vec-make 9 0.0))
+         ((s1 !f64-vec) (f64-vec-set s0 0 nan))
+         ((s2 !f64-vec) (f64-vec-set s1 1 ninf))
+         ((s3 !f64-vec) (f64-vec-set s2 2 -1.5))
+         ((s4 !f64-vec) (f64-vec-set s3 3 0.0))
+         ((s5 !f64-vec) (f64-vec-set s4 4 nan))
+         ((s6 !f64-vec) (f64-vec-set s5 5 pinf))
+         ((s7 !f64-vec) (f64-vec-set s6 6 pinf))
+         ((s8 !f64-vec) (f64-vec-set s7 7 ninf))
+         (sc (f64-vec-set s8 8 -0.0))
+         ;; Strict weak order checks on better?
+         (ok-b (and (not (top/better? sc 3 3))
+                    (not (top/better? sc 0 0))
+                    (top/better? sc 3 8)
+                    (not (top/better? sc 8 3))
+                    (top/better? sc 5 6)
+                    (not (top/better? sc 6 5))
+                    (top/better? sc 5 3)
+                    (top/better? sc 1 0)
+                    (not (top/better? sc 0 1))
+                    (top/better? sc 0 4)
+                    (not (top/better? sc 4 0))))
+         ;; Full order of sc: 5(+Inf), 6(+Inf), 3(0.0), 8(-0.0), 2(-1.5), 1(-Inf), 7(-Inf), 0(NaN), 4(NaN)
+         (all-ids (top/sorted-ids sc 9 9))
+         (over-ids (top/sorted-ids sc 15 9))
+         (top3 (top/sorted-ids sc 3 9))
+         (top1 (top/sorted-ids sc 1 9))
+         ;; NaN in initial heap [0..1] replaced by later finite/ninf, and later NaN ignored
+         ((n0 !f64-vec) (f64-vec-make 5 nan))
+         ((n1 !f64-vec) (f64-vec-set n0 2 ninf))
+         ((n2 !f64-vec) (f64-vec-set n1 3 nan))
+         (nsc (f64-vec-set n2 4 2.5))
+         (ntop2 (top/sorted-ids nsc 2 5))
+         (ntop1 (top/sorted-ids nsc 1 5))
+         ;; All-NaN array: tie stability keeps lowest IDs [0, 1]
+         (allnan (f64-vec-make 4 nan))
+         (an2 (top/sorted-ids allnan 2 4))
+         ;; k<=0 and n<=0 return empty / -1
+         (ok-empty (and (fx= (i64-vec-len (top/sorted-ids sc 0 9)) 0)
+                        (fx= (i64-vec-len (top/sorted-ids sc -2 9)) 0)
+                        (fx= (i64-vec-len (top/sorted-ids sc 3 0)) 0)
+                        (fx= (i64-vec-len (top/sorted-ids (f64-vec-make 0 0.0) 2 0)) 0)
+                        (fx= (top/cutoff sc 0 9) -1)
+                        (fx= (top/cutoff sc 3 0) -1)
+                        (fx= (top/cutoff sc 15 9) 4)))
+         ;; n > len fails closed
+         (ok-oob (and (err? (xa-try (lambda () -> i64 (top/cutoff sc 2 10))))
+                      (err? (xa-try (lambda () -> i64 (i64-vec-len (top/sorted-ids sc 2 10))))))))
+    (and ok-b ok-empty ok-oob
+         (eq-ids? all-ids (list 5 6 3 8 2 1 7 0 4) 0)
+         (eq-ids? over-ids (list 5 6 3 8 2 1 7 0 4) 0)
+         (eq-ids? top3 (list 5 6 3) 0)
+         (eq-ids? top1 (list 5) 0)
+         (fx= (top/cutoff sc 3 9) 3)
+         (fx= (top/cutoff sc 1 9) 5)
+         (eq-ids? ntop2 (list 4 2) 0)
+         (eq-ids? ntop1 (list 4) 0)
+         (fx= (top/cutoff nsc 2 5) 2)
+         (eq-ids? an2 (list 0 1) 0))))
+
+(def xa-cli-main () -> i64 (!io !try)
+  (let ((n (sweep 1 3 0 0)))
+    (if (check-edges)
+      (progn (print (cat "PASS stable top-K cases " (str n))) 0)
+      (error "FAIL top-K edge checks"))))

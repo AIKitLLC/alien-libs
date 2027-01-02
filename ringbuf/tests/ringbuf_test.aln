@@ -1,0 +1,213 @@
+;;; tests/ringbuf_test.aln -- Comprehensive mutation-killing test suite for ringbuf.aln
+
+(import ringbuf :as rb)
+
+(def check-eq ((name str) (got i64) (want i64)) -> i64 !io
+  (if (fx= got want)
+    0
+    (progn
+      (print (cat "FAIL " name ": got=" (format-sexp got) " want=" (format-sexp want)))
+      1)))
+
+(def check-bool ((name str) (got bool) (want bool)) -> i64 !io
+  (if (if got want (not want))
+    0
+    (progn
+      (print (cat "FAIL " name ": bool mismatch"))
+      1)))
+
+(def check-vec ((name str) (got (vec i64)) (want (vec i64))) -> i64 !io
+  (let ((gn (vec-len got))
+        (wn (vec-len want)))
+    (if (not (fx= gn wn))
+      (progn
+        (print (cat "FAIL " name ": len got=" (format-sexp gn) " want=" (format-sexp wn)))
+        1)
+      (check-vec-loop name got want 0 gn))))
+
+(def check-vec-loop ((name str) (got (vec i64)) (want (vec i64)) (i i64) (n i64)) -> i64 !io
+  (cond
+    ((fx>= i n) 0)
+    ((fx= (vec-ref got i) (vec-ref want i))
+     (check-vec-loop name got want (fx+ i 1) n))
+    (t
+     (progn
+       (print (cat "FAIL " name "[" (format-sexp i) "]"))
+       1))))
+
+(def sum-checks ((xs (list i64)) (acc i64)) -> i64
+  (if (pairp xs) (sum-checks (cdr xs) (fx+ acc (car xs))) acc))
+
+(def xa-cli-main () -> i64 !io
+  (let* ((bad-zero (rb/rb-new 0))
+         (bad-hi (rb/rb-new 65537))
+         (r-cap1 (rb/rb-new 1))
+         (r-max (rb/rb-new 65536))
+         (r0 (rb/rb-new 4))
+         (r1 (rb/rb-push-strict r0 17))
+         (r2 (rb/rb-push-strict r1 -5))
+         (r3 (rb/rb-push-strict r2 42))
+         (r4 (rb/rb-push-strict r3 9))
+         ;; Strict push on full ring keeps original items, increments dropped
+         (r5-strict (rb/rb-push-strict r4 99))
+         ;; Pop 2 items from r4 -> head advances to 2, count becomes 2: [42, 9]
+         (p1 (rb/rb-pop r4))
+         (p2 (rb/rb-pop (rb/PopResult-ring p1)))
+         (r-after-pops (rb/PopResult-ring p2))
+         ;; Push 2 more items to wrap around! Logical order: [42, 9, 100, -23]
+         (r-wrap1 (rb/rb-push-overwrite r-after-pops 100))
+         (r-wrap2 (rb/rb-push-overwrite r-wrap1 -23))
+         ;; Overwrite push on full wrapped ring evicts oldest (42), logical: [9, 100, -23, 77]
+         (r-ov (rb/rb-push-overwrite r-wrap2 77))
+         (r-clr (rb/rb-clear r-ov))
+         (p-empty (rb/rb-pop r0))
+         (p-bad (rb/rb-pop bad-zero))
+         ;; Corrupt structs to test every clause of rb-valid?
+         (bad-dlen (rb/make-RingBuf 4 0 0 0 0 (vec 0 0)))
+         (bad-hneg (rb/make-RingBuf 4 -1 0 0 0 (vec 0 0 0 0)))
+         (bad-hhi (rb/make-RingBuf 4 4 0 0 0 (vec 0 0 0 0)))
+         (bad-cneg (rb/make-RingBuf 4 0 -1 0 0 (vec 0 0 0 0)))
+         (bad-chi (rb/make-RingBuf 4 0 5 0 5 (vec 0 0 0 0)))
+         (bad-drp (rb/make-RingBuf 4 0 0 -1 0 (vec 0 0 0 0)))
+         (bad-hwlo (rb/make-RingBuf 4 0 2 0 1 (vec 0 0 0 0)))
+         (bad-hwhi (rb/make-RingBuf 4 0 2 0 5 (vec 0 0 0 0)))
+         ;; Rounding test for fill-bps: cap=3, count=1 -> 3333; count=2 -> 6667; cap=7, count=1 -> 1429
+         (r3c1 (rb/rb-push-strict (rb/rb-new 3) 10))
+         (r3c2 (rb/rb-push-strict r3c1 20))
+         (r7c1 (rb/rb-push-strict (rb/rb-new 7) 10))
+         (bad-neg (rb/rb-new -1))
+         (bad-cnt1 (rb/make-RingBuf 4 0 1 0 1 (vec 10 20)))
+         (bad-sum-nz (rb/make-RingBuf 4 -1 2 0 2 (vec 10 20 30 40)))
+         ;; Partial wrapped ring (cap=5): push 1000, 2000, 3000, 4; pop 3 (stale 1000/2000/3000 stay in slots 0..2);
+         ;; push -50 (slot 4), push 200 (slot 0). Backing=[200, 2000, 3000, 4, -50], head=3, count=3, live=[4, -50, 200].
+         ;; Slot (head+count)%cap = slot 1 holds stale 2000 (> max 200), killing >= -> > loop-overrun!
+         (rw0 (rb/rb-push-strict (rb/rb-push-strict (rb/rb-push-strict (rb/rb-push-strict (rb/rb-new 5) 1000) 2000) 3000) 4))
+         (rw-p3 (rb/PopResult-ring (rb/rb-pop (rb/PopResult-ring (rb/rb-pop (rb/PopResult-ring (rb/rb-pop rw0)))))))
+         (rw-part (rb/rb-push-strict (rb/rb-push-strict rw-p3 -50) 200))
+         ;; Partial ring with max at offset 1 and min at offset 2: live=[10, 999, -888]
+         (rw-m1 (rb/rb-push-strict (rb/rb-push-strict (rb/rb-push-strict (rb/rb-new 5) 10) 999) -888))
+         (fails
+           (sum-checks
+             (list
+               ;; 1. Constants & construction
+               (check-eq "c-max-cap" (rb/RB-MAX-CAP) 65536)
+               (check-eq "c-bp-inv" (rb/RB-BP-INVALID) -1)
+               (check-eq "c-bp-ok" (rb/RB-BP-OK) 0)
+               (check-eq "c-bp-warn" (rb/RB-BP-WARN) 1)
+               (check-eq "c-bp-full" (rb/RB-BP-FULL) 2)
+               (check-eq "c-bp-ov" (rb/RB-BP-OVERFLOWED) 3)
+               (check-bool "bad-zero" (rb/rb-valid? bad-zero) nil)
+               (check-eq "bad-zero-cap" (rb/RingBuf-cap bad-zero) 0)
+               (check-eq "bad-zero-head" (rb/RingBuf-head bad-zero) 0)
+               (check-eq "bad-zero-cnt" (rb/RingBuf-count bad-zero) 0)
+               (check-eq "bad-zero-drp" (rb/RingBuf-dropped bad-zero) 0)
+               (check-eq "bad-zero-hw" (rb/RingBuf-high-water bad-zero) 0)
+               (check-eq "bad-zero-dlen" (vec-len (rb/RingBuf-data bad-zero)) 0)
+               (check-eq "bad-neg-cap" (rb/RingBuf-cap bad-neg) 0)
+               (check-bool "bad-hi" (rb/rb-valid? bad-hi) nil)
+               (check-eq "bad-hi-cap" (rb/RingBuf-cap bad-hi) 0)
+               (check-eq "bad-hi-dlen" (vec-len (rb/RingBuf-data bad-hi)) 0)
+               (check-eq "r0-hw" (rb/RingBuf-high-water r0) 0)
+               (check-eq "r0-slot0" (vec-ref (rb/RingBuf-data r0) 0) 0)
+               (check-bool "ok-cap1" (rb/rb-valid? r-cap1) t)
+               (check-bool "ok-capmax" (rb/rb-valid? r-max) t)
+               (check-bool "bad-dlen" (rb/rb-valid? bad-dlen) nil)
+               (check-bool "bad-hneg" (rb/rb-valid? bad-hneg) nil)
+               (check-bool "bad-hhi" (rb/rb-valid? bad-hhi) nil)
+               (check-bool "bad-cneg" (rb/rb-valid? bad-cneg) nil)
+               (check-bool "bad-chi" (rb/rb-valid? bad-chi) nil)
+               (check-bool "bad-drp" (rb/rb-valid? bad-drp) nil)
+               (check-bool "bad-hwlo" (rb/rb-valid? bad-hwlo) nil)
+               (check-bool "bad-hwhi" (rb/rb-valid? bad-hwhi) nil)
+
+               ;; 2. Queries & fill-bps & backpressure
+               (check-bool "empty-0" (rb/rb-empty? r0) t)
+               (check-bool "empty-1" (rb/rb-empty? r1) nil)
+               (check-bool "empty-bad" (rb/rb-empty? bad-zero) nil)
+               (check-bool "full-3" (rb/rb-full? r3) nil)
+               (check-bool "full-4" (rb/rb-full? r4) t)
+               (check-bool "full-bad" (rb/rb-full? bad-zero) nil)
+               (check-eq "len-3" (rb/rb-len r3) 3)
+               (check-eq "len-bad" (rb/rb-len bad-zero) -1)
+               (check-eq "cap-4" (rb/rb-cap r3) 4)
+               (check-eq "cap-bad" (rb/rb-cap bad-zero) -1)
+               (check-eq "free-1" (rb/rb-free r3) 1)
+               (check-eq "free-bad" (rb/rb-free bad-zero) -1)
+               (check-eq "fill-0" (rb/rb-fill-bps r0) 0)
+               (check-eq "fill-3-1" (rb/rb-fill-bps r3c1) 3333)
+               (check-eq "fill-3-2" (rb/rb-fill-bps r3c2) 6667)
+               (check-eq "fill-7-1" (rb/rb-fill-bps r7c1) 1429)
+               (check-eq "fill-full" (rb/rb-fill-bps r4) 10000)
+               (check-eq "fill-bad" (rb/rb-fill-bps bad-zero) -1)
+               (check-eq "bp-ok" (rb/rb-backpressure r2 7500) 0)
+               (check-eq "bp-warn-exact" (rb/rb-backpressure r3 7500) 1)
+               (check-eq "bp-ok-below" (rb/rb-backpressure r3 7501) 0)
+               (check-eq "bp-full" (rb/rb-backpressure r4 7500) 2)
+               (check-eq "bp-overflow" (rb/rb-backpressure r5-strict 7500) 3)
+               (check-eq "bp-warn-1-ok" (rb/rb-backpressure r0 1) 0)
+               (check-eq "bp-warn-10000-ok" (rb/rb-backpressure r3 10000) 0)
+               (check-eq "bp-bad-ring" (rb/rb-backpressure bad-zero 5000) -1)
+               (check-eq "bp-bad-lo" (rb/rb-backpressure r2 0) -1)
+               (check-eq "bp-bad-hi" (rb/rb-backpressure r2 10001) -1)
+
+               ;; 3. Push strict, pop, wrap-around, overwrite, clear
+               (check-vec "r1-vec" (rb/rb-to-vec r1) (vec 17))
+               (check-vec "r4-vec" (rb/rb-to-vec r4) (vec 17 -5 42 9))
+               (check-vec "r5-strict-vec" (rb/rb-to-vec r5-strict) (vec 17 -5 42 9))
+               (check-eq "r5-strict-drop" (rb/RingBuf-dropped r5-strict) 1)
+               (check-bool "push-strict-bad" (rb/rb-valid? (rb/rb-push-strict bad-zero 1)) nil)
+               (check-eq "push-strict-bad-hneg" (rb/RingBuf-cap (rb/rb-push-strict bad-hneg 5)) 0)
+               (check-bool "push-ov-bad" (rb/rb-valid? (rb/rb-push-overwrite bad-zero 1)) nil)
+               (check-eq "push-ov-bad-hneg" (rb/RingBuf-cap (rb/rb-push-overwrite bad-hneg 5)) 0)
+               (check-bool "p1-ok" (rb/PopResult-ok p1) t)
+               (check-eq "p1-val" (rb/PopResult-val p1) 17)
+               (check-bool "p2-ok" (rb/PopResult-ok p2) t)
+               (check-eq "p2-val" (rb/PopResult-val p2) -5)
+               (check-eq "after-pops-head" (rb/RingBuf-head r-after-pops) 2)
+               (check-eq "after-pops-hw" (rb/RingBuf-high-water r-after-pops) 4)
+               (check-eq "wrap1-hw-preserved" (rb/RingBuf-high-water r-wrap1) 4)
+               (check-vec "wrap-vec" (rb/rb-to-vec r-wrap2) (vec 42 9 100 -23))
+               (check-vec "ov-vec" (rb/rb-to-vec r-ov) (vec 9 100 -23 77))
+               (check-eq "ov-head" (rb/RingBuf-head r-ov) 3)
+               (check-eq "ov-drop" (rb/RingBuf-dropped r-ov) 1)
+               (check-bool "p-empty" (rb/PopResult-ok p-empty) nil)
+               (check-eq "p-empty-val" (rb/PopResult-val p-empty) 0)
+               (check-bool "p-bad" (rb/PopResult-ok p-bad) nil)
+               (check-eq "p-bad-val" (rb/PopResult-val p-bad) 0)
+               (check-vec "to-vec-empty" (rb/rb-to-vec r0) (vec))
+               (check-vec "to-vec-bad" (rb/rb-to-vec bad-zero) (vec))
+               (check-vec "to-vec-bad-cnt1" (rb/rb-to-vec bad-cnt1) (vec))
+               (check-eq "clr-head" (rb/RingBuf-head r-clr) 0)
+               (check-eq "clr-len" (rb/rb-len r-clr) 0)
+               (check-eq "clr-drop" (rb/RingBuf-dropped r-clr) 0)
+               (check-eq "clr-hw-kept" (rb/RingBuf-high-water r-clr) 4)
+               (check-bool "clr-bad" (rb/rb-valid? (rb/rb-clear bad-zero)) nil)
+               (check-eq "clr-bad-hneg" (rb/RingBuf-cap (rb/rb-clear bad-hneg)) 0)
+
+               ;; 4. Peek & sliding-window stats (including partial wrapped ring with stale slots!)
+               (check-eq "peek-0" (rb/rb-peek-at r-ov 0 -999) 9)
+               (check-eq "peek-3" (rb/rb-peek-at r-ov 3 -999) 77)
+               (check-eq "peek-neg" (rb/rb-peek-at r-ov -1 -999) -999)
+               (check-eq "peek-oob" (rb/rb-peek-at r-ov 4 -999) -999)
+               (check-eq "peek-bad" (rb/rb-peek-at bad-zero 0 -999) -999)
+               (check-eq "sum-ov" (rb/rb-window-sum r-ov) 163)
+               (check-eq "sum-part-wrap" (rb/rb-window-sum rw-part) 154)
+               (check-eq "sum-empty" (rb/rb-window-sum r0) 0)
+               (check-eq "sum-bad" (rb/rb-window-sum bad-zero) 0)
+               (check-eq "sum-bad-nz" (rb/rb-window-sum bad-sum-nz) 0)
+               (check-eq "min-ov" (rb/rb-window-min r-ov -999) -23)
+               (check-eq "min-part-wrap" (rb/rb-window-min rw-part -999) -50)
+               (check-eq "min-off2" (rb/rb-window-min rw-m1 -999) -888)
+               (check-eq "min-single" (rb/rb-window-min r1 -999) 17)
+               (check-eq "min-empty" (rb/rb-window-min r0 -999) -999)
+               (check-eq "min-bad" (rb/rb-window-min bad-zero -999) -999)
+               (check-eq "max-ov" (rb/rb-window-max r-ov -999) 100)
+               (check-eq "max-part-wrap" (rb/rb-window-max rw-part -999) 200)
+               (check-eq "max-off1" (rb/rb-window-max rw-m1 -999) 999)
+               (check-eq "max-single" (rb/rb-window-max r1 -999) 17)
+               (check-eq "max-empty" (rb/rb-window-max r0 -999) -999)
+               (check-eq "max-bad" (rb/rb-window-max bad-zero -999) -999))
+             0)))
+    (if (fx= fails 0)
+      (progn (print "[PASS] ringbuf") 0)
+      (progn (print (cat "[FAIL] ringbuf count=" (format-sexp fails))) 1))))

@@ -1,0 +1,112 @@
+;;; lib/isodiorama/picking.aln -- Zero-allocation ray-AABB hotspot hit-testing & pixel bounds
+;;; Zero-import pure leaf (--caps none --strict-types) with unboxed closed-world f64 math.
+
+(module isodiorama.picking
+  (export validate-pixel-coord ray-aabb-t pick-hotspot-aabb)
+
+  (type V3 (tuple f64 f64 f64))
+  (type HotspotSpec (tuple i64 V3 V3))
+
+  (def- fabs-u ((x f64)) -> f64
+    (if (f64< x 0.0) (f64- 0.0 x) x))
+
+  (def- fmin-u ((a f64) (b f64)) -> f64
+    (if (f64< a b) a b))
+
+  (def- fmax-u ((a f64) (b f64)) -> f64
+    (if (f64> a b) a b))
+
+  (def- fle-u ((a f64) (b f64)) -> bool
+    (or (f64< a b) (f64= a b)))
+
+  (def- fge-u ((a f64) (b f64)) -> bool
+    (or (f64> a b) (f64= a b)))
+
+  (def- fin-u? ((x f64)) -> bool
+    (and (f64= x x) (fle-u (fabs-u x) 1000000000.0)))
+
+  ;; Validates pixel (px, py) strictly within [0..w-1] x [0..h-1] for viewport w <= 640, h <= 480.
+  ;; Note: 0 <= px < w implies w >= 1, and 0 <= py < h implies h >= 1.
+  (def validate-pixel-coord ((px i64) (py i64) (w i64) (h i64)) -> bool
+    (and (fx<= w 640)
+         (fx<= h 480)
+         (fx>= px 0)
+         (fx< px w)
+         (fx>= py 0)
+         (fx< py h)))
+
+  (def- finish-aabb ((tmin f64) (tmax f64)) -> f64
+    (cond
+      ((or (f64> tmin tmax) (f64< tmax 0.0)) -1.0)
+      ((fge-u tmin 0.0) tmin)
+      (t tmax)))
+
+  (def- slab-z ((oz f64) (dz f64) (cz f64) (hz f64) (tmin f64) (tmax f64)) -> f64
+    (let ((lo (f64- cz hz))
+          (hi (f64+ cz hz)))
+      (if (f64< (fabs-u dz) 0.000001)
+        (if (and (fge-u oz lo) (fle-u oz hi))
+          (finish-aabb tmin tmax)
+          -1.0)
+        (let ((t1 (f64/ (f64- lo oz) dz))
+              (t2 (f64/ (f64- hi oz) dz)))
+          (finish-aabb (fmax-u tmin (fmin-u t1 t2)) (fmin-u tmax (fmax-u t1 t2)))))))
+
+  (def- slab-y ((ro V3) (rd V3) (center V3) (half V3) (tmin f64) (tmax f64)) -> f64
+    (let* ((oy (at ro 1))
+           (dy (at rd 1))
+           (lo (f64- (at center 1) (at half 1)))
+           (hi (f64+ (at center 1) (at half 1))))
+      (if (f64< (fabs-u dy) 0.000001)
+        (if (and (fge-u oy lo) (fle-u oy hi))
+          (slab-z (at ro 2) (at rd 2) (at center 2) (at half 2) tmin tmax)
+          -1.0)
+        (let ((t1 (f64/ (f64- lo oy) dy))
+              (t2 (f64/ (f64- hi oy) dy)))
+          (slab-z (at ro 2) (at rd 2) (at center 2) (at half 2)
+                  (fmax-u tmin (fmin-u t1 t2)) (fmin-u tmax (fmax-u t1 t2)))))))
+
+  ;; Ray-AABB intersection returning nearest hit distance t >= 0.0, or -1.0 on miss / invalid inputs.
+  (def ray-aabb-t ((ro V3) (rd V3) (center V3) (half V3)) -> f64
+    (let ((ox (at ro 0)) (oy (at ro 1)) (oz (at ro 2))
+          (dx (at rd 0)) (dy (at rd 1)) (dz (at rd 2))
+          (hx (at half 0)) (hy (at half 1)) (hz (at half 2)))
+      (if (or (not (fin-u? ox)) (not (fin-u? oy)) (not (fin-u? oz))
+              (not (fin-u? dx)) (not (fin-u? dy)) (not (fin-u? dz))
+              (fle-u hx 0.0) (fle-u hy 0.0) (fle-u hz 0.0))
+        -1.0
+        (let ((lo (f64- (at center 0) hx))
+              (hi (f64+ (at center 0) hx)))
+          (if (f64< (fabs-u dx) 0.000001)
+            (if (and (fge-u ox lo) (fle-u ox hi))
+              (slab-y ro rd center half -1000000.0 1000000.0)
+              -1.0)
+            (let ((t1 (f64/ (f64- lo ox) dx))
+                  (t2 (f64/ (f64- hi ox) dx)))
+              (slab-y ro rd center half (fmin-u t1 t2) (fmax-u t1 t2))))))))
+
+  (def- pick-rest ((ro V3) (rd V3) (items (list HotspotSpec)) (best-t f64) (best-id i64)) -> i64
+    (if (null items)
+      best-id
+      (let* ((item (car items))
+             (pid (at item 0))
+             (ht (ray-aabb-t ro rd (at item 1) (at item 2))))
+        (if (and (fge-u ht 0.0)
+                 (or (f64< ht (f64- best-t 0.0001))
+                     (and (fle-u (fabs-u (f64- ht best-t)) 0.0001) (fx< pid best-id))))
+          (pick-rest ro rd (cdr items) ht pid)
+          (pick-rest ro rd (cdr items) best-t best-id)))))
+
+  ;; Scans until first hit so no dummy sentinel distance is needed in the comparison loop.
+  (def- pick-first ((ro V3) (rd V3) (items (list HotspotSpec))) -> i64
+    (if (null items)
+      -1
+      (let* ((item (car items))
+             (ht (ray-aabb-t ro rd (at item 1) (at item 2))))
+        (if (fge-u ht 0.0)
+          (pick-rest ro rd (cdr items) ht (at item 0))
+          (pick-first ro rd (cdr items))))))
+
+  ;; Deterministic nearest hotspot AABB pick: returns partId (0..30) or -1 on miss.
+  (def pick-hotspot-aabb ((ro V3) (rd V3) (items (list HotspotSpec))) -> i64
+    (pick-first ro rd items)))

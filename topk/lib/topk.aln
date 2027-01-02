@@ -1,0 +1,78 @@
+;;; Stable selection over all f64 scores (including -Inf, +Inf, and NaN).
+;;; Non-NaN scores always outrank NaN; equal scores (and multiple NaNs) break ties by lower ID.
+(module topk
+  (export better? cutoff sorted-ids)
+
+  ;; Best first, with lower IDs winning ties and any non-NaN beating NaN.
+  ;; The heap keeps the worst retained ID at its root, so one comparison rejects a loser.
+  (def better? ((scores f64-vec) (a i64) (b i64)) -> bool
+    (let* ((x (f64-vec-ref scores a))
+           (y (f64-vec-ref scores b))
+           (xn (f64= x x))
+           (yn (f64= y y)))
+      (cond
+        ((and xn yn) (or (f64> x y) (and (f64= x y) (fx< a b))))
+        (xn t)
+        (yn nil)
+        (t (fx< a b)))))
+
+  ;; Fast comparator for retain where candidate index i > root (so candidate never wins a tie).
+  (def- beats-earlier? ((x f64) (y f64)) -> bool
+    (or (f64> x y) (and (not (f64= y y)) (f64= x x))))
+
+  (def- sift ((scores f64-vec) (k i64) (i i64) (v i64) (heap !i64-vec)) -> !i64-vec
+    (let ((left (fx+ (fx+ i i) 1)))
+      (if (fx>= left k) (i64-vec-set heap i v)
+        (let* ((right (fx+ left 1))
+               (a (i64-vec-ref heap left))
+               (child (if (and (fx< right k) (better? scores a (i64-vec-ref heap right)))
+                        right left))
+               (b (i64-vec-ref heap child)))
+          (if (better? scores v b)
+            (sift scores k child v (i64-vec-set heap i b))
+            (i64-vec-set heap i v))))))
+
+  ;; Build bottom-up from implicit initial IDs [0,k).
+  (def- build-heap ((scores f64-vec) (k i64) (i i64) (heap !i64-vec)) -> !i64-vec
+    (if (fx< i 0) heap
+      (build-heap scores k (fx- i 1) (sift scores k i i heap))))
+
+  ;; Register-cached root scan for k < n: only one load and compare per rejected candidate.
+  (def- retain-nonempty ((scores f64-vec) (k i64) (i i64) (n i64) (rv f64) (heap !i64-vec)) -> !i64-vec
+    (let ((x (f64-vec-ref scores i))
+          (ni (fx+ i 1)))
+      (cond
+        ((beats-earlier? x rv)
+         (let (((h1 !i64-vec) (sift scores k 0 i heap)))
+           (if (fx= ni n) h1
+             (retain-nonempty scores k ni n (f64-vec-ref scores (i64-vec-ref h1 0)) h1))))
+        ((fx= ni n) heap)
+        (t (retain-nonempty scores k ni n rv heap)))))
+
+  ;; Drain the worst ID into the back of the same buffer, best first.
+  (def- drain ((scores f64-vec) (k i64) (heap !i64-vec)) -> i64-vec
+    (if (fx= k 1) heap
+      (let* ((last (fx- k 1))
+             (root (i64-vec-ref heap 0))
+             (v (i64-vec-ref heap last)))
+        (drain scores last (sift scores last 0 v (i64-vec-set heap last root))))))
+
+  (def- top-heap ((scores f64-vec) (k i64) (n i64)) -> !i64-vec
+    (if (fx< k n)
+      (let (((h !i64-vec) (build-heap scores k (fx- k 1) (i64-vec-make k 0))))
+        (retain-nonempty scores k k n (f64-vec-ref scores (i64-vec-ref h 0)) h))
+      (build-heap scores n (fx- n 1) (i64-vec-make n 0))))
+
+  ;; For causal order, only the threshold ID is needed. Returns -1 when k <= 0 or n <= 0.
+  (def cutoff ((scores f64-vec) (k i64) (n i64)) -> i64
+    (cond
+      ((fx> n (f64-vec-len scores)) (error "topk: n exceeds scores length" n))
+      ((or (fx< k 1) (fx< n 1)) -1)
+      (t (i64-vec-ref (top-heap scores k n) 0))))
+
+  (def sorted-ids ((scores f64-vec) (k i64) (n i64)) -> i64-vec
+    (cond
+      ((fx> n (f64-vec-len scores)) (error "topk: n exceeds scores length" n))
+      ((or (fx< k 1) (fx< n 1)) (i64-vec-make 0 0))
+      (t (let (((h !i64-vec) (top-heap scores k n)))
+           (drain scores (i64-vec-len h) h))))))

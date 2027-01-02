@@ -1,0 +1,155 @@
+;;; tests/think_test.aln -- Streaming <think> Splitter & Context Guard Test Suite
+
+(import think :as tp)
+
+(def- check ((label str) (ok bool)) -> i64 !io
+  (if ok
+    (progn (print (cat "[PASS] " label)) 1)
+    (progn (print (cat "[FAIL] " label)) 0)))
+
+(def- all-ok ((xs (list bool))) -> bool
+  (cond
+    ((null xs) t)
+    ((car xs) (all-ok (cdr xs)))
+    (t nil)))
+
+(def- err-i? ((r (or (tuple 'ok i64) (tuple 'err str)))) -> bool
+  (not (equal (at r 0) 'ok)))
+
+(def- feed-list ((st tp/ThinkState) (chunks (list str)) (c-acc str) (r-acc str))
+  -> (tuple str str)
+  (if (null chunks)
+    (let ((fin (tp/tp-finish st)))
+      (vec (cat c-acc (tp/ThinkChunk-content fin))
+           (cat r-acc (tp/ThinkChunk-reasoning fin))))
+    (let ((ch (tp/tp-feed st (car chunks))))
+      (feed-list (tp/ThinkChunk-state ch) (cdr chunks)
+                 (cat c-acc (tp/ThinkChunk-content ch))
+                 (cat r-acc (tp/ThinkChunk-reasoning ch))))))
+
+(def- feed-bytes-loop ((st tp/ThinkState) (s str) (i i64) (n i64)
+                        (c-acc str) (r-acc str)) -> (tuple str str)
+  (if (fx>= i n)
+    (let ((fin (tp/tp-finish st)))
+      (vec (cat c-acc (tp/ThinkChunk-content fin))
+           (cat r-acc (tp/ThinkChunk-reasoning fin))))
+    (let ((ch (tp/tp-feed st (sub s i (fx+ i 1)))))
+      (feed-bytes-loop (tp/ThinkChunk-state ch) s (fx+ i 1) n
+                       (cat c-acc (tp/ThinkChunk-content ch))
+                       (cat r-acc (tp/ThinkChunk-reasoning ch))))))
+
+(def- feed-by-1byte ((s str)) -> (tuple str str)
+  (feed-bytes-loop (tp/tp-init) s 0 (len s) "" ""))
+
+(def- ctx-ok-rem ((c tp/ContextCheck)) -> i64
+  (match c
+    ((tp/ContextOk rem) rem)
+    ((tp/ContextOverflow _ _) -1)))
+
+(def- ctx-over-total ((c tp/ContextCheck)) -> i64
+  (match c
+    ((tp/ContextOk _) -1)
+    ((tp/ContextOverflow tot _) tot)))
+
+(def- test-streaming-split () -> i64 !io
+  (let* (;; Full single-shot split
+         (r1 (tp/tp-split-full "pre<think>reason1</think>mid<think>reason2</think>post"))
+         ;; Split tags across arbitrary chunk boundaries
+         (r2 (feed-list (tp/tp-init)
+                        (list "he" "llo <th" "ink>step " "1</t" "hink> wor" "ld")
+                        "" ""))
+         ;; False tag prefix "<thin" followed by "g" -> must emit "<thing" to content
+         (r3 (feed-list (tp/tp-init) (list "a <thin" "g here") "" ""))
+         ;; Unclosed <think> + trailing partial "</th" flushed to reasoning on finish
+         (r4 (feed-list (tp/tp-init) (list "<think>open </th") "" ""))
+         ;; Plain text with trailing partial "<th" flushed to content on finish
+         (r5 (feed-list (tp/tp-init) (list "plain <th") "" ""))
+         ;; Empty input
+         (r6 (tp/tp-split-full ""))
+         ;; Exact tag at end of string (pos + tlen == slen)
+         (r7 (tp/tp-split-full "abc<think>"))
+         ;; 1-byte streaming across multi-block, nested <think>, orphan </think>, double '<'
+         (b1 (feed-by-1byte "pre<think>reason1</think>mid<think>reason2</think>post"))
+         (b2 (feed-by-1byte "out</think>keep<think>in<think>still</think>end"))
+         (b3 (feed-by-1byte "a<<think>r<</think>b"))
+         (b4 (feed-by-1byte "xthink>ok<think>x/think>r</think>z"))
+         (b5 (feed-list (tp/tp-init) (list "a<<th" "" "ink>r<</t" "hink>b") "" ""))
+         ;; Trailing single '<' outside and inside think
+         (b6 (feed-list (tp/tp-init) (list "end<") "" ""))
+         (b7 (feed-list (tp/tp-init) (list "<think>end<") "" ""))
+         (ok (all-ok (list (equal (tp/TP-OPEN-TAG) "<think>")
+                           (equal (tp/TP-CLOSE-TAG) "</think>")
+                           (equal (tp/ThinkChunk-content r1) "premidpost")
+                           (equal (tp/ThinkChunk-reasoning r1) "reason1reason2")
+                           (equal (at r2 0) "hello  world")
+                           (equal (at r2 1) "step 1")
+                           (equal (at r3 0) "a <thing here")
+                           (equal (at r3 1) "")
+                           (equal (at r4 0) "")
+                           (equal (at r4 1) "open </th")
+                           (equal (at r5 0) "plain <th")
+                           (equal (at r5 1) "")
+                           (equal (tp/ThinkChunk-content r6) "")
+                           (equal (tp/ThinkChunk-reasoning r6) "")
+                           (equal (tp/ThinkChunk-content r7) "abc")
+                           (equal (tp/ThinkChunk-reasoning r7) "")
+                           (tp/ThinkState-in-think (tp/ThinkChunk-state r7))
+                           (equal (at b1 0) "premidpost")
+                           (equal (at b1 1) "reason1reason2")
+                           (equal (at b2 0) "out</think>keepend")
+                           (equal (at b2 1) "in<think>still")
+                           (equal (at b3 0) "a<b")
+                           (equal (at b3 1) "r<")
+                           (equal (at b4 0) "xthink>okz")
+                           (equal (at b4 1) "x/think>r")
+                           (equal (at b5 0) "a<b")
+                           (equal (at b5 1) "r<")
+                           (equal (at b6 0) "end<")
+                           (equal (at b6 1) "")
+                           (equal (at b7 0) "")
+                           (equal (at b7 1) "end<")))))
+    (check "1. streaming <think>...</think> split (1-byte, multi-block, nested, orphan, false prefix)" ok)))
+
+(def- test-effort-and-context () -> i64 (!io !try)
+  (let* ((e-none (tp/tp-parse-effort "none"))
+         (e-low (tp/tp-parse-effort "low"))
+         (e-med (tp/tp-parse-effort "medium"))
+         (e-hi (tp/tp-parse-effort "high"))
+         (mx61 1152921504606846975)
+         (ok-eff (all-ok (list (not (tp/tp-enable-thinking? e-none))
+                               (not (tp/tp-enable-thinking? e-low))
+                               (tp/tp-enable-thinking? e-med)
+                               (tp/tp-enable-thinking? e-hi)
+                               (fx= (tp/tp-thinking-budget e-none 1024) 0)
+                               (fx= (tp/tp-thinking-budget e-low 1024) 0)
+                               (fx= (tp/tp-thinking-budget e-med 1024) 512)
+                               (fx= (tp/tp-thinking-budget e-med 1025) 512)
+                               (fx= (tp/tp-thinking-budget e-hi 1024) 1024)
+                               (fx= (tp/tp-thinking-budget e-hi 0) 0))))
+         (ok-ctx (all-ok (list (fx= (ctx-ok-rem (tp/tp-check-context 0 0 4096)) 4096)
+                               (fx= (ctx-ok-rem (tp/tp-check-context 1000 3096 4096)) 0)
+                               (fx= (ctx-ok-rem (tp/tp-check-context 4096 0 4096)) 0)
+                               (fx= (ctx-over-total (tp/tp-check-context 4097 0 4096)) 4097)
+                               (fx= (ctx-over-total (tp/tp-check-context 1000 3097 4096)) 4097)
+                               (fx= (ctx-over-total (tp/tp-check-context 4096 1 4096)) 4097)
+                               (fx= (ctx-over-total (tp/tp-check-context (fx- mx61 10) 10 4096)) mx61)
+                               (fx= (ctx-over-total (tp/tp-check-context mx61 1 4096)) mx61)
+                               (fx= (ctx-over-total (tp/tp-check-context mx61 1000 4096)) mx61)
+                               (fx= (ctx-ok-rem (tp/tp-check-context 1 0 1)) 0))))
+         (ok-err (all-ok
+                  (list (err-i? (xa-try (lambda () -> i64 (let ((_ (tp/tp-parse-effort "ultra"))) 0))))
+                        (err-i? (xa-try (lambda () -> i64 (tp/tp-thinking-budget e-hi -1))))
+                        (err-i? (xa-try (lambda () -> i64 (let ((_ (tp/tp-check-context -1 10 100))) 0))))
+                        (err-i? (xa-try (lambda () -> i64 (let ((_ (tp/tp-check-context 10 -1 100))) 0))))
+                        (err-i? (xa-try (lambda () -> i64 (let ((_ (tp/tp-check-context 10 10 0))) 0))))
+                        (err-i? (xa-try (lambda () -> i64 (let ((_ (tp/tp-check-context 10 10 -5))) 0))))))))
+    (check "2. reasoning_effort policy, context overflow guard & fail-closed errors"
+           (and ok-eff ok-ctx ok-err))))
+
+(def xa-cli-main () -> i64 (!io !try)
+  (let* ((_ (print "=== THINK PARSER & CONTEXT GUARD TEST SUITE ==="))
+         (p1 (test-streaming-split))
+         (p2 (test-effort-and-context))
+         (passed (fx+ p1 p2))
+         (_ (print (cat "SUMMARY: " (str passed) "/2 groups passed"))))
+    (if (fx= passed 2) 0 1)))

@@ -1,0 +1,261 @@
+;;; wasm/ops/hybridbridge.aln -- [LEAF] Pure-Alien (--caps none --strict-types)
+;;; Fail-Closed Hybrid Generative-to-Procedural External-Asset Verification Envelope:
+;;; - Partner-node provenance checks (comfyui, runway, meshy, blender_mcp, custom_signed)
+;;; - Strict 64-hex SHA-256 verification & MIME <-> magic-byte signature matching
+;;; - 3-Layer Security (#8033): SSRF host/scheme blocklist, path traversal guard,
+;;;   local-path/secret leak scanner, and byte/pixel/triangle DoS caps
+;;; Zero sibling imports, zero FFI; mirrorable to AIKitLLC/alien-libs/hybridbridge/.
+
+(module hybridbridge
+  (export AssetManifest make-assetmanifest
+          assetmanifest-provider assetmanifest-uri assetmanifest-sha256-hex
+          assetmanifest-mime-type assetmanifest-magic-hex assetmanifest-byte-size
+          assetmanifest-width assetmanifest-height assetmanifest-tri-count
+          assetmanifest-license-tag assetmanifest-note
+          BridgeVerdict make-bridgeverdict
+          bridgeverdict-ok bridgeverdict-error-code
+          bridgeverdict-provider-id bridgeverdict-risk-flags
+          provider-code valid-sha256-hex? mime-magic-ok?
+          uri-ssrf-safe? has-path-traversal? has-secret-or-path-leak?
+          budget-ok? verify-asset-manifest)
+
+  ;; External partner-node asset manifest submitted for fail-closed verification.
+  (struct AssetManifest
+    (provider str)
+    (uri str)
+    (sha256-hex str)
+    (mime-type str)
+    (magic-hex str)
+    (byte-size i64)
+    (width i64)
+    (height i64)
+    (tri-count i64)
+    (license-tag str)
+    (note str))
+
+  ;; Deterministic verification verdict with structured error code & risk bitmask.
+  (struct BridgeVerdict
+    (ok bool)
+    (error-code str)
+    (provider-id i64)
+    (risk-flags i64))
+
+  ;; Converts ASCII A..Z to lowercase a..z; leaves other bytes unchanged.
+  (def- lower-byte ((b i64)) -> i64
+    (if (and (fx>= b 65) (fx<= b 90)) (fx+ b 32) b))
+
+  ;; Case-insensitive substring match of lowercase needle at exact offset pos in hay.
+  (def- ci-match-at? ((hay str) (needle str) (pos i64) (i i64) (nlen i64)) -> bool
+    (cond
+      ((fx>= i nlen) t)
+      ((fx= (lower-byte (byte hay (fx+ pos i))) (byte needle i))
+       (ci-match-at? hay needle pos (fx+ i 1) nlen))
+      (t nil)))
+
+  ;; Case-insensitive scan for lowercase needle inside hay.
+  (def- ci-contains-loop ((hay str) (needle str) (pos i64) (limit i64) (nlen i64)) -> bool
+    (cond
+      ((fx> pos limit) nil)
+      ((ci-match-at? hay needle pos 0 nlen) t)
+      (t (ci-contains-loop hay needle (fx+ pos 1) limit nlen))))
+
+  (def- ci-contains? ((hay str) (needle str)) -> bool
+    (let ((hn (len hay))
+          (nn (len needle)))
+      (if (fx> nn hn) nil (ci-contains-loop hay needle 0 (fx- hn nn) nn))))
+
+  ;; Case-insensitive prefix check for lowercase prefix inside s.
+  (def- ci-starts-with? ((s str) (pfx str)) -> bool
+    (let ((pn (len pfx)))
+      (and (fx>= (len s) pn) (ci-match-at? s pfx 0 0 pn))))
+
+  ;; Checks whether s contains any ASCII control byte (< 32 or 127).
+  (def- has-ctrl-loop ((s str) (idx i64) (n i64)) -> bool
+    (if (fx>= idx n)
+      nil
+      (let ((b (byte s idx)))
+        (if (or (fx< b 32) (fx= b 127)) t (has-ctrl-loop s (fx+ idx 1) n)))))
+
+  ;; Maps allowed partner-node provider slug to ID 1..5, or 0 if unsupported.
+  (def provider-code ((provider str)) -> i64
+    (cond
+      ((equal provider "comfyui") 1)
+      ((equal provider "runway") 2)
+      ((equal provider "meshy") 3)
+      ((equal provider "blender_mcp") 4)
+      ((equal provider "custom_signed") 5)
+      (t 0)))
+
+  ;; Checks whether byte b is ASCII hex digit (0..9, a..f, A..F).
+  (def- hex-byte? ((b i64)) -> bool
+    (or (and (fx>= b 48) (fx<= b 57))
+        (and (fx>= b 97) (fx<= b 102))
+        (and (fx>= b 65) (fx<= b 70))))
+
+  (def- hex-loop ((s str) (idx i64) (n i64)) -> bool
+    (cond
+      ((fx>= idx n) t)
+      ((hex-byte? (byte s idx)) (hex-loop s (fx+ idx 1) n))
+      (t nil)))
+
+  ;; True iff s is an exact 64-character hexadecimal SHA-256 digest.
+  (def valid-sha256-hex? ((s str)) -> bool
+    (and (fx= (len s) 64) (hex-loop s 0 64)))
+
+  ;; True iff magic-hex (lowercase/uppercase hex string) matches the declared MIME signature.
+  (def mime-magic-ok? ((mime str) (magic-hex str)) -> bool
+    (let ((mlen (len magic-hex)))
+      (cond
+        ((or (fx< mlen 6) (not (hex-loop magic-hex 0 mlen))) nil)
+        ((equal mime "image/png") (ci-starts-with? magic-hex "89504e47"))
+        ((equal mime "image/jpeg") (ci-starts-with? magic-hex "ffd8ff"))
+        ((equal mime "image/webp") (ci-starts-with? magic-hex "52494646"))
+        ((equal mime "model/gltf-binary") (ci-starts-with? magic-hex "676c5446"))
+        ((equal mime "video/mp4")
+         (and (fx>= mlen 16) (ci-match-at? magic-hex "66747970" 8 0 8)))
+        (t nil))))
+
+  ;; Finds first '/' or '?' or '#' or ':' starting at pos to isolate host authority.
+  (def- host-end ((s str) (pos i64) (n i64)) -> i64
+    (if (fx>= pos n)
+      n
+      (let ((b (byte s pos)))
+        (if (or (fx= b 47) (fx= b 63) (fx= b 35) (fx= b 58))
+          pos
+          (host-end s (fx+ pos 1) n)))))
+
+  ;; Parses 1..3 ASCII decimal digits starting at idx followed by '.', returning parsed octet or -1.
+  (def- parse-octet-before-dot ((s str) (idx i64) (n i64) (acc i64) (digits i64)) -> i64
+    (if (fx>= idx n)
+      -1
+      (let ((b (byte s idx)))
+        (cond
+          ((and (fx= b 46) (fx> digits 0)) acc)
+          ((and (fx>= b 48) (fx<= b 57) (fx< digits 3))
+           (parse-octet-before-dot s (fx+ idx 1) n (fx+ (fx* acc 10) (fx- b 48)) (fx+ digits 1)))
+          (t -1)))))
+
+  ;; Checks whether host starts with prefix (e.g. "172." or "100.") and its 2nd dotted octet is in [lo, hi].
+  (def- ipv4-octet2-in-range? ((host str) (prefix str) (lo i64) (hi i64)) -> bool
+    (if (not (ci-starts-with? host prefix))
+      nil
+      (let ((oct (parse-octet-before-dot host (len prefix) (len host) 0 0)))
+        (and (fx>= oct lo) (fx<= oct hi)))))
+
+  ;; Scans authority slice for '@' (userinfo SSRF/spoofing).
+  (def- has-at-in-authority? ((s str) (pos i64) (end i64)) -> bool
+    (cond
+      ((fx>= pos end) nil)
+      ((fx= (byte s pos) 64) t)
+      (t (has-at-in-authority? s (fx+ pos 1) end))))
+
+  ;; Finds first '/' or '?' or '#' starting at pos (full authority including port).
+  (def- auth-end ((s str) (pos i64) (n i64)) -> i64
+    (if (fx>= pos n)
+      n
+      (let ((b (byte s pos)))
+        (if (or (fx= b 47) (fx= b 63) (fx= b 35))
+          pos
+          (auth-end s (fx+ pos 1) n)))))
+
+  ;; Checks if host ends with suffix (e.g. ".local" or ".internal").
+  (def- ci-ends-with? ((s str) (sfx str)) -> bool
+    (let ((sn (len s))
+          (xn (len sfx)))
+      (if (fx< sn xn)
+        nil
+        (let ((off (fx- sn xn)))
+          (and (fx>= off 0) (fx<= (fx+ off xn) sn) (ci-match-at? s sfx off 0 xn))))))
+
+  ;; True iff URI uses https:// or r2:// and host is NOT loopback, RFC1918, CGNAT, 0/8, metadata, IPv6, or internal.
+  (def uri-ssrf-safe? ((uri str)) -> bool
+    (let ((n (len uri)))
+      (cond
+        ((or (fx< n 8) (fx> n 512) (has-ctrl-loop uri 0 n) (ci-contains? uri " ")) nil)
+        ((ci-starts-with? uri "r2://") t)
+        ((not (ci-starts-with? uri "https://")) nil)
+        (t
+         (let* ((a-end (auth-end uri 8 n))
+                (h-end (host-end uri 8 a-end))
+                (host (sub uri 8 h-end))
+                (hlen (len host)))
+           (if (or (fx= hlen 0)
+                   (has-at-in-authority? uri 8 a-end)
+                   (fx= (byte uri 8) 91)
+                   (not (ci-contains? host "."))
+                   (fx= (byte host 0) 46)
+                   (fx= (byte host (fx- hlen 1)) 46)
+                   (ci-ends-with? host ".localhost")
+                   (ci-ends-with? host ".local")
+                   (ci-ends-with? host ".internal")
+                   (ci-starts-with? host "0.")
+                   (ci-starts-with? host "127.")
+                   (ci-starts-with? host "169.254.")
+                   (ci-starts-with? host "10.")
+                   (ci-starts-with? host "192.168.")
+                   (ipv4-octet2-in-range? host "172." 16 31)
+                   (ipv4-octet2-in-range? host "100." 64 127))
+             nil
+             t))))))
+
+  ;; True iff string contains path traversal sequences, backslashes, percent-encoded dots/slashes, or controls.
+  (def has-path-traversal? ((s str)) -> bool
+    (let ((n (len s)))
+      (or (has-ctrl-loop s 0 n)
+          (ci-contains? s "..")
+          (ci-contains? s "\\")
+          (ci-contains? s "%2e")
+          (ci-contains? s "%2f")
+          (ci-contains? s "%5c"))))
+
+  ;; True iff string contains local home paths or token/secret markers.
+  (def has-secret-or-path-leak? ((s str)) -> bool
+    (or (ci-contains? s "/users/")
+        (ci-contains? s "/home/")
+        (ci-contains? s "c:\\users\\")
+        (ci-contains? s "ghp_")
+        (ci-contains? s "gho_")
+        (ci-contains? s "akia")
+        (ci-contains? s "sk-")
+        (ci-contains? s "begin private key")))
+
+  ;; True iff byte-size and media/mesh dimensions satisfy Edge Worker DoS caps.
+  (def budget-ok? ((mime str) (byte-size i64) (width i64) (height i64) (tri-count i64)) -> bool
+    (cond
+      ((or (fx<= byte-size 0) (fx> byte-size 67108864)) nil)
+      ((equal mime "model/gltf-binary")
+       (and (fx>= tri-count 1) (fx<= tri-count 250000)))
+      (t
+       (and (fx>= width 1) (fx<= width 4096) (fx>= height 1) (fx<= height 4096)))))
+
+  ;; Fail-closed 3-layer verification of an external partner-node asset manifest.
+  (def verify-asset-manifest ((m AssetManifest)) -> BridgeVerdict
+    (let ((pid (provider-code (assetmanifest-provider m)))
+          (uri (assetmanifest-uri m))
+          (sha (assetmanifest-sha256-hex m))
+          (mime (assetmanifest-mime-type m))
+          (magic (assetmanifest-magic-hex m))
+          (lic (assetmanifest-license-tag m))
+          (note (assetmanifest-note m)))
+      (cond
+        ((fx= pid 0) (make-bridgeverdict nil "BRIDGE_BAD_PROVIDER" 0 1))
+        ((not (valid-sha256-hex? sha)) (make-bridgeverdict nil "BRIDGE_BAD_SHA256" pid 2))
+        ((or (has-secret-or-path-leak? uri)
+             (has-secret-or-path-leak? lic)
+             (has-secret-or-path-leak? note))
+         (make-bridgeverdict nil "BRIDGE_LEAK_DETECTED" pid 4))
+        ((has-path-traversal? uri) (make-bridgeverdict nil "BRIDGE_PATH_TRAVERSAL" pid 8))
+        ((not (uri-ssrf-safe? uri)) (make-bridgeverdict nil "BRIDGE_SSRF_BLOCKED" pid 16))
+        ((not (or (equal mime "image/png")
+                  (equal mime "image/jpeg")
+                  (equal mime "image/webp")
+                  (equal mime "model/gltf-binary")
+                  (equal mime "video/mp4")))
+         (make-bridgeverdict nil "BRIDGE_BAD_MIME" pid 32))
+        ((not (mime-magic-ok? mime magic)) (make-bridgeverdict nil "BRIDGE_MAGIC_MISMATCH" pid 64))
+        ((not (budget-ok? mime (assetmanifest-byte-size m) (assetmanifest-width m)
+                          (assetmanifest-height m) (assetmanifest-tri-count m)))
+         (make-bridgeverdict nil "BRIDGE_BUDGET_EXCEEDED" pid 128))
+        ((or (fx= (len lic) 0) (fx> (len lic) 64) (has-ctrl-loop lic 0 (len lic)))
+         (make-bridgeverdict nil "BRIDGE_BAD_LICENSE" pid 256))
+        (t (make-bridgeverdict t "OK" pid 0))))))

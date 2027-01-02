@@ -1,0 +1,2577 @@
+{
+  "schema": "alien-libs-redteam-10competitors-30axis-v1",
+  "generatedAt": "2027-01-02T05:32:19.550Z",
+  "methodology": {
+    "principles": "AI Kit Core Principles v1.0 (Root WHY First, SKY Truthfulness, 2-Tier Reflective Symbiosis, 3-Layer Filters, Score = I*C/E, 7-Axis Pre-Merge Gate)",
+    "scoringEngine": "weightedaxes/lib/weightedaxes.aln executed via benchmarks/redteam_score_verify.aln",
+    "reproCommand": "alien-run -O2 --strict-types --lib-dir weightedaxes/lib benchmarks/redteam_score_verify.aln",
+    "weightsValid": true,
+    "scoresValid": true,
+    "provenanceLegend": {
+      "[M]": "Measured locally on this host (alien v0.1.2, alien-pit v2.0.0, /usr/bin/time -l, live GitHub API)",
+      "[R]": "Cited public reference (official docs, specs, release trackers, public repositories)",
+      "[E]": "Explicit qualitative engineering estimate synthesized from public facts (never disguised as a measurement)"
+    },
+    "levels": [
+      {
+        "id": "L1",
+        "name": "Core Runtime, Performance & Hardware Compute",
+        "defaultBps": 2500,
+        "equalBps": 2000,
+        "incumbentBps": 1500
+      },
+      {
+        "id": "L2",
+        "name": "Security, Capability Isolation & Verification Rigor",
+        "defaultBps": 2500,
+        "equalBps": 2000,
+        "incumbentBps": 1500
+      },
+      {
+        "id": "L3",
+        "name": "Architecture, Modularity & Portability",
+        "defaultBps": 2000,
+        "equalBps": 2000,
+        "incumbentBps": 2000
+      },
+      {
+        "id": "L4",
+        "name": "Packaging, Tooling & Developer Experience",
+        "defaultBps": 1500,
+        "equalBps": 2000,
+        "incumbentBps": 2500
+      },
+      {
+        "id": "L5",
+        "name": "Ecosystem Scale, Domain Breadth & Documentation",
+        "defaultBps": 1500,
+        "equalBps": 2000,
+        "incumbentBps": 2500
+      }
+    ],
+    "axes": [
+      {
+        "id": "L1.1",
+        "level": "L1",
+        "w": 500,
+        "pillar": "PERF",
+        "tag": "[M]/[R]",
+        "name": "Native Hot-Path Execution & Algorithmic Throughput",
+        "criteria": "Compiled scalar hot-loop speed, cache locality, zero-copy layout"
+      },
+      {
+        "id": "L1.2",
+        "level": "L1",
+        "w": 450,
+        "pillar": "PERF",
+        "tag": "[R]",
+        "name": "SIMD, GPU & Hardware Acceleration",
+        "criteria": "CUDA/Metal/ROCm/Vulkan/AVX-512/NEON acceleration maturity"
+      },
+      {
+        "id": "L1.3",
+        "level": "L1",
+        "w": 450,
+        "pillar": "PERF",
+        "tag": "[M]/[R]",
+        "name": "Peak Memory Footprint (RSS) & Bounded Allocation Control",
+        "criteria": "OS max RSS, peak memory footprint, allocator/GC control"
+      },
+      {
+        "id": "L1.4",
+        "level": "L1",
+        "w": 400,
+        "pillar": "PERF",
+        "tag": "[M]/[R]",
+        "name": "Cold Startup & Zero-Warmup Latency",
+        "criteria": "Process/library cold-boot latency to first result"
+      },
+      {
+        "id": "L1.5",
+        "level": "L1",
+        "w": 350,
+        "pillar": "ARCH",
+        "tag": "[M]/[R]",
+        "name": "Constrained-Memory & Bounded Streaming / Backpressure",
+        "criteria": "64 KiB GC / fixed-buffer survival, ring backpressure, OOM immunity"
+      },
+      {
+        "id": "L1.6",
+        "level": "L1",
+        "w": 350,
+        "pillar": "ARCH",
+        "tag": "[M]/[R]",
+        "name": "Numeric Safety, Edge-Case Precision & Overflow Determinism",
+        "criteria": "IEEE-754 NaN/Inf guards, integer overflow bounds, cross-run repeatability"
+      },
+      {
+        "id": "L2.1",
+        "level": "L2",
+        "w": 450,
+        "pillar": "SEC",
+        "tag": "[M]/[R]",
+        "name": "Compile-Time / Runtime Capability Sandboxing",
+        "criteria": "Zero ambient authority (--caps none, WASI WIT, Deno permissions)"
+      },
+      {
+        "id": "L2.2",
+        "level": "L2",
+        "w": 450,
+        "pillar": "SEC",
+        "tag": "[R]",
+        "name": "Memory Safety & Type-System Soundness",
+        "criteria": "Absence of UB/use-after-free, static type soundness, uniqueness/borrow safety"
+      },
+      {
+        "id": "L2.3",
+        "level": "L2",
+        "w": 450,
+        "pillar": "GATES",
+        "tag": "[M]/[R]",
+        "name": "Mutation Testing & Deterministic Verification Depth",
+        "criteria": "Automated mutation-kill rigor (K=2 PIT >= 9000 bps, 0 unviable) & formal checks"
+      },
+      {
+        "id": "L2.4",
+        "level": "L2",
+        "w": 400,
+        "pillar": "SEC",
+        "tag": "[M]/[R]",
+        "name": "Supply-Chain Provenance, Lockfile Integrity & SBOM Hygiene",
+        "criteria": "Cryptographic hash pinning, tamper/downgrade detection, SPDX/SBOM verification"
+      },
+      {
+        "id": "L2.5",
+        "level": "L2",
+        "w": 400,
+        "pillar": "GATES",
+        "tag": "[R]",
+        "name": "Property-Based Testing & Coverage-Guided Fuzzing Adoption",
+        "criteria": "First-class CI fuzzing (go test -fuzz, OSS-Fuzz, proptest, QuickCheck)"
+      },
+      {
+        "id": "L2.6",
+        "level": "L2",
+        "w": 350,
+        "pillar": "SEC",
+        "tag": "[M]/[R]",
+        "name": "Adversarial Input Survival & Fail-Closed Error Handling",
+        "criteria": "DoS size caps, malformed-input rejection, constant-scan digest equality"
+      },
+      {
+        "id": "L3.1",
+        "level": "L3",
+        "w": 350,
+        "pillar": "ARCH",
+        "tag": "[M]/[R]",
+        "name": "Zero-Dependency Leaf Isolation & Composability",
+        "criteria": "Standalone copy-out build, 0 transitive runtime deps, single namespace"
+      },
+      {
+        "id": "L3.2",
+        "level": "L3",
+        "w": 400,
+        "pillar": "ARCH",
+        "tag": "[M]/[R]",
+        "name": "Cross-Platform, Cross-Target & WASM / FFI Portability",
+        "criteria": "Linux/macOS/Windows/ARM64/x86_64/WASM/C-ABI target breadth"
+      },
+      {
+        "id": "L3.3",
+        "level": "L3",
+        "w": 350,
+        "pillar": "RULES",
+        "tag": "[M]/[R]",
+        "name": "Compiler / ABI Stability & Backward Compatibility",
+        "criteria": "Multi-release source/ABI stability (Go 1 promise vs Alien v0.1.1/v0.1.2 churn)"
+      },
+      {
+        "id": "L3.4",
+        "level": "L3",
+        "w": 350,
+        "pillar": "ARCH",
+        "tag": "[M]/[R]",
+        "name": "Dependency Resolution & Deterministic Build Graph",
+        "criteria": "MVS / PubGrub resolution, Kahn DAG ordering, cycle/conflict diagnostics"
+      },
+      {
+        "id": "L3.5",
+        "level": "L3",
+        "w": 300,
+        "pillar": "ARCH",
+        "tag": "[R]/[E]",
+        "name": "Concurrency, Async & Streaming I/O Ecosystem",
+        "criteria": "Structured concurrency, async runtimes, streaming I/O adapters"
+      },
+      {
+        "id": "L3.6",
+        "level": "L3",
+        "w": 250,
+        "pillar": "RULES",
+        "tag": "[E]",
+        "name": "API Ergonomics, Schema Clarity & Consistent Naming",
+        "criteria": "Predictable conventions, clear types/sentinels, low cognitive overhead"
+      },
+      {
+        "id": "L4.1",
+        "level": "L4",
+        "w": 250,
+        "pillar": "GATES",
+        "tag": "[M]/[R]",
+        "name": "Package Manager CLI & Registry Infrastructure",
+        "criteria": "Production package CLI & public registry (Cargo, Go, PyPI, JSR, Hex vs unreleased alien-deps)"
+      },
+      {
+        "id": "L4.2",
+        "level": "L4",
+        "w": 250,
+        "pillar": "GATES",
+        "tag": "[M]/[R]",
+        "name": "Build System Speed, Caching & Multi-Target CI Matrix",
+        "criteria": "Incremental cached builds & multi-OS/multi-arch CI matrices"
+      },
+      {
+        "id": "L4.3",
+        "level": "L4",
+        "w": 250,
+        "pillar": "WHY",
+        "tag": "[R]",
+        "name": "IDE / LSP / Formatter / Static Analyzer Tooling",
+        "criteria": "LSP maturity, auto-formatter, linter, inline diagnostics"
+      },
+      {
+        "id": "L4.4",
+        "level": "L4",
+        "w": 250,
+        "pillar": "WHY",
+        "tag": "[M]/[R]",
+        "name": "AI-Agentic & MCP Native Integration DX",
+        "criteria": "Drop-in MCP server/resources, progressive SKILL.md, multi-ADE onboarding"
+      },
+      {
+        "id": "L4.5",
+        "level": "L4",
+        "w": 250,
+        "pillar": "GATES",
+        "tag": "[M]/[R]",
+        "name": "Benchmarking, Profiling & Memory-Budget Regression Gates",
+        "criteria": "Reproducible microbenchmarks, OS RSS tracking, regression ceilings"
+      },
+      {
+        "id": "L4.6",
+        "level": "L4",
+        "w": 250,
+        "pillar": "RULES",
+        "tag": "[R]",
+        "name": "Prebuilt Distribution, Binary Packaging & Release Automation",
+        "criteria": "Prebuilt wheels/crates/binaries/WASM components & automated release pipelines"
+      },
+      {
+        "id": "L5.1",
+        "level": "L5",
+        "w": 300,
+        "pillar": "WHY",
+        "tag": "[M]/[R]",
+        "name": "Package Breadth & Production Domain Coverage",
+        "criteria": "Number and diversity of audited reusable packages"
+      },
+      {
+        "id": "L5.2",
+        "level": "L5",
+        "w": 250,
+        "pillar": "GOALS",
+        "tag": "[R]",
+        "name": "AI / ML Inference & Model Format Completeness",
+        "criteria": "End-to-end model loading, tokenization, quantization, safetensors/GGUF, inference"
+      },
+      {
+        "id": "L5.3",
+        "level": "L5",
+        "w": 250,
+        "pillar": "WHY",
+        "tag": "[M]/[R]",
+        "name": "Documentation Site, Searchable API Reference & Examples",
+        "criteria": "Hosted searchable docs (pkg.go.dev/docs.rs/jsr.io/hexdocs.pm) vs raw READMEs"
+      },
+      {
+        "id": "L5.4",
+        "level": "L5",
+        "w": 300,
+        "pillar": "GOALS",
+        "tag": "[M]/[R]",
+        "name": "Community Adoption, Contributors & Battle-Tested Proof",
+        "criteria": "Live GitHub stars/forks, contributor scale, production deployments"
+      },
+      {
+        "id": "L5.5",
+        "level": "L5",
+        "w": 200,
+        "pillar": "RULES",
+        "tag": "[R]",
+        "name": "Governance, Release Cadence & Long-Term Support (LTS)",
+        "criteria": "Foundation/team governance, LTS branches, security patch cadence"
+      },
+      {
+        "id": "L5.6",
+        "level": "L5",
+        "w": 200,
+        "pillar": "WHY",
+        "tag": "[R]",
+        "name": "Interoperability & Migration Bridges (C-ABI, Python/JS/WASM)",
+        "criteria": "FFI/C-ABI/DLPack/WIT/JS/Python bindings for incremental adoption"
+      }
+    ]
+  },
+  "summary": {
+    "competitorCount": 10,
+    "axisCount": 30,
+    "competitorMeanDefaultBps": 7739,
+    "competitorMeanDefaultScore": 77.39,
+    "alienBefore": {
+      "defaultBps": 4821,
+      "defaultScore": 48.21,
+      "equalBps": 4459,
+      "incumbentBps": 4097,
+      "rankDefault": 11,
+      "rankEqual": 11,
+      "rankIncumbent": 11,
+      "gapToCompetitorMeanBps": -2918
+    },
+    "alienAfter": {
+      "defaultBps": 5282,
+      "defaultScore": 52.82,
+      "equalBps": 4899,
+      "incumbentBps": 4517,
+      "rankDefault": 11,
+      "rankEqual": 11,
+      "rankIncumbent": 11,
+      "gapToCompetitorMeanBps": -2457
+    },
+    "delta": {
+      "defaultBps": 461,
+      "defaultScore": 4.61,
+      "equalBps": 440,
+      "incumbentBps": 420
+    }
+  },
+  "shippedLeavesMeasured": [
+    {
+      "pkg": "depgraph",
+      "addonRef": "`ADD-10` Go MVS/DAG (12.50 P0)",
+      "libLoc": 245,
+      "binKb": 114.7,
+      "iters": 100000,
+      "benchAccCheck": "1350000",
+      "coldTestMedianMs": 9.169,
+      "coldTestGc64MedianMs": 21.79,
+      "testMaxRssMiB": 1.84,
+      "testPeakFootprintMiB": 1.44,
+      "testGc64MaxRssMiB": 1.84,
+      "hotDeltaMs": 37.14,
+      "hotGc64DeltaMs": 28.62,
+      "hotUsPerOp": 0.3714,
+      "hotGc64UsPerOp": 0.2862,
+      "opsPerSec": 2692361,
+      "gc64RetentionPct": 100,
+      "pitK1Bps": 9362,
+      "pitK2Bps": 9362,
+      "pitKilled": 367,
+      "pitTotal": 392,
+      "pitSurvived": 25,
+      "pitUnviable": 0,
+      "pitSuppressed": 0
+    },
+    {
+      "pkg": "lockcheck",
+      "addonRef": "`ADD-07` Zig/Go Lock+SBOM (12.50 P0)",
+      "libLoc": 368,
+      "binKb": 163.3,
+      "iters": 40000,
+      "benchAccCheck": "80000",
+      "coldTestMedianMs": 37.791,
+      "coldTestGc64MedianMs": 60.172,
+      "testMaxRssMiB": 2.31,
+      "testPeakFootprintMiB": 1.88,
+      "testGc64MaxRssMiB": 2.31,
+      "hotDeltaMs": 128.54,
+      "hotGc64DeltaMs": 133.35,
+      "hotUsPerOp": 3.2136,
+      "hotGc64UsPerOp": 3.3338,
+      "opsPerSec": 311181,
+      "gc64RetentionPct": 96.4,
+      "pitK1Bps": 9200,
+      "pitK2Bps": 9200,
+      "pitKilled": 495,
+      "pitTotal": 538,
+      "pitSurvived": 43,
+      "pitUnviable": 0,
+      "pitSuppressed": 0
+    },
+    {
+      "pkg": "witcap",
+      "addonRef": "`ADD-28` WASI WIT Lattice (12.50 P0)",
+      "libLoc": 238,
+      "binKb": 130.9,
+      "iters": 100000,
+      "benchAccCheck": "6700000",
+      "coldTestMedianMs": 7.656,
+      "coldTestGc64MedianMs": 27.52,
+      "testMaxRssMiB": 1.83,
+      "testPeakFootprintMiB": 1.42,
+      "testGc64MaxRssMiB": 1.83,
+      "hotDeltaMs": 36.83,
+      "hotGc64DeltaMs": 17.8,
+      "hotUsPerOp": 0.3683,
+      "hotGc64UsPerOp": 0.178,
+      "opsPerSec": 2715274,
+      "gc64RetentionPct": 100,
+      "pitK1Bps": 9144,
+      "pitK2Bps": 9144,
+      "pitKilled": 406,
+      "pitTotal": 444,
+      "pitSurvived": 38,
+      "pitUnviable": 0,
+      "pitSuppressed": 0
+    },
+    {
+      "pkg": "ringbuf",
+      "addonRef": "`ADD-16` Abseil/Go RingBuf (10.00 P0)",
+      "libLoc": 223,
+      "binKb": 130.9,
+      "iters": 300000,
+      "benchAccCheck": "230611961",
+      "coldTestMedianMs": 17.25,
+      "coldTestGc64MedianMs": 10.112,
+      "testMaxRssMiB": 2.28,
+      "testPeakFootprintMiB": 1.88,
+      "testGc64MaxRssMiB": 2.28,
+      "hotDeltaMs": 63.07,
+      "hotGc64DeltaMs": 66.19,
+      "hotUsPerOp": 0.2102,
+      "hotGc64UsPerOp": 0.2206,
+      "opsPerSec": 4756475,
+      "gc64RetentionPct": 95.3,
+      "pitK1Bps": 9701,
+      "pitK2Bps": 9701,
+      "pitKilled": 293,
+      "pitTotal": 302,
+      "pitSurvived": 9,
+      "pitUnviable": 0,
+      "pitSuppressed": 0
+    }
+  ],
+  "mainPackagesPerfSnapshot": {
+    "source": "local host alien v0.1.2 -O2 + /usr/bin/time -l on origin/main @ b121f05e",
+    "packages": [
+      {
+        "pkg": "coreprinciples",
+        "status": "PASS",
+        "maxRssMiB": 5.28,
+        "peakFootprintMiB": 4.86,
+        "gc64": "PASS",
+        "note": "standalone zero-import leaf"
+      },
+      {
+        "pkg": "cropdiff",
+        "status": "PASS",
+        "maxRssMiB": 1.89,
+        "peakFootprintMiB": 1.44,
+        "gc64": "PASS",
+        "note": "standalone zero-import leaf"
+      },
+      {
+        "pkg": "flowmatch",
+        "status": "FAIL (v0.1.2 ABI)",
+        "maxRssMiB": null,
+        "peakFootprintMiB": null,
+        "gc64": "BLOCKED",
+        "note": "LispError: Arity mismatch: eq expects 3 arguments, got 2"
+      },
+      {
+        "pkg": "isodiorama",
+        "status": "PASS",
+        "maxRssMiB": 1.75,
+        "peakFootprintMiB": 1.31,
+        "gc64": "PASS",
+        "note": "imports stdlib or stdlib-assisted test"
+      },
+      {
+        "pkg": "membudget",
+        "status": "PASS",
+        "maxRssMiB": 1.77,
+        "peakFootprintMiB": 1.36,
+        "gc64": "PASS",
+        "note": "standalone zero-import leaf"
+      },
+      {
+        "pkg": "pose14",
+        "status": "PASS",
+        "maxRssMiB": 2.13,
+        "peakFootprintMiB": 1.66,
+        "gc64": "PASS",
+        "note": "imports stdlib or stdlib-assisted test"
+      },
+      {
+        "pkg": "redact",
+        "status": "PASS",
+        "maxRssMiB": 1.8,
+        "peakFootprintMiB": 1.36,
+        "gc64": "PASS",
+        "note": "standalone zero-import leaf"
+      },
+      {
+        "pkg": "rope",
+        "status": "FAIL (v0.1.2 ABI)",
+        "maxRssMiB": null,
+        "peakFootprintMiB": null,
+        "gc64": "BLOCKED",
+        "note": "LispError: Arity mismatch: eq expects 3 arguments, got 2"
+      },
+      {
+        "pkg": "safetensors",
+        "status": "PASS",
+        "maxRssMiB": 1.94,
+        "peakFootprintMiB": 1.45,
+        "gc64": "PASS",
+        "note": "standalone zero-import leaf"
+      },
+      {
+        "pkg": "tokenizer",
+        "status": "PASS",
+        "maxRssMiB": 3.52,
+        "peakFootprintMiB": 2.67,
+        "gc64": "PASS",
+        "note": "imports stdlib or stdlib-assisted test"
+      },
+      {
+        "pkg": "weightedaxes",
+        "status": "PASS",
+        "maxRssMiB": 1.73,
+        "peakFootprintMiB": 1.31,
+        "gc64": "PASS",
+        "note": "standalone zero-import leaf"
+      }
+    ]
+  },
+  "entities": [
+    {
+      "id": "rust-candle",
+      "rawDefault": 857050,
+      "defaultBps": 8571,
+      "equalBps": 8626,
+      "incumbentBps": 8682,
+      "deltaEqualBps": 55,
+      "deltaIncumbentBps": 111,
+      "levelBps": [
+        9100,
+        7562,
+        8695,
+        8700,
+        9073
+      ],
+      "levelContribBps": [
+        2275,
+        1891,
+        1739,
+        1305,
+        1361
+      ],
+      "rankBeforeDefault": 1,
+      "rankAfterDefault": 1,
+      "rankBeforeEqual": 1,
+      "rankAfterEqual": 1,
+      "rankBeforeIncumbent": 1,
+      "rankAfterIncumbent": 1,
+      "scores": [
+        93,
+        94,
+        88,
+        92,
+        90,
+        88,
+        42,
+        95,
+        58,
+        90,
+        88,
+        86,
+        74,
+        94,
+        86,
+        92,
+        92,
+        82,
+        98,
+        86,
+        94,
+        62,
+        90,
+        92,
+        92,
+        92,
+        94,
+        88,
+        88,
+        90
+      ],
+      "defaultScore": 85.71,
+      "equalScore": 86.26,
+      "incumbentScore": 86.82,
+      "levelScores": [
+        91,
+        75.62,
+        86.95,
+        87,
+        90.73
+      ],
+      "levelContribs": [
+        22.75,
+        18.91,
+        17.39,
+        13.05,
+        13.61
+      ],
+      "sevenAxis": {
+        "WHY": {
+          "bps": 8648,
+          "score": 86.48,
+          "weightBps": 1250
+        },
+        "GOALS": {
+          "bps": 8982,
+          "score": 89.82,
+          "weightBps": 550
+        },
+        "RULES": {
+          "bps": 8686,
+          "score": 86.86,
+          "weightBps": 1050
+        },
+        "GATES": {
+          "bps": 8113,
+          "score": 81.13,
+          "weightBps": 1600
+        },
+        "ARCH": {
+          "bps": 8838,
+          "score": 88.38,
+          "weightBps": 2100
+        },
+        "SEC": {
+          "bps": 7742,
+          "score": 77.42,
+          "weightBps": 1650
+        },
+        "PERF": {
+          "bps": 9178,
+          "score": 91.78,
+          "weightBps": 1800
+        }
+      },
+      "meta": {
+        "name": "Rust HuggingFace Candle + tokenizers + safetensors",
+        "repos": [
+          "huggingface/candle",
+          "huggingface/tokenizers",
+          "safetensors/safetensors"
+        ],
+        "stars": 37209,
+        "starsDetail": "candle 21,638 + tokenizers 11,472 + safetensors 4,099 [M: GitHub API 2027-01-02]",
+        "license": "Apache-2.0",
+        "lang": "Rust",
+        "provenance": "[M] GitHub API stats + [R] crates.io / HuggingFace Candle, Tokenizers v1.0 & Safetensors docs + [E] qualitative rubric synthesis",
+        "strengths": "Cargo/crates.io (98), Rust memory safety (95), CUDA/Metal/MKL/WASM backends (94), zero-copy mmap safetensors & docs.rs (94)",
+        "weaknesses": "Ambient OS authority without external Wasm/seccomp (42), optional mutation testing (58), heavier compile times"
+      }
+    },
+    {
+      "id": "ggml-llamacpp",
+      "rawDefault": 742400,
+      "defaultBps": 7424,
+      "equalBps": 7494,
+      "incumbentBps": 7564,
+      "deltaEqualBps": 70,
+      "deltaIncumbentBps": 140,
+      "levelBps": [
+        9100,
+        5236,
+        7395,
+        7367,
+        8373
+      ],
+      "levelContribBps": [
+        2275,
+        1309,
+        1479,
+        1105,
+        1256
+      ],
+      "rankBeforeDefault": 7,
+      "rankAfterDefault": 7,
+      "rankBeforeEqual": 8,
+      "rankAfterEqual": 8,
+      "rankBeforeIncumbent": 9,
+      "rankAfterIncumbent": 9,
+      "scores": [
+        95,
+        98,
+        90,
+        95,
+        86,
+        78,
+        22,
+        46,
+        48,
+        56,
+        76,
+        74,
+        76,
+        94,
+        70,
+        52,
+        80,
+        68,
+        42,
+        80,
+        74,
+        68,
+        88,
+        90,
+        64,
+        96,
+        76,
+        98,
+        78,
+        92
+      ],
+      "defaultScore": 74.24,
+      "equalScore": 74.94,
+      "incumbentScore": 75.64,
+      "levelScores": [
+        91,
+        52.36,
+        73.95,
+        73.67,
+        83.73
+      ],
+      "levelContribs": [
+        22.75,
+        13.09,
+        14.79,
+        11.05,
+        12.56
+      ],
+      "sevenAxis": {
+        "WHY": {
+          "bps": 7368,
+          "score": 73.68,
+          "weightBps": 1250
+        },
+        "GOALS": {
+          "bps": 9709,
+          "score": 97.09,
+          "weightBps": 550
+        },
+        "RULES": {
+          "bps": 7581,
+          "score": 75.81,
+          "weightBps": 1050
+        },
+        "GATES": {
+          "bps": 6531,
+          "score": 65.31,
+          "weightBps": 1600
+        },
+        "ARCH": {
+          "bps": 7800,
+          "score": 78,
+          "weightBps": 2100
+        },
+        "SEC": {
+          "bps": 4782,
+          "score": 47.82,
+          "weightBps": 1650
+        },
+        "PERF": {
+          "bps": 9450,
+          "score": 94.5,
+          "weightBps": 1800
+        }
+      },
+      "meta": {
+        "name": "GGML / llama.cpp",
+        "repos": [
+          "ggml-org/ggml",
+          "ggml-org/llama.cpp"
+        ],
+        "stars": 158086,
+        "starsDetail": "ggml 16,485 + llama.cpp 141,601 [M: GitHub API 2027-01-02]",
+        "license": "MIT",
+        "lang": "C/C++",
+        "provenance": "[M] GitHub API stats + [R] ggml-org/llama.cpp & GGUF/quantization docs + [E] qualitative rubric synthesis",
+        "strengths": "Unrivaled GPU/SIMD backends (98), GGUF + Q2-Q8/IQ quantization (96), 158k stars local-AI backbone (98), C/C++ speed (95)",
+        "weaknesses": "Zero capability sandbox (22), C/C++ manual memory safety risks (46), no native package registry (42), rapid C API churn (70)"
+      }
+    },
+    {
+      "id": "zig-std",
+      "rawDefault": 780800,
+      "defaultBps": 7808,
+      "equalBps": 7765,
+      "incumbentBps": 7723,
+      "deltaEqualBps": -43,
+      "deltaIncumbentBps": -85,
+      "levelBps": [
+        9140,
+        6828,
+        7740,
+        7600,
+        7520
+      ],
+      "levelContribBps": [
+        2285,
+        1707,
+        1548,
+        1140,
+        1128
+      ],
+      "rankBeforeDefault": 4,
+      "rankAfterDefault": 4,
+      "rankBeforeEqual": 4,
+      "rankAfterEqual": 4,
+      "rankBeforeIncumbent": 6,
+      "rankAfterIncumbent": 6,
+      "scores": [
+        94,
+        82,
+        96,
+        96,
+        94,
+        86,
+        36,
+        76,
+        54,
+        86,
+        84,
+        80,
+        86,
+        96,
+        46,
+        80,
+        74,
+        80,
+        76,
+        92,
+        80,
+        44,
+        78,
+        86,
+        82,
+        42,
+        74,
+        84,
+        76,
+        94
+      ],
+      "defaultScore": 78.08,
+      "equalScore": 77.65,
+      "incumbentScore": 77.23,
+      "levelScores": [
+        91.4,
+        68.28,
+        77.4,
+        76,
+        75.2
+      ],
+      "levelContribs": [
+        22.85,
+        17.07,
+        15.48,
+        11.4,
+        11.28
+      ],
+      "sevenAxis": {
+        "WHY": {
+          "bps": 7432,
+          "score": 74.32,
+          "weightBps": 1250
+        },
+        "GOALS": {
+          "bps": 6491,
+          "score": 64.91,
+          "weightBps": 550
+        },
+        "RULES": {
+          "bps": 6933,
+          "score": 69.33,
+          "weightBps": 1050
+        },
+        "GATES": {
+          "bps": 7463,
+          "score": 74.63,
+          "weightBps": 1600
+        },
+        "ARCH": {
+          "bps": 8652,
+          "score": 86.52,
+          "weightBps": 2100
+        },
+        "SEC": {
+          "bps": 6836,
+          "score": 68.36,
+          "weightBps": 1650
+        },
+        "PERF": {
+          "bps": 9194,
+          "score": 91.94,
+          "weightBps": 1800
+        }
+      },
+      "meta": {
+        "name": "Zig std + ecosystem (build.zig.zon)",
+        "repos": [
+          "ziglang/zig"
+        ],
+        "stars": 43402,
+        "starsDetail": "zig 43,402 [M: GitHub API 2027-01-02]",
+        "license": "MIT",
+        "lang": "Zig",
+        "provenance": "[M] GitHub API stats + [R] ziglang.org std / build.zig.zon / comptime docs + [E] qualitative rubric synthesis",
+        "strengths": "Zero-GC explicit allocators & peak RSS (96), cold start (96), cross-compilation + C-ABI (96), FixedBufferAllocator (94), content-pinned build.zig.zon (86)",
+        "weaknesses": "Pre-1.0 breaking API churn (46), ambient OS authority outside WASI (36), minimal ML/LLM stdlib (42)"
+      }
+    },
+    {
+      "id": "go-stdlib",
+      "rawDefault": 842000,
+      "defaultBps": 8420,
+      "equalBps": 8548,
+      "incumbentBps": 8676,
+      "deltaEqualBps": 128,
+      "deltaIncumbentBps": 256,
+      "levelBps": [
+        7860,
+        7492,
+        9475,
+        9133,
+        8780
+      ],
+      "levelContribBps": [
+        1965,
+        1873,
+        1895,
+        1370,
+        1317
+      ],
+      "rankBeforeDefault": 2,
+      "rankAfterDefault": 2,
+      "rankBeforeEqual": 2,
+      "rankAfterEqual": 2,
+      "rankBeforeIncumbent": 2,
+      "rankAfterIncumbent": 2,
+      "scores": [
+        84,
+        58,
+        78,
+        88,
+        84,
+        82,
+        38,
+        86,
+        60,
+        94,
+        92,
+        86,
+        88,
+        96,
+        98,
+        96,
+        98,
+        92,
+        96,
+        96,
+        96,
+        72,
+        94,
+        94,
+        96,
+        56,
+        96,
+        99,
+        96,
+        80
+      ],
+      "defaultScore": 84.2,
+      "equalScore": 85.48,
+      "incumbentScore": 86.76,
+      "levelScores": [
+        78.6,
+        74.92,
+        94.75,
+        91.33,
+        87.8
+      ],
+      "levelContribs": [
+        19.65,
+        18.73,
+        18.95,
+        13.7,
+        13.17
+      ],
+      "sevenAxis": {
+        "WHY": {
+          "bps": 8864,
+          "score": 88.64,
+          "weightBps": 1250
+        },
+        "GOALS": {
+          "bps": 7945,
+          "score": 79.45,
+          "weightBps": 550
+        },
+        "RULES": {
+          "bps": 9524,
+          "score": 95.24,
+          "weightBps": 1050
+        },
+        "GATES": {
+          "bps": 8456,
+          "score": 84.56,
+          "weightBps": 1600
+        },
+        "ARCH": {
+          "bps": 9062,
+          "score": 90.62,
+          "weightBps": 2100
+        },
+        "SEC": {
+          "bps": 7485,
+          "score": 74.85,
+          "weightBps": 1650
+        },
+        "PERF": {
+          "bps": 7689,
+          "score": 76.89,
+          "weightBps": 1800
+        }
+      },
+      "meta": {
+        "name": "Go stdlib + golang.org/x",
+        "repos": [
+          "golang/go"
+        ],
+        "stars": 138836,
+        "starsDetail": "go 138,836 [M: GitHub API 2027-01-02]",
+        "license": "BSD-3-Clause",
+        "lang": "Go",
+        "provenance": "[M] GitHub API stats + [R] go.dev compatibility promise, MVS, go.sum, go test -fuzz docs + [E] qualitative rubric synthesis",
+        "strengths": "Go 1 Compatibility Promise (98), goroutines/channels/io streaming (98), MVS resolver (96), go.sum + sumdb (94), go test -fuzz (92), pkg.go.dev (96)",
+        "weaknesses": "Ambient OS authority (38), limited SIMD/GPU ML inference (58/56), GC overhead vs Zig/C++ (78)"
+      }
+    },
+    {
+      "id": "python-hf",
+      "rawDefault": 701250,
+      "defaultBps": 7013,
+      "equalBps": 7337,
+      "incumbentBps": 7662,
+      "deltaEqualBps": 324,
+      "deltaIncumbentBps": 649,
+      "levelBps": [
+        5816,
+        5780,
+        7000,
+        8500,
+        9590
+      ],
+      "levelContribBps": [
+        1454,
+        1445,
+        1400,
+        1275,
+        1439
+      ],
+      "rankBeforeDefault": 9,
+      "rankAfterDefault": 9,
+      "rankBeforeEqual": 9,
+      "rankAfterEqual": 9,
+      "rankBeforeIncumbent": 7,
+      "rankAfterIncumbent": 7,
+      "scores": [
+        70,
+        92,
+        34,
+        24,
+        52,
+        74,
+        20,
+        74,
+        52,
+        72,
+        62,
+        72,
+        32,
+        86,
+        74,
+        72,
+        76,
+        82,
+        92,
+        74,
+        86,
+        84,
+        82,
+        92,
+        98,
+        99,
+        96,
+        99,
+        86,
+        94
+      ],
+      "defaultScore": 70.13,
+      "equalScore": 73.37,
+      "incumbentScore": 76.62,
+      "levelScores": [
+        58.16,
+        57.8,
+        70,
+        85,
+        95.9
+      ],
+      "levelContribs": [
+        14.54,
+        14.45,
+        14,
+        12.75,
+        14.39
+      ],
+      "sevenAxis": {
+        "WHY": {
+          "bps": 9176,
+          "score": 91.76,
+          "weightBps": 1250
+        },
+        "GOALS": {
+          "bps": 9900,
+          "score": 99,
+          "weightBps": 550
+        },
+        "RULES": {
+          "bps": 8248,
+          "score": 82.48,
+          "weightBps": 1050
+        },
+        "GATES": {
+          "bps": 6888,
+          "score": 68.88,
+          "weightBps": 1600
+        },
+        "ARCH": {
+          "bps": 6557,
+          "score": 65.57,
+          "weightBps": 2100
+        },
+        "SEC": {
+          "bps": 5836,
+          "score": 58.36,
+          "weightBps": 1650
+        },
+        "PERF": {
+          "bps": 5628,
+          "score": 56.28,
+          "weightBps": 1800
+        }
+      },
+      "meta": {
+        "name": "Python HuggingFace ecosystem (transformers / tokenizers / safetensors)",
+        "repos": [
+          "huggingface/transformers",
+          "huggingface/tokenizers",
+          "safetensors/safetensors"
+        ],
+        "stars": 170628,
+        "starsDetail": "transformers 170,628 (+ tokenizers 11,472 + safetensors 4,099) [M: GitHub API 2027-01-02]",
+        "license": "Apache-2.0",
+        "lang": "Python/Rust",
+        "provenance": "[M] GitHub API stats + [R] HuggingFace Hub (2.9M+ models, 1M+ datasets) & transformers/safetensors docs + [E] qualitative rubric synthesis",
+        "strengths": "Global AI/ML completeness (99), adoption & Hub scale (99), docs & courses (96), DLPack/ONNX/vLLM/MLX interop (94), MCP/agent tooling (84)",
+        "weaknesses": "Cold import latency 0.5-2s+ (24), baseline RSS hundreds of MB (34), ambient OS / trust_remote_code risk (20), heavy transitive dep trees (32)"
+      }
+    },
+    {
+      "id": "cpp-abseil",
+      "rawDefault": 772700,
+      "defaultBps": 7727,
+      "equalBps": 7745,
+      "incumbentBps": 7762,
+      "deltaEqualBps": 18,
+      "deltaIncumbentBps": 35,
+      "levelBps": [
+        8932,
+        6116,
+        8270,
+        7500,
+        7907
+      ],
+      "levelContribBps": [
+        2233,
+        1529,
+        1654,
+        1125,
+        1186
+      ],
+      "rankBeforeDefault": 5,
+      "rankAfterDefault": 5,
+      "rankBeforeEqual": 5,
+      "rankAfterEqual": 5,
+      "rankBeforeIncumbent": 4,
+      "rankAfterIncumbent": 4,
+      "scores": [
+        96,
+        84,
+        92,
+        95,
+        86,
+        80,
+        24,
+        48,
+        60,
+        74,
+        88,
+        82,
+        74,
+        90,
+        90,
+        72,
+        86,
+        84,
+        66,
+        90,
+        84,
+        40,
+        92,
+        78,
+        86,
+        38,
+        82,
+        92,
+        92,
+        84
+      ],
+      "defaultScore": 77.27,
+      "equalScore": 77.45,
+      "incumbentScore": 77.62,
+      "levelScores": [
+        89.32,
+        61.16,
+        82.7,
+        75,
+        79.07
+      ],
+      "levelContribs": [
+        22.33,
+        15.29,
+        16.54,
+        11.25,
+        11.86
+      ],
+      "sevenAxis": {
+        "WHY": {
+          "bps": 7528,
+          "score": 75.28,
+          "weightBps": 1250
+        },
+        "GOALS": {
+          "bps": 6745,
+          "score": 67.45,
+          "weightBps": 550
+        },
+        "RULES": {
+          "bps": 8610,
+          "score": 86.1,
+          "weightBps": 1050
+        },
+        "GATES": {
+          "bps": 7763,
+          "score": 77.63,
+          "weightBps": 1600
+        },
+        "ARCH": {
+          "bps": 8143,
+          "score": 81.43,
+          "weightBps": 2100
+        },
+        "SEC": {
+          "bps": 5497,
+          "score": 54.97,
+          "weightBps": 1650
+        },
+        "PERF": {
+          "bps": 9178,
+          "score": 91.78,
+          "weightBps": 1800
+        }
+      },
+      "meta": {
+        "name": "C++ Abseil",
+        "repos": [
+          "abseil/abseil-cpp"
+        ],
+        "stars": 18273,
+        "starsDetail": "abseil-cpp 18,273 [M: GitHub API 2027-01-02]",
+        "license": "Apache-2.0",
+        "lang": "C++",
+        "provenance": "[M] GitHub API stats + [R] abseil.io Swiss tables / LTS / FuzzTest docs + [E] qualitative rubric synthesis",
+        "strengths": "Swiss tables & scalar speed (96), cold start (95), Google Benchmark/sanitizers (92), LTS cadence (92), OSS-Fuzz/FuzzTest (88)",
+        "weaknesses": "Ambient OS authority (24), C++ memory safety risks (48), fragmented C++ package managers (66), minimal AI/ML model primitives (38)"
+      }
+    },
+    {
+      "id": "deno-std-jsr",
+      "rawDefault": 740500,
+      "defaultBps": 7405,
+      "equalBps": 7566,
+      "incumbentBps": 7727,
+      "deltaEqualBps": 161,
+      "deltaIncumbentBps": 322,
+      "levelBps": [
+        5472,
+        7588,
+        8490,
+        8500,
+        7780
+      ],
+      "levelContribBps": [
+        1368,
+        1897,
+        1698,
+        1275,
+        1167
+      ],
+      "rankBeforeDefault": 8,
+      "rankAfterDefault": 8,
+      "rankBeforeEqual": 7,
+      "rankAfterEqual": 7,
+      "rankBeforeIncumbent": 5,
+      "rankAfterIncumbent": 5,
+      "scores": [
+        66,
+        36,
+        48,
+        46,
+        62,
+        74,
+        86,
+        84,
+        56,
+        88,
+        62,
+        80,
+        86,
+        86,
+        80,
+        86,
+        84,
+        88,
+        90,
+        86,
+        92,
+        74,
+        80,
+        88,
+        84,
+        46,
+        92,
+        78,
+        82,
+        86
+      ],
+      "defaultScore": 74.05,
+      "equalScore": 75.66,
+      "incumbentScore": 77.27,
+      "levelScores": [
+        54.72,
+        75.88,
+        84.9,
+        85,
+        77.8
+      ],
+      "levelContribs": [
+        13.68,
+        18.97,
+        16.98,
+        12.75,
+        11.67
+      ],
+      "sevenAxis": {
+        "WHY": {
+          "bps": 8552,
+          "score": 85.52,
+          "weightBps": 1250
+        },
+        "GOALS": {
+          "bps": 6345,
+          "score": 63.45,
+          "weightBps": 550
+        },
+        "RULES": {
+          "bps": 8419,
+          "score": 84.19,
+          "weightBps": 1050
+        },
+        "GATES": {
+          "bps": 7125,
+          "score": 71.25,
+          "weightBps": 1600
+        },
+        "ARCH": {
+          "bps": 7971,
+          "score": 79.71,
+          "weightBps": 2100
+        },
+        "SEC": {
+          "bps": 8467,
+          "score": 84.67,
+          "weightBps": 1650
+        },
+        "PERF": {
+          "bps": 4956,
+          "score": 49.56,
+          "weightBps": 1800
+        }
+      },
+      "meta": {
+        "name": "Deno Standard Library / JSR",
+        "repos": [
+          "denoland/std"
+        ],
+        "stars": 3557,
+        "starsDetail": "denoland/std 3,557 [M: GitHub API 2027-01-02]",
+        "license": "MIT",
+        "lang": "TypeScript",
+        "provenance": "[M] GitHub API stats + [R] jsr.io/@std docs & Deno permission sandbox docs + [E] qualitative rubric synthesis",
+        "strengths": "Deno --allow-* permission sandbox (86), JSR Sigstore/OIDC provenance (88), built-in LSP/fmt/lint (92), JSR auto-docs & quality scores (92)",
+        "weaknesses": "V8 baseline RSS 40-65 MiB (48), V8 cold start 30-70 ms (46), limited native SIMD/GPU in @std (36)"
+      }
+    },
+    {
+      "id": "gleam-stdlib",
+      "rawDefault": 700500,
+      "defaultBps": 7005,
+      "equalBps": 7109,
+      "incumbentBps": 7213,
+      "deltaEqualBps": 104,
+      "deltaIncumbentBps": 208,
+      "levelBps": [
+        5596,
+        6788,
+        8695,
+        7567,
+        6900
+      ],
+      "levelContribBps": [
+        1399,
+        1697,
+        1739,
+        1135,
+        1035
+      ],
+      "rankBeforeDefault": 10,
+      "rankAfterDefault": 10,
+      "rankBeforeEqual": 10,
+      "rankAfterEqual": 10,
+      "rankBeforeIncumbent": 10,
+      "rankAfterIncumbent": 10,
+      "scores": [
+        62,
+        24,
+        54,
+        48,
+        72,
+        84,
+        42,
+        90,
+        52,
+        82,
+        60,
+        86,
+        84,
+        86,
+        84,
+        84,
+        96,
+        90,
+        90,
+        88,
+        84,
+        48,
+        62,
+        82,
+        68,
+        28,
+        90,
+        68,
+        82,
+        84
+      ],
+      "defaultScore": 70.05,
+      "equalScore": 71.09,
+      "incumbentScore": 72.13,
+      "levelScores": [
+        55.96,
+        67.88,
+        86.95,
+        75.67,
+        69
+      ],
+      "levelContribs": [
+        13.99,
+        16.97,
+        17.39,
+        11.35,
+        10.35
+      ],
+      "sevenAxis": {
+        "WHY": {
+          "bps": 7416,
+          "score": 74.16,
+          "weightBps": 1250
+        },
+        "GOALS": {
+          "bps": 4982,
+          "score": 49.82,
+          "weightBps": 550
+        },
+        "RULES": {
+          "bps": 8457,
+          "score": 84.57,
+          "weightBps": 1050
+        },
+        "GATES": {
+          "bps": 6713,
+          "score": 67.13,
+          "weightBps": 1600
+        },
+        "ARCH": {
+          "bps": 8410,
+          "score": 84.1,
+          "weightBps": 2100
+        },
+        "SEC": {
+          "bps": 7412,
+          "score": 74.12,
+          "weightBps": 1650
+        },
+        "PERF": {
+          "bps": 4739,
+          "score": 47.39,
+          "weightBps": 1800
+        }
+      },
+      "meta": {
+        "name": "Gleam stdlib / Hex",
+        "repos": [
+          "gleam-lang/stdlib"
+        ],
+        "stars": 717,
+        "starsDetail": "gleam-lang/stdlib 717 [M: GitHub API 2027-01-02]",
+        "license": "Apache-2.0",
+        "lang": "Gleam",
+        "provenance": "[M] GitHub API stats + [R] hex.pm/packages/gleam_stdlib & hexdocs.pm docs + [E] qualitative rubric synthesis",
+        "strengths": "BEAM/OTP concurrency & fault tolerance (96), clean static Hindley-Milner types (90), API ergonomics (90), HexDocs + Hex.pm (90), dual BEAM+JS targets (86)",
+        "weaknesses": "Minimal SIMD/GPU (24), almost no AI/ML leaves (28), BEAM/JS cold boot & RSS overhead (48/54), ambient FFI (42)"
+      }
+    },
+    {
+      "id": "ocaml-base",
+      "rawDefault": 767600,
+      "defaultBps": 7676,
+      "equalBps": 7651,
+      "incumbentBps": 7625,
+      "deltaEqualBps": -25,
+      "deltaIncumbentBps": -51,
+      "levelBps": [
+        7760,
+        7504,
+        8230,
+        7667,
+        7093
+      ],
+      "levelContribBps": [
+        1940,
+        1876,
+        1646,
+        1150,
+        1064
+      ],
+      "rankBeforeDefault": 6,
+      "rankAfterDefault": 6,
+      "rankBeforeEqual": 6,
+      "rankAfterEqual": 6,
+      "rankBeforeIncumbent": 8,
+      "rankAfterIncumbent": 8,
+      "scores": [
+        86,
+        52,
+        78,
+        86,
+        80,
+        86,
+        44,
+        92,
+        68,
+        80,
+        86,
+        84,
+        76,
+        80,
+        84,
+        82,
+        88,
+        86,
+        84,
+        88,
+        84,
+        42,
+        86,
+        76,
+        80,
+        34,
+        78,
+        76,
+        84,
+        74
+      ],
+      "defaultScore": 76.76,
+      "equalScore": 76.51,
+      "incumbentScore": 76.25,
+      "levelScores": [
+        77.6,
+        75.04,
+        82.3,
+        76.67,
+        70.93
+      ],
+      "levelContribs": [
+        19.4,
+        18.76,
+        16.46,
+        11.5,
+        10.64
+      ],
+      "sevenAxis": {
+        "WHY": {
+          "bps": 7184,
+          "score": 71.84,
+          "weightBps": 1250
+        },
+        "GOALS": {
+          "bps": 5691,
+          "score": 56.91,
+          "weightBps": 550
+        },
+        "RULES": {
+          "bps": 8257,
+          "score": 82.57,
+          "weightBps": 1050
+        },
+        "GATES": {
+          "bps": 8094,
+          "score": 80.94,
+          "weightBps": 1600
+        },
+        "ARCH": {
+          "bps": 8181,
+          "score": 81.81,
+          "weightBps": 2100
+        },
+        "SEC": {
+          "bps": 7430,
+          "score": 74.3,
+          "weightBps": 1650
+        },
+        "PERF": {
+          "bps": 7550,
+          "score": 75.5,
+          "weightBps": 1800
+        }
+      },
+      "meta": {
+        "name": "OCaml Core / Base",
+        "repos": [
+          "janestreet/base"
+        ],
+        "stars": 1129,
+        "starsDetail": "janestreet/base 1,129 [M: GitHub API 2027-01-02]",
+        "license": "MIT",
+        "lang": "OCaml",
+        "provenance": "[M] GitHub API stats + [R] janestreet/base, ppx_expect, Base_quickcheck, Core_bench docs + [E] qualitative rubric synthesis",
+        "strengths": "ML type soundness (92), explicit comparators (86), Core_bench + allocation tracking (86), Base_quickcheck/ppx_expect (86/68), OCaml 5/Async (88)",
+        "weaknesses": "Ambient OS authority outside pure Base subset (44), minimal AI/ML inference stack (34), smaller community & sparser docs than Go/Rust (76/78)"
+      }
+    },
+    {
+      "id": "wasi-wasmtime",
+      "rawDefault": 833600,
+      "defaultBps": 8336,
+      "equalBps": 8273,
+      "incumbentBps": 8210,
+      "deltaEqualBps": -63,
+      "deltaIncumbentBps": -126,
+      "levelBps": [
+        8276,
+        8816,
+        8435,
+        7933,
+        7907
+      ],
+      "levelContribBps": [
+        2069,
+        2204,
+        1687,
+        1190,
+        1186
+      ],
+      "rankBeforeDefault": 3,
+      "rankAfterDefault": 3,
+      "rankBeforeEqual": 3,
+      "rankAfterEqual": 3,
+      "rankBeforeIncumbent": 3,
+      "rankAfterIncumbent": 3,
+      "scores": [
+        86,
+        68,
+        84,
+        90,
+        86,
+        84,
+        96,
+        94,
+        70,
+        82,
+        96,
+        92,
+        84,
+        94,
+        82,
+        78,
+        84,
+        82,
+        74,
+        84,
+        78,
+        66,
+        86,
+        88,
+        74,
+        52,
+        84,
+        84,
+        90,
+        96
+      ],
+      "defaultScore": 83.36,
+      "equalScore": 82.73,
+      "incumbentScore": 82.1,
+      "levelScores": [
+        82.76,
+        88.16,
+        84.35,
+        79.33,
+        79.07
+      ],
+      "levelContribs": [
+        20.69,
+        22.04,
+        16.87,
+        11.9,
+        11.86
+      ],
+      "sevenAxis": {
+        "WHY": {
+          "bps": 7872,
+          "score": 78.72,
+          "weightBps": 1250
+        },
+        "GOALS": {
+          "bps": 6945,
+          "score": 69.45,
+          "weightBps": 550
+        },
+        "RULES": {
+          "bps": 8495,
+          "score": 84.95,
+          "weightBps": 1050
+        },
+        "GATES": {
+          "bps": 8181,
+          "score": 81.81,
+          "weightBps": 1600
+        },
+        "ARCH": {
+          "bps": 8524,
+          "score": 85.24,
+          "weightBps": 2100
+        },
+        "SEC": {
+          "bps": 9121,
+          "score": 91.21,
+          "weightBps": 1650
+        },
+        "PERF": {
+          "bps": 8189,
+          "score": 81.89,
+          "weightBps": 1800
+        }
+      },
+      "meta": {
+        "name": "WebAssembly WASI 0.2 / Component Model (Wasmtime)",
+        "repos": [
+          "bytecodealliance/wasmtime"
+        ],
+        "stars": 19080,
+        "starsDetail": "wasmtime 19,080 [M: GitHub API 2027-01-02]",
+        "license": "Apache-2.0",
+        "lang": "Rust/Wasm",
+        "provenance": "[M] GitHub API stats + [R] wasi.dev WASI 0.2 / Component Model / WIT & Bytecode Alliance Core Project docs + [E] qualitative rubric synthesis",
+        "strengths": "WIT deny-by-default capability sandbox (96), OSS-Fuzz + security hardening (96), polyglot Component Model interop (96), portable bytecode (94), Bytecode Alliance governance (90)",
+        "weaknesses": "wasi-nn ML early (52), component registries (wkg/OCI) younger than Cargo/Go (74), evolving WASI 0.3 async"
+      }
+    },
+    {
+      "id": "alien-libs-before",
+      "rawDefault": 482100,
+      "defaultBps": 4821,
+      "equalBps": 4459,
+      "incumbentBps": 4097,
+      "deltaEqualBps": -362,
+      "deltaIncumbentBps": -724,
+      "levelBps": [
+        6548,
+        6312,
+        3815,
+        3767,
+        1853
+      ],
+      "levelContribBps": [
+        1637,
+        1578,
+        763,
+        565,
+        278
+      ],
+      "rankBeforeDefault": 11,
+      "rankAfterDefault": -1,
+      "rankBeforeEqual": 11,
+      "rankAfterEqual": -1,
+      "rankBeforeIncumbent": 11,
+      "rankAfterIncumbent": -1,
+      "scores": [
+        72,
+        10,
+        84,
+        84,
+        66,
+        82,
+        84,
+        82,
+        78,
+        28,
+        22,
+        80,
+        86,
+        30,
+        22,
+        18,
+        14,
+        64,
+        10,
+        44,
+        40,
+        76,
+        42,
+        14,
+        12,
+        30,
+        26,
+        6,
+        22,
+        20
+      ],
+      "defaultScore": 48.21,
+      "equalScore": 44.59,
+      "incumbentScore": 40.97,
+      "levelScores": [
+        65.48,
+        63.12,
+        38.15,
+        37.67,
+        18.53
+      ],
+      "levelContribs": [
+        16.37,
+        15.78,
+        7.63,
+        5.65,
+        2.78
+      ],
+      "sevenAxis": {
+        "WHY": {
+          "bps": 3448,
+          "score": 34.48,
+          "weightBps": 1250
+        },
+        "GOALS": {
+          "bps": 1691,
+          "score": 16.91,
+          "weightBps": 550
+        },
+        "RULES": {
+          "bps": 3010,
+          "score": 30.1,
+          "weightBps": 1050
+        },
+        "GATES": {
+          "bps": 4244,
+          "score": 42.44,
+          "weightBps": 1600
+        },
+        "ARCH": {
+          "bps": 4971,
+          "score": 49.71,
+          "weightBps": 2100
+        },
+        "SEC": {
+          "bps": 6903,
+          "score": 69.03,
+          "weightBps": 1650
+        },
+        "PERF": {
+          "bps": 6217,
+          "score": 62.17,
+          "weightBps": 1800
+        }
+      },
+      "meta": {
+        "name": "AIKitLLC/alien-libs (BEFORE — main @ b121f05e, 11 packages)",
+        "repos": [
+          "AIKitLLC/alien-libs"
+        ],
+        "stars": 0,
+        "starsDetail": "alien-libs 0 stars / 0 forks; alienlang/alien 296 stars; alienlang/alien-deps 0 stars / 0 releases [M: GitHub API 2027-01-02]",
+        "license": "MIT OR Apache-2.0",
+        "lang": "Alien",
+        "provenance": "[M] Local measurements (alien v0.1.2, alien-pit v2.0.0, /usr/bin/time -l, live GitHub API) + [E] brutally honest SKY rubric audit",
+        "strengths": "Zero-dep leaf isolation (86), compile-time --caps none (84), native 2-6 MiB RSS & ~4 ms cold start (84), K=2 PIT rigor (78), Cross-ADE MCP kit (76)",
+        "weaknesses": "0 stars/0 forks adoption (6), zero SIMD/GPU (10), unreleased alien-deps CLI (10), 11 packages breadth (12), no prebuilt binaries (14), no streaming I/O (14), no DAG/MVS resolver (18), v0.1.2 broke 2/11 main tests on eq collision (22), zero CI fuzzing (22), no hosted docs site (26), no lockfile/SBOM verifier (28)"
+      }
+    },
+    {
+      "id": "alien-libs-after",
+      "rawDefault": 528150,
+      "defaultBps": 5282,
+      "equalBps": 4899,
+      "incumbentBps": 4517,
+      "deltaEqualBps": -383,
+      "deltaIncumbentBps": -765,
+      "levelBps": [
+        6778,
+        7036,
+        4515,
+        4200,
+        1967
+      ],
+      "levelContribBps": [
+        1695,
+        1759,
+        903,
+        630,
+        295
+      ],
+      "rankBeforeDefault": -1,
+      "rankAfterDefault": 11,
+      "rankBeforeEqual": -1,
+      "rankAfterEqual": 11,
+      "rankBeforeIncumbent": -1,
+      "rankAfterIncumbent": 11,
+      "scores": [
+        74,
+        10,
+        86,
+        84,
+        76,
+        83,
+        90,
+        82,
+        86,
+        54,
+        22,
+        84,
+        89,
+        30,
+        22,
+        46,
+        22,
+        67,
+        10,
+        44,
+        40,
+        76,
+        68,
+        14,
+        16,
+        30,
+        28,
+        6,
+        22,
+        20
+      ],
+      "defaultScore": 52.82,
+      "equalScore": 48.99,
+      "incumbentScore": 45.17,
+      "levelScores": [
+        67.78,
+        70.36,
+        45.15,
+        42,
+        19.67
+      ],
+      "levelContribs": [
+        16.95,
+        17.59,
+        9.03,
+        6.3,
+        2.95
+      ],
+      "sevenAxis": {
+        "WHY": {
+          "bps": 3584,
+          "score": 35.84,
+          "weightBps": 1250
+        },
+        "GOALS": {
+          "bps": 1691,
+          "score": 16.91,
+          "weightBps": 550
+        },
+        "RULES": {
+          "bps": 3081,
+          "score": 30.81,
+          "weightBps": 1050
+        },
+        "GATES": {
+          "bps": 4875,
+          "score": 48.75,
+          "weightBps": 1600
+        },
+        "ARCH": {
+          "bps": 5786,
+          "score": 57.86,
+          "weightBps": 2100
+        },
+        "SEC": {
+          "bps": 7782,
+          "score": 77.82,
+          "weightBps": 1650
+        },
+        "PERF": {
+          "bps": 6322,
+          "score": 63.22,
+          "weightBps": 1800
+        }
+      },
+      "meta": {
+        "name": "AIKitLLC/alien-libs (AFTER — +depgraph, +lockcheck, +witcap, +ringbuf + Red-Team bench, 15 packages)",
+        "repos": [
+          "AIKitLLC/alien-libs"
+        ],
+        "stars": 0,
+        "starsDetail": "Still 0 stars / 0 forks (unchanged — never inflate adoption!) [M: GitHub API 2027-01-02]",
+        "license": "MIT OR Apache-2.0",
+        "lang": "Alien",
+        "provenance": "[M] Local measurements across 4 new K=2 PIT-verified, Dual-GC, <2.3 MiB RSS leaves + weightedaxes programmatic verification",
+        "strengths": "Compile-time --caps none + witcap 10-bit capability lattice (90), zero-dep copy-out purity (89), 4 new K=2 PIT >=9144-9701 bps leaves (86), 1.83-2.31 MiB macOS RSS & 0.38-1.67 MiB Linux RSS (86), lockcheck SBOM/tamper verifier (+26 -> 54), depgraph MVS/DAG (+28 -> 46), ringbuf backpressure (+10 -> 76)",
+        "weaknesses": "Unchanged hard structural deficits: adoption (6), SIMD/GPU (10), unreleased alien-deps CLI (10), prebuilt binaries (14), v0.1.1/v0.1.2 ABI churn (22), zero CI fuzzing (22), Linux-only CI (30), no hosted docs site (28), no end-to-end GPU ML runtime (30)"
+      }
+    }
+  ],
+  "orderBeforeDefault": [
+    "rust-candle",
+    "go-stdlib",
+    "wasi-wasmtime",
+    "zig-std",
+    "cpp-abseil",
+    "ocaml-base",
+    "ggml-llamacpp",
+    "deno-std-jsr",
+    "python-hf",
+    "gleam-stdlib",
+    "alien-libs-before"
+  ],
+  "orderAfterDefault": [
+    "rust-candle",
+    "go-stdlib",
+    "wasi-wasmtime",
+    "zig-std",
+    "cpp-abseil",
+    "ocaml-base",
+    "ggml-llamacpp",
+    "deno-std-jsr",
+    "python-hf",
+    "gleam-stdlib",
+    "alien-libs-after"
+  ],
+  "axisGaps": [
+    {
+      "axisIndex": 0,
+      "weightBps": 500,
+      "leader": 96,
+      "before": 72,
+      "after": 74,
+      "gapRawBefore": 12000,
+      "gapRawAfter": 11000,
+      "axisId": "L1.1",
+      "axisName": "Native Hot-Path Execution & Algorithmic Throughput",
+      "pillar": "PERF",
+      "tag": "[M]/[R]",
+      "deltaScore": 2,
+      "gapClosedRaw": 1000
+    },
+    {
+      "axisIndex": 1,
+      "weightBps": 450,
+      "leader": 98,
+      "before": 10,
+      "after": 10,
+      "gapRawBefore": 39600,
+      "gapRawAfter": 39600,
+      "axisId": "L1.2",
+      "axisName": "SIMD, GPU & Hardware Acceleration",
+      "pillar": "PERF",
+      "tag": "[R]",
+      "deltaScore": 0,
+      "gapClosedRaw": 0
+    },
+    {
+      "axisIndex": 2,
+      "weightBps": 450,
+      "leader": 96,
+      "before": 84,
+      "after": 86,
+      "gapRawBefore": 5400,
+      "gapRawAfter": 4500,
+      "axisId": "L1.3",
+      "axisName": "Peak Memory Footprint (RSS) & Bounded Allocation Control",
+      "pillar": "PERF",
+      "tag": "[M]/[R]",
+      "deltaScore": 2,
+      "gapClosedRaw": 900
+    },
+    {
+      "axisIndex": 3,
+      "weightBps": 400,
+      "leader": 96,
+      "before": 84,
+      "after": 84,
+      "gapRawBefore": 4800,
+      "gapRawAfter": 4800,
+      "axisId": "L1.4",
+      "axisName": "Cold Startup & Zero-Warmup Latency",
+      "pillar": "PERF",
+      "tag": "[M]/[R]",
+      "deltaScore": 0,
+      "gapClosedRaw": 0
+    },
+    {
+      "axisIndex": 4,
+      "weightBps": 350,
+      "leader": 94,
+      "before": 66,
+      "after": 76,
+      "gapRawBefore": 9800,
+      "gapRawAfter": 6300,
+      "axisId": "L1.5",
+      "axisName": "Constrained-Memory & Bounded Streaming / Backpressure",
+      "pillar": "ARCH",
+      "tag": "[M]/[R]",
+      "deltaScore": 10,
+      "gapClosedRaw": 3500
+    },
+    {
+      "axisIndex": 5,
+      "weightBps": 350,
+      "leader": 88,
+      "before": 82,
+      "after": 83,
+      "gapRawBefore": 2100,
+      "gapRawAfter": 1750,
+      "axisId": "L1.6",
+      "axisName": "Numeric Safety, Edge-Case Precision & Overflow Determinism",
+      "pillar": "ARCH",
+      "tag": "[M]/[R]",
+      "deltaScore": 1,
+      "gapClosedRaw": 350
+    },
+    {
+      "axisIndex": 6,
+      "weightBps": 450,
+      "leader": 96,
+      "before": 84,
+      "after": 90,
+      "gapRawBefore": 5400,
+      "gapRawAfter": 2700,
+      "axisId": "L2.1",
+      "axisName": "Compile-Time / Runtime Capability Sandboxing",
+      "pillar": "SEC",
+      "tag": "[M]/[R]",
+      "deltaScore": 6,
+      "gapClosedRaw": 2700
+    },
+    {
+      "axisIndex": 7,
+      "weightBps": 450,
+      "leader": 95,
+      "before": 82,
+      "after": 82,
+      "gapRawBefore": 5850,
+      "gapRawAfter": 5850,
+      "axisId": "L2.2",
+      "axisName": "Memory Safety & Type-System Soundness",
+      "pillar": "SEC",
+      "tag": "[R]",
+      "deltaScore": 0,
+      "gapClosedRaw": 0
+    },
+    {
+      "axisIndex": 8,
+      "weightBps": 450,
+      "leader": 70,
+      "before": 78,
+      "after": 86,
+      "gapRawBefore": 0,
+      "gapRawAfter": 0,
+      "axisId": "L2.3",
+      "axisName": "Mutation Testing & Deterministic Verification Depth",
+      "pillar": "GATES",
+      "tag": "[M]/[R]",
+      "deltaScore": 8,
+      "gapClosedRaw": 0
+    },
+    {
+      "axisIndex": 9,
+      "weightBps": 400,
+      "leader": 94,
+      "before": 28,
+      "after": 54,
+      "gapRawBefore": 26400,
+      "gapRawAfter": 16000,
+      "axisId": "L2.4",
+      "axisName": "Supply-Chain Provenance, Lockfile Integrity & SBOM Hygiene",
+      "pillar": "SEC",
+      "tag": "[M]/[R]",
+      "deltaScore": 26,
+      "gapClosedRaw": 10400
+    },
+    {
+      "axisIndex": 10,
+      "weightBps": 400,
+      "leader": 96,
+      "before": 22,
+      "after": 22,
+      "gapRawBefore": 29600,
+      "gapRawAfter": 29600,
+      "axisId": "L2.5",
+      "axisName": "Property-Based Testing & Coverage-Guided Fuzzing Adoption",
+      "pillar": "GATES",
+      "tag": "[R]",
+      "deltaScore": 0,
+      "gapClosedRaw": 0
+    },
+    {
+      "axisIndex": 11,
+      "weightBps": 350,
+      "leader": 92,
+      "before": 80,
+      "after": 84,
+      "gapRawBefore": 4200,
+      "gapRawAfter": 2800,
+      "axisId": "L2.6",
+      "axisName": "Adversarial Input Survival & Fail-Closed Error Handling",
+      "pillar": "SEC",
+      "tag": "[M]/[R]",
+      "deltaScore": 4,
+      "gapClosedRaw": 1400
+    },
+    {
+      "axisIndex": 12,
+      "weightBps": 350,
+      "leader": 88,
+      "before": 86,
+      "after": 89,
+      "gapRawBefore": 700,
+      "gapRawAfter": 0,
+      "axisId": "L3.1",
+      "axisName": "Zero-Dependency Leaf Isolation & Composability",
+      "pillar": "ARCH",
+      "tag": "[M]/[R]",
+      "deltaScore": 3,
+      "gapClosedRaw": 700
+    },
+    {
+      "axisIndex": 13,
+      "weightBps": 400,
+      "leader": 96,
+      "before": 30,
+      "after": 30,
+      "gapRawBefore": 26400,
+      "gapRawAfter": 26400,
+      "axisId": "L3.2",
+      "axisName": "Cross-Platform, Cross-Target & WASM / FFI Portability",
+      "pillar": "ARCH",
+      "tag": "[M]/[R]",
+      "deltaScore": 0,
+      "gapClosedRaw": 0
+    },
+    {
+      "axisIndex": 14,
+      "weightBps": 350,
+      "leader": 98,
+      "before": 22,
+      "after": 22,
+      "gapRawBefore": 26600,
+      "gapRawAfter": 26600,
+      "axisId": "L3.3",
+      "axisName": "Compiler / ABI Stability & Backward Compatibility",
+      "pillar": "RULES",
+      "tag": "[M]/[R]",
+      "deltaScore": 0,
+      "gapClosedRaw": 0
+    },
+    {
+      "axisIndex": 15,
+      "weightBps": 350,
+      "leader": 96,
+      "before": 18,
+      "after": 46,
+      "gapRawBefore": 27300,
+      "gapRawAfter": 17500,
+      "axisId": "L3.4",
+      "axisName": "Dependency Resolution & Deterministic Build Graph",
+      "pillar": "ARCH",
+      "tag": "[M]/[R]",
+      "deltaScore": 28,
+      "gapClosedRaw": 9800
+    },
+    {
+      "axisIndex": 16,
+      "weightBps": 300,
+      "leader": 98,
+      "before": 14,
+      "after": 22,
+      "gapRawBefore": 25200,
+      "gapRawAfter": 22800,
+      "axisId": "L3.5",
+      "axisName": "Concurrency, Async & Streaming I/O Ecosystem",
+      "pillar": "ARCH",
+      "tag": "[R]/[E]",
+      "deltaScore": 8,
+      "gapClosedRaw": 2400
+    },
+    {
+      "axisIndex": 17,
+      "weightBps": 250,
+      "leader": 92,
+      "before": 64,
+      "after": 67,
+      "gapRawBefore": 7000,
+      "gapRawAfter": 6250,
+      "axisId": "L3.6",
+      "axisName": "API Ergonomics, Schema Clarity & Consistent Naming",
+      "pillar": "RULES",
+      "tag": "[E]",
+      "deltaScore": 3,
+      "gapClosedRaw": 750
+    },
+    {
+      "axisIndex": 18,
+      "weightBps": 250,
+      "leader": 98,
+      "before": 10,
+      "after": 10,
+      "gapRawBefore": 22000,
+      "gapRawAfter": 22000,
+      "axisId": "L4.1",
+      "axisName": "Package Manager CLI & Registry Infrastructure",
+      "pillar": "GATES",
+      "tag": "[M]/[R]",
+      "deltaScore": 0,
+      "gapClosedRaw": 0
+    },
+    {
+      "axisIndex": 19,
+      "weightBps": 250,
+      "leader": 96,
+      "before": 44,
+      "after": 44,
+      "gapRawBefore": 13000,
+      "gapRawAfter": 13000,
+      "axisId": "L4.2",
+      "axisName": "Build System Speed, Caching & Multi-Target CI Matrix",
+      "pillar": "GATES",
+      "tag": "[M]/[R]",
+      "deltaScore": 0,
+      "gapClosedRaw": 0
+    },
+    {
+      "axisIndex": 20,
+      "weightBps": 250,
+      "leader": 96,
+      "before": 40,
+      "after": 40,
+      "gapRawBefore": 14000,
+      "gapRawAfter": 14000,
+      "axisId": "L4.3",
+      "axisName": "IDE / LSP / Formatter / Static Analyzer Tooling",
+      "pillar": "WHY",
+      "tag": "[R]",
+      "deltaScore": 0,
+      "gapClosedRaw": 0
+    },
+    {
+      "axisIndex": 21,
+      "weightBps": 250,
+      "leader": 84,
+      "before": 76,
+      "after": 76,
+      "gapRawBefore": 2000,
+      "gapRawAfter": 2000,
+      "axisId": "L4.4",
+      "axisName": "AI-Agentic & MCP Native Integration DX",
+      "pillar": "WHY",
+      "tag": "[M]/[R]",
+      "deltaScore": 0,
+      "gapClosedRaw": 0
+    },
+    {
+      "axisIndex": 22,
+      "weightBps": 250,
+      "leader": 94,
+      "before": 42,
+      "after": 68,
+      "gapRawBefore": 13000,
+      "gapRawAfter": 6500,
+      "axisId": "L4.5",
+      "axisName": "Benchmarking, Profiling & Memory-Budget Regression Gates",
+      "pillar": "GATES",
+      "tag": "[M]/[R]",
+      "deltaScore": 26,
+      "gapClosedRaw": 6500
+    },
+    {
+      "axisIndex": 23,
+      "weightBps": 250,
+      "leader": 94,
+      "before": 14,
+      "after": 14,
+      "gapRawBefore": 20000,
+      "gapRawAfter": 20000,
+      "axisId": "L4.6",
+      "axisName": "Prebuilt Distribution, Binary Packaging & Release Automation",
+      "pillar": "RULES",
+      "tag": "[R]",
+      "deltaScore": 0,
+      "gapClosedRaw": 0
+    },
+    {
+      "axisIndex": 24,
+      "weightBps": 300,
+      "leader": 98,
+      "before": 12,
+      "after": 16,
+      "gapRawBefore": 25800,
+      "gapRawAfter": 24600,
+      "axisId": "L5.1",
+      "axisName": "Package Breadth & Production Domain Coverage",
+      "pillar": "WHY",
+      "tag": "[M]/[R]",
+      "deltaScore": 4,
+      "gapClosedRaw": 1200
+    },
+    {
+      "axisIndex": 25,
+      "weightBps": 250,
+      "leader": 99,
+      "before": 30,
+      "after": 30,
+      "gapRawBefore": 17250,
+      "gapRawAfter": 17250,
+      "axisId": "L5.2",
+      "axisName": "AI / ML Inference & Model Format Completeness",
+      "pillar": "GOALS",
+      "tag": "[R]",
+      "deltaScore": 0,
+      "gapClosedRaw": 0
+    },
+    {
+      "axisIndex": 26,
+      "weightBps": 250,
+      "leader": 96,
+      "before": 26,
+      "after": 28,
+      "gapRawBefore": 17500,
+      "gapRawAfter": 17000,
+      "axisId": "L5.3",
+      "axisName": "Documentation Site, Searchable API Reference & Examples",
+      "pillar": "WHY",
+      "tag": "[M]/[R]",
+      "deltaScore": 2,
+      "gapClosedRaw": 500
+    },
+    {
+      "axisIndex": 27,
+      "weightBps": 300,
+      "leader": 99,
+      "before": 6,
+      "after": 6,
+      "gapRawBefore": 27900,
+      "gapRawAfter": 27900,
+      "axisId": "L5.4",
+      "axisName": "Community Adoption, Contributors & Battle-Tested Proof",
+      "pillar": "GOALS",
+      "tag": "[M]/[R]",
+      "deltaScore": 0,
+      "gapClosedRaw": 0
+    },
+    {
+      "axisIndex": 28,
+      "weightBps": 200,
+      "leader": 96,
+      "before": 22,
+      "after": 22,
+      "gapRawBefore": 14800,
+      "gapRawAfter": 14800,
+      "axisId": "L5.5",
+      "axisName": "Governance, Release Cadence & Long-Term Support (LTS)",
+      "pillar": "RULES",
+      "tag": "[R]",
+      "deltaScore": 0,
+      "gapClosedRaw": 0
+    },
+    {
+      "axisIndex": 29,
+      "weightBps": 200,
+      "leader": 96,
+      "before": 20,
+      "after": 20,
+      "gapRawBefore": 15200,
+      "gapRawAfter": 15200,
+      "axisId": "L5.6",
+      "axisName": "Interoperability & Migration Bridges (C-ABI, Python/JS/WASM)",
+      "pillar": "WHY",
+      "tag": "[R]",
+      "deltaScore": 0,
+      "gapClosedRaw": 0
+    }
+  ]
+}

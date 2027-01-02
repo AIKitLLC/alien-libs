@@ -1,6 +1,6 @@
 ;;; lib/coreprinciples/doctrine.aln -- Core Principles v1.0 Decision Doctrine & 3-Layer Filter leaf
 ;;; Standalone zero-import pure-Alien leaf (--caps none --strict-types).
-;;; Aligned with AIKitLLC/lumilink-be#8033:
+;;; Aligned with aikit-core-principles@1.0:
 ;;;   - Decision Doctrine: Score = Impact * Confidence / Effort (1..5 scale, x100 exact)
 ;;;   - Security-first priority banding and exact rational comparator (zero truncation bias)
 ;;;   - 3-Layer Filter & Owner Anchor authorization (Owner/Admin web-only edits; tenant isolation)

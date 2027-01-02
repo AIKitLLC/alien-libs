@@ -3,7 +3,7 @@
 ;;; Imports weightedaxes (weighted-score-bps, sort-indices-desc, rank-of-index) to score
 ;;; 11 library suites (AIKitLLC/alien-libs + 10 real competitor suites) across 10 multi-level
 ;;; weighted axes (10 axes x 3 sub-criteria = 30 sub-criteria, 10,000 bps total).
-;;; Enforces AIKitLLC/lumilink-be#8033 SKY rules (rejects inflated 100/100 scores) and
+;;; Enforces aikit-core-principles@1.0 SKY rules (rejects inflated 100/100 scores) and
 ;;; cross-checks 30-sub-criteria weightedaxes math against 10-axis Level-1 rollup (0 bps drift).
 
 (import weightedaxes :as wa)

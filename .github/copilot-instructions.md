@@ -1,6 +1,6 @@
 # GitHub Copilot Instructions — `AIKitLLC/alien-libs`
 
-Follow [`AGENTS.md`](../AGENTS.md) as the Single Source of Truth (SSOT) for all engineering, security, and Core Principles v1.0 (`AIKitLLC/lumilink-be#8033`) rules in this repository.
+Follow [`AGENTS.md`](../AGENTS.md) as the Single Source of Truth (SSOT) for all engineering, security, and Core Principles v1.0 (`aikit-core-principles@1.0`) rules in this repository.
 
 ## Non-Negotiable PR Rules
 

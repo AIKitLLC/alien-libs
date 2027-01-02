@@ -312,7 +312,7 @@ function runMcpSession(envOverrides = {}) {
       }
       try {
         const init = responses.get(1);
-        assert.ok(init?.result?.instructions?.includes("AIKitLLC/lumilink-be#8033"), "init missing #8033 instructions");
+        assert.ok(init?.result?.instructions?.includes("aikit-core-principles@1.0"), "init missing #8033 instructions");
 
         const resList = responses.get(2)?.result?.resources || [];
         assert.ok(resList.some((r) => r.uri === "studio://principles/core"));

@@ -45,7 +45,7 @@
   (sum (list
     ;; Metadata constants
     (eqs "version" (cp/CP-VERSION) "1.0")
-    (eqs "anchor-ref" (cp/CP-ANCHOR-REF) "AIKitLLC/lumilink-be#8033")
+    (eqs "anchor-ref" (cp/CP-ANCHOR-REF) "aikit-core-principles@1.0")
     (eqs "resource-uri" (cp/CP-RESOURCE-URI) "studio://principles/core")
     (yes "anchor-sha256-valid" (cp/cp-valid-sha256-hex? (cp/CP-ANCHOR-SHA256)))
     (eqi "max-text-bytes" (cp/CP-MAX-TEXT-BYTES) 65536)
@@ -122,7 +122,7 @@
       (yes "hash abc != acb (order-sensitive)" (not (equal h-a h-swap)))
       (eqi "canon hash len 16" (len h-canon) 16)
       (yes "canon hash valid hex" (cp/cp-valid-hex? h-canon))
-      (eqs "canon hash exact (>256B salt)" h-canon "513420eebd861a36")
+      (eqs "canon hash exact (>256B salt)" h-canon "00897df92ec8dd25")
       (yes "hash 260B != 4B (len mod 256)" (not (equal (cp/cp-hash64-hex (repeat-a "a" 260)) (cp/cp-hash64-hex "aaaa"))))
       ;; Hex & SHA-256 validators
       (yes "valid hex digits+af" (cp/cp-valid-hex? "0123456789abcdef"))
@@ -247,7 +247,7 @@
       ;; Resource envelope
       (yes "env0 has uri" (has-sub? env0 "\"uri\":\"studio://principles/core\""))
       (yes "env0 has version" (has-sub? env0 "\"version\":\"1.0\""))
-      (yes "env0 has anchor" (has-sub? env0 "\"anchorRef\":\"AIKitLLC/lumilink-be#8033\""))
+      (yes "env0 has anchor" (has-sub? env0 "\"anchorRef\":\"aikit-core-principles@1.0\""))
       (yes "env0 has sha256" (has-sub? env0 (cp/CP-ANCHOR-SHA256)))
       (yes "env0 readOnly true" (has-sub? env0 "\"readOnly\":true"))
       (yes "env1 escapes quotes" (has-sub? env1 "\"orgPrinciples\":\"Org rule: \\\"strict\\\"\""))

@@ -1,6 +1,6 @@
 # alien-libvitals
 
-Deterministic Pure-Alien leaf (`--caps none --strict-types`) enforcing SemVer source-hash drift governance, immutable `<name>@<semver>#sha256:<digest>` downstream service pinning, and per-version speed/memory/PIT Vitals SLA grading (`AIKitLLC/lumilink-be#8033`).
+Deterministic Pure-Alien leaf (`--caps none --strict-types`) enforcing SemVer source-hash drift governance, immutable `<name>@<semver>#sha256:<digest>` downstream service pinning, and per-version speed/memory/PIT Vitals SLA grading (`aikit-core-principles@1.0`).
 
 ## Capabilities & Guarantees
 

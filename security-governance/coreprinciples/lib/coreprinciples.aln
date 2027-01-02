@@ -30,7 +30,7 @@
           cp-json-escape cp-canonical-principles-text cp-principles-hash
           cp-build-resource-envelope cp-build-startup-instructions)
 
-  ;; ---- Canonical Metadata Constants (AIKitLLC/lumilink-be#8033) ----
+  ;; ---- Canonical Metadata Constants (aikit-core-principles@1.0) ----
 
   (def CP-VERSION () -> str (env/CP-VERSION))
   (def CP-ANCHOR-REF () -> str (env/CP-ANCHOR-REF))

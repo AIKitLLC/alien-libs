@@ -1,6 +1,6 @@
 # CLAUDE.md — Claude Code Instructions (`AIKitLLC/alien-libs`)
 
-Read and follow [`AGENTS.md`](AGENTS.md) as the Single Source of Truth (SSOT) for Core Principles v1.0 (`AIKitLLC/lumilink-be#8033`), Pure-Alien leaf standards, and verification gates.
+Read and follow [`AGENTS.md`](AGENTS.md) as the Single Source of Truth (SSOT) for Core Principles v1.0 (`aikit-core-principles@1.0`), Pure-Alien leaf standards, and verification gates.
 
 ## Non-Negotiable PR Governance Rules
 

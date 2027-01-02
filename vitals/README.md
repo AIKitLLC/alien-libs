@@ -1,6 +1,6 @@
 # `alien-libs` Vitals, Content-Hash Pinning & 10-Axis Red-Team Ledger
 
-- **Governance Anchor:** [`AIKitLLC/lumilink-be#8033`](https://github.com/AIKitLLC/lumilink-be/issues/8033) (Core Principles v1.0: Root WHY First · SKY Honest Evidence Only · 2-Tier Reflective Symbiosis · 3-Layer Security · Agentic DX First)
+- **Governance Anchor:** `aikit-core-principles@1.0` (Core Principles v1.0: Root WHY First · SKY Honest Evidence Only · 2-Tier Reflective Symbiosis · 3-Layer Security · Agentic DX First)
 - **Fail-Closed Gate Engine:** [`libvitals/`](../libvitals/) (`vitals/vitals_cli.aln` -> `make check-vitals`, `alien-pit` **9519 bps**, `0` unviable)
 - **Fleet Summary (18/18 Pure-Alien `--caps none` Packages):**
   - **18/18 `pit_gated: true`** (`min = 9049 bps`, `max = 9896 bps`, **`0` unviable mutants across all 18 packages**)
@@ -15,12 +15,12 @@
 
 | # | Package | SemVer | Speed (`ns/op`, `ops/s`) | 3-Size Scaling | Peak RSS | `--gc-size 65536` | `alien-pit` (`0` unv) | SLA | Tracking Issue |
 |---:|---|---|---:|---:|---:|---|---:|---|---|
-| 1 | [`coreprinciples/`](../coreprinciples/) | `0.1.0` | `4,113 ns` (`243,111/s`) | `10990 bps` | `5,408 KiB` | PASS (`9982 bps`) | **`9885 bps`** (`173/175`) | **`A`** | [#26](https://github.com/AIKitLLC/alien-libs/issues/26) |
+| 1 | [`coreprinciples/`](../coreprinciples/) | `0.1.1` | `4,113 ns` (`243,111/s`) | `10990 bps` | `5,408 KiB` | PASS (`9982 bps`) | **`9885 bps`** (`173/175`) | **`A`** | [#26](https://github.com/AIKitLLC/alien-libs/issues/26) |
 | 2 | [`cropdiff/`](../cropdiff/) | `0.1.0` | `11,033 ns` (`90,634/s`) | `9717 bps` | `1,920 KiB` | PASS (`10242 bps`) | **`9705 bps`** (`297/306`) | **`A_PLUS`** | [#27](https://github.com/AIKitLLC/alien-libs/issues/27) |
 | 3 | [`flowmatch/`](../flowmatch/) | `0.1.0 -> 0.1.1` | `895 ns` (`1,117,318/s`) | `8076 bps` | `6,144 KiB` | PASS (`9385 bps`) | **`9843 bps`** (`63/64`) | **`A`** | [#28](https://github.com/AIKitLLC/alien-libs/issues/28) |
 | 4 | [`hybridbridge/`](../hybridbridge/) | `0.1.0` | `4,943 ns` (`202,292/s`) | `4194 bps` | `2,112 KiB` | PASS (`9919 bps`) | **`9593 bps`** (`165/172`) | **`A_PLUS`** | [#29](https://github.com/AIKitLLC/alien-libs/issues/29) |
 | 5 | [`isodiorama/`](../isodiorama/) | `0.1.0` | `943 ns` (`1,060,070/s`) | `5694 bps` | `1,792 KiB` | PASS (`9013 bps`) | **`9633 bps`** (`184/191`) | **`A_PLUS`** | [#30](https://github.com/AIKitLLC/alien-libs/issues/30) |
-| 6 | [`libvitals/`](../libvitals/) | `0.1.0` *(new)* | `199 ns` (`5,007,511/s`) | `8766 bps` | `1,856 KiB` | PASS (`7336 bps`) | **`9519 bps`** (`198/208`) | **`A_PLUS`** | [#31](https://github.com/AIKitLLC/alien-libs/issues/31) |
+| 6 | [`libvitals/`](../libvitals/) | `0.1.1` *(new)* | `199 ns` (`5,007,511/s`) | `8766 bps` | `1,856 KiB` | PASS (`7336 bps`) | **`9519 bps`** (`198/208`) | **`A_PLUS`** | [#31](https://github.com/AIKitLLC/alien-libs/issues/31) |
 | 7 | [`membudget/`](../membudget/) | `0.1.0 -> 0.1.1` | `101 ns` (`9,852,216/s`) | `10326 bps` | `6,128 KiB` | PASS (`10396 bps`) | **`9352 bps`** (`130/139`) | **`A`** | [#32](https://github.com/AIKitLLC/alien-libs/issues/32) |
 | 8 | [`pose14/`](../pose14/) | `0.1.0` | `3,050 ns` (`327,868/s`) | `10000 bps` | `2,160 KiB` | PASS (`10245 bps`) | **`9745 bps`** (`268/275`) | **`A_PLUS`** | [#33](https://github.com/AIKitLLC/alien-libs/issues/33) |
 | 9 | [`redact/`](../redact/) | `0.1.0 -> 0.1.1` | `2,800 ns` (`357,142/s`) | `12053 bps` | `3,776 KiB` | PASS (`12946 bps`) | **`9333 bps`** (`672/720`) | **`A`** | [#34](https://github.com/AIKitLLC/alien-libs/issues/34) |
@@ -32,7 +32,7 @@
 | 15 | [`temporalflicker/`](../temporalflicker/) | `0.1.0` | `7,700 ns` (`129,870/s`) | `12026 bps` | `1,904 KiB` | PASS (`10475 bps`) | **`9583 bps`** (`299/312`) | **`A_PLUS`** | [#40](https://github.com/AIKitLLC/alien-libs/issues/40) |
 | 16 | [`tilelod/`](../tilelod/) | `0.1.0` | `880 ns` (`1,136,363/s`) | `870 bps` | `1,744 KiB` | PASS (`10000 bps`) | **`9083 bps`** (`317/349`) | **`B`** | [#41](https://github.com/AIKitLLC/alien-libs/issues/41) |
 | 17 | [`tokenizer/`](../tokenizer/) | `0.1.0 -> 0.1.1` | `8,980 ns` (`111,358/s`) | `9486 bps` | `6,096 KiB` | PASS (`10000 bps`) | **`9049 bps`** (`771/852`) | **`B`** | [#42](https://github.com/AIKitLLC/alien-libs/issues/42) |
-| 18 | [`weightedaxes/`](../weightedaxes/) | `0.1.0` | `99 ns` (`10,062,893/s`) | `10000 bps` | `1,760 KiB` | PASS (`10000 bps`) | **`9896 bps`** (`192/194`) | **`A_PLUS`** | [#43](https://github.com/AIKitLLC/alien-libs/issues/43) |
+| 18 | [`weightedaxes/`](../weightedaxes/) | `0.1.1` | `99 ns` (`10,062,893/s`) | `10000 bps` | `1,760 KiB` | PASS (`10000 bps`) | **`9896 bps`** (`192/194`) | **`A_PLUS`** | [#43](https://github.com/AIKitLLC/alien-libs/issues/43) |
 
 ---
 
@@ -42,12 +42,12 @@ Downstream repositories pin exact source content via `<name>@<major>.<minor>.<pa
 
 | Folder | Git Tag | Immutable `pin_spec` | Vitals Issue |
 |---|---|---|---|
-| `coreprinciples` | `coreprinciples-v0.1.0` | `alien-coreprinciples@0.1.0#sha256:98e4e84539881bae9ef3a37fb64040812e65e421d392547bb0d5319c30b51819` | [#26](https://github.com/AIKitLLC/alien-libs/issues/26) |
+| `coreprinciples` | `coreprinciples-v0.1.1` | `alien-coreprinciples@0.1.1#sha256:b56640bc0628a7e89b1698d25a84357ea9ca4a6c42f978354dc494224f0af013` | [#26](https://github.com/AIKitLLC/alien-libs/issues/26) |
 | `cropdiff` | `cropdiff-v0.1.0` | `alien-cropdiff@0.1.0#sha256:157fff33ee22d57f93b85e4869ef4c9784496777290e1d3cf8a7e92a7f3a80f1` | [#27](https://github.com/AIKitLLC/alien-libs/issues/27) |
 | `flowmatch` | `flowmatch-v0.1.1` | `alien-flowmatch@0.1.1#sha256:f3e6413df63e65a1624eaf20ca0f054db71d9f695721d40b5b3944f399901596` | [#28](https://github.com/AIKitLLC/alien-libs/issues/28) |
 | `hybridbridge` | `hybridbridge-v0.1.0` | `alien-hybridbridge@0.1.0#sha256:67e5dee93515aa3883a5441cb356f287ce30df7b7deb8ce9a8671900ee140c30` | [#29](https://github.com/AIKitLLC/alien-libs/issues/29) |
 | `isodiorama` | `isodiorama-v0.1.0` | `alien-isodiorama@0.1.0#sha256:0b459a7bbdbcd26625fdb41777decbce92460ab739f5cba7f057f1f2231ed68a` | [#30](https://github.com/AIKitLLC/alien-libs/issues/30) |
-| `libvitals` | `libvitals-v0.1.0` | `alien-libvitals@0.1.0#sha256:eec6b289fb61c2c4ab8fae9a647a7d6b34358f2555b838433036c17d348e00af` | [#31](https://github.com/AIKitLLC/alien-libs/issues/31) |
+| `libvitals` | `libvitals-v0.1.1` | `alien-libvitals@0.1.1#sha256:546452990800e646f350087c629279810ebffc18691fe375ad33373bcaebc336` | [#31](https://github.com/AIKitLLC/alien-libs/issues/31) |
 | `membudget` | `membudget-v0.1.1` | `alien-membudget@0.1.1#sha256:f66c91c3a0fa37586653edd0f30822772c08a3ae169d66eff8d318b5d6f8b4ee` | [#32](https://github.com/AIKitLLC/alien-libs/issues/32) |
 | `pose14` | `pose14-v0.1.0` | `alien-pose14@0.1.0#sha256:50527112c30cec6cabc519ddd8f39243c0136f5d2ebf85c39fd81d830a2a1bab` | [#33](https://github.com/AIKitLLC/alien-libs/issues/33) |
 | `redact` | `redact-v0.1.1` | `alien-redact@0.1.1#sha256:b20303528e6568c5f099e9115d07327ca05975439ae89fab7abdfcf17c567625` | [#34](https://github.com/AIKitLLC/alien-libs/issues/34) |
@@ -59,7 +59,7 @@ Downstream repositories pin exact source content via `<name>@<major>.<minor>.<pa
 | `temporalflicker` | `temporalflicker-v0.1.0` | `alien-temporalflicker@0.1.0#sha256:15edd6bccfcf3d3d0ec42c70cbf610952a0cb2dbb9222ffee221d1711b4b2fd0` | [#40](https://github.com/AIKitLLC/alien-libs/issues/40) |
 | `tilelod` | `tilelod-v0.1.0` | `alien-tilelod@0.1.0#sha256:1afdcb7cdfa3c5c73fa0eaaace454476963859b31dec24aed581e6584211b5d0` | [#41](https://github.com/AIKitLLC/alien-libs/issues/41) |
 | `tokenizer` | `tokenizer-v0.1.1` | `alien-tokenizer@0.1.1#sha256:5eaf08b74daeeaffa050e966e6f68155becf9c077d5734fa24ee7140ae707791` | [#42](https://github.com/AIKitLLC/alien-libs/issues/42) |
-| `weightedaxes` | `weightedaxes-v0.1.0` | `alien-weightedaxes@0.1.0#sha256:b22d12515285d1969a2a2b007b299feadbea78653f9bcb92a9322b8a97304e78` | [#43](https://github.com/AIKitLLC/alien-libs/issues/43) |
+| `weightedaxes` | `weightedaxes-v0.1.1` | `alien-weightedaxes@0.1.1#sha256:13ce896fa1e98805ce88d37be88cde8366ce0bae53cd9fbd0c98b07ee032d000` | [#43](https://github.com/AIKitLLC/alien-libs/issues/43) |
 
 ---
 

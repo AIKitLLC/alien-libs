@@ -7,7 +7,7 @@ Deterministic chained tamper-evident receipt verifier and `#8033` SKY provenance
 
 (def link0 (rp/rp-make-signed-link 0 (rp/RP-GENESIS-HASH) "coreprinciples" in-sha out-sha))
 (def audit (rp/rp-verify-chain (list link0) (rp/RP-GENESIS-HASH)))
-(rp/rp-build-sky-envelope audit "AIKitLLC/lumilink-be#8033")
+(rp/rp-build-sky-envelope audit "aikit-core-principles@1.0")
 ```
 
 - **Chained tamper detection**: dual-lane 64-bit FNV-1a digest (`rp-fnv64-hex`), full-length constant-scan hex equality (`rp-const-eq-hex?`), monotonic sequence checks, and strict `prev-hash` chaining.

@@ -3,7 +3,7 @@
   (format 1)
   (name alien-coreprinciples)
   (namespace coreprinciples)
-  (version "0.1.0")
+  (version "0.1.1")
   (license "MIT OR Apache-2.0")
   (license-files "LICENSE-MIT" "LICENSE-APACHE")
   (lib "lib")

@@ -1,6 +1,6 @@
 ;;; lib/coreprinciples/gate.aln -- Single-pass zero-alloc SKY / WHY / Security compliance gate
 ;;; Standalone zero-import pure-Alien leaf (--caps none --strict-types).
-;;; Aligned with AIKitLLC/lumilink-be#8033 Core Principles v1.0/v1.1 (64 KiB DoS cap, fail-closed).
+;;; Aligned with aikit-core-principles@1.0 Core Principles v1.0/v1.1 (64 KiB DoS cap, fail-closed).
 
 (module coreprinciples.gate
   (export CP-MAX-TEXT-BYTES

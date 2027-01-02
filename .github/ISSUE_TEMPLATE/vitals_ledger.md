@@ -5,9 +5,9 @@ title: "[Vitals][<pkg>] Per-Version Benchmark, Memory Footprint, PIT & Pin Ledge
 labels: []
 ---
 
-## Root WHY & Governance (`AIKitLLC/lumilink-be#8033`)
+## Root WHY & Governance (`aikit-core-principles@1.0`)
 
-Dedicated per-library Vitals, Memory Footprint, Mutation Testing (`alien-pit`), and Immutable Content-Hash Pinning ledger for **`alien-<pkg>`** (`<pkg>/`), governed by `AIKitLLC/lumilink-be#8033` (**Root WHY First**, **SKY — Real Measured Evidence Only**, **3-Layer Fail-Closed Security**, **Agentic DX First**).
+Dedicated per-library Vitals, Memory Footprint, Mutation Testing (`alien-pit`), and Immutable Content-Hash Pinning ledger for **`alien-<pkg>`** (`<pkg>/`), governed by `aikit-core-principles@1.0` (**Root WHY First**, **SKY — Real Measured Evidence Only**, **3-Layer Fail-Closed Security**, **Agentic DX First**).
 
 Downstream services must never float on unverified `main` edits or manifest-only hashes: every version bump pins exact `source_sha256` and `manifest_sha256` digests, and GitHub Actions (`.github/workflows/vitals-auto-comment.yml`) automatically upserts tamper-proof CI Vitals comments onto this issue on every PR and `main` push modifying this package.
 

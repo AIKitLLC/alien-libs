@@ -2,7 +2,7 @@
 
 This file is the **Single Source of Truth (SSOT)** for all human contributors and coding agents (Antigravity, Claude Code, Codex, Copilot, Gemini CLI, Cursor) working in `AIKitLLC/alien-libs`. Tool-specific instruction files (`CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md`) delegate to this document.
 
-## 1. Core Principles v1.0 (`AIKitLLC/lumilink-be#8033`)
+## 1. Core Principles v1.0 (`aikit-core-principles@1.0`)
 
 1. **Root WHY First:** State the concrete problem, root goal, and consequence of inaction before changing code.
 2. **SKY (Real Measured Evidence Only):** Every claim (speed, RSS, PIT score, CI status, hashes) MUST come from real commands executed on the exact commit. Zero fabricated numbers. Tag any estimate or inference explicitly as `[inferred]` / `[suy luận]`.

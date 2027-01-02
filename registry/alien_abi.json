@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0",
-  "anchorRef": "AIKitLLC/lumilink-be#8033",
+  "anchorRef": "aikit-core-principles@1.0",
   "ciPin": {
     "version": "0.1.1",
     "asset": "alien-linux-x86_64.tar.gz",

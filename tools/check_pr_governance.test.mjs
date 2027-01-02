@@ -47,7 +47,7 @@ function makeValidLibraryPrBody({
   return `## 1. Root WHY & Linked Issues
 
 - **Root WHY:** Eliminate transient string allocation in ${pkg} envelope formatting so bounded-heap runs stay within budget.
-- **Linked Issues:** Refs #26, Refs AIKitLLC/lumilink-be#8033${extraSec1}
+- **Linked Issues:** Refs #26, Refs AIKitLLC/alien-libs#13${extraSec1}
 
 ## 2. Scope & Affected Packages
 
@@ -91,7 +91,7 @@ function makeValidNonLibraryPrBody() {
   return `## 1. Root WHY & Linked Issues
 
 - **Root WHY:** Standardize PR template, SSOT instructions, and automated CI Vitals commenting so every PR enforces #8033 SKY evidence.
-- **Linked Issues:** Refs AIKitLLC/lumilink-be#8033
+- **Linked Issues:** Refs AIKitLLC/alien-libs#13
 
 ## 2. Scope & Affected Packages
 
@@ -350,7 +350,7 @@ test('rejects TBD/TODO markers in active sections', () => {
 });
 
 test('rejects out-of-order sections and missing linked issue reference', () => {
-  const noLink = makeValidNonLibraryPrBody().replace('Refs AIKitLLC/lumilink-be#8033', 'no tracking issue');
+  const noLink = makeValidNonLibraryPrBody().replace('Refs AIKitLLC/alien-libs#13', 'no tracking issue');
   const resNoLink = validatePrGovernance({ prBody: noLink, changedFiles: ['README.md'] });
   assert.equal(resNoLink.ok, false);
   assert.ok(resNoLink.errors.some((e) => /Section 1 must link at least one issue/.test(e)));

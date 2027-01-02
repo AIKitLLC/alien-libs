@@ -1,7 +1,7 @@
 {
   "group": "A",
   "runner": "build/bench-group-a (vitals/bench_group_a.aln)",
-  "anchorRef": "AIKitLLC/lumilink-be#8033",
+  "anchorRef": "aikit-core-principles@1.0",
   "packages": [
     {
       "folder": "flowmatch",

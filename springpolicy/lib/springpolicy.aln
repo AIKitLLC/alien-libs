@@ -1,0 +1,345 @@
+;;; wasm/ops/springpolicy.aln -- [LEAF] Pure-Alien (--caps none --strict-types)
+;;; Tiny Byte-Budget Procedural Policy (<= 1,024 B) & Soft-Body Spring-Damper Physics Compiler:
+;;; - 16-keyframe choreography curve evaluator (linear, smoothstep, ease-out, snap)
+;;; - Semi-implicit damped spring-damper chain integrator (up to 32 linked nodes, 600 frames)
+;;; - Strict velocity & displacement clamping (zero NaN/Inf/explosion, bit-exact i64 fixed-point)
+;;; - Compact canonical policy envelope codec (<= 1,024 B) with FNV-1a 32-bit checksum
+;;; Zero sibling imports, zero FFI; mirrorable to AIKitLLC/alien-libs/springpolicy/.
+
+(module springpolicy
+  (export Keyframe make-keyframe keyframe-t-ms keyframe-curve-id
+          keyframe-anchor-x keyframe-anchor-y keyframe-impulse-x keyframe-impulse-y
+          SpringNode make-springnode springnode-x springnode-y springnode-vx springnode-vy
+          SpringParams make-springparams springparams-stiffness-pm springparams-damping-pm
+          springparams-rest-len-mm springparams-gravity-mm-s2 springparams-wind-x-mm-s2
+          springparams-dt-ms
+          PolicyReport make-policyreport policyreport-valid policyreport-policy-bytes
+          policyreport-checksum-u32 policyreport-frames-eval policyreport-max-speed-mm-s
+          policyreport-energy-bounded policyreport-tip-x-mm policyreport-tip-y-mm
+          clamp-i64 ease-weight-pm keyframes-valid? params-valid?
+          eval-choreo-x eval-choreo-y eval-impulse-at
+          step-spring-node step-spring-chain
+          fnv1a-32 encode-policy-envelope verify-policy-envelope?
+          run-spring-policy)
+
+  ;; Timed choreography beat (mm coordinates, mm/s impulse deltas, curve 0..3).
+  (struct Keyframe
+    (t-ms i64)
+    (curve-id i64)
+    (anchor-x i64)
+    (anchor-y i64)
+    (impulse-x i64)
+    (impulse-y i64))
+
+  ;; Linked soft-body / cloth / prop mass-spring node (mm position, mm/s velocity).
+  (struct SpringNode
+    (x i64)
+    (y i64)
+    (vx i64)
+    (vy i64))
+
+  ;; Fixed-point spring-damper simulation parameters (permille stiffness/damping, mm, ms).
+  (struct SpringParams
+    (stiffness-pm i64)
+    (damping-pm i64)
+    (rest-len-mm i64)
+    (gravity-mm-s2 i64)
+    (wind-x-mm-s2 i64)
+    (dt-ms i64))
+
+  ;; Deterministic policy compilation & simulation verdict.
+  (struct PolicyReport
+    (valid bool)
+    (policy-bytes i64)
+    (checksum-u32 i64)
+    (frames-eval i64)
+    (max-speed-mm-s i64)
+    (energy-bounded bool)
+    (tip-x-mm i64)
+    (tip-y-mm i64))
+
+  ;; Clamps integer v into inclusive range [lo, hi].
+  (def clamp-i64 ((v i64) (lo i64) (hi i64)) -> i64
+    (cond
+      ((fx< v lo) lo)
+      ((fx> v hi) hi)
+      (t v)))
+
+  ;; Absolute value of i64.
+  (def- i-abs ((v i64)) -> i64
+    (if (fx< v 0) (fx- 0 v) v))
+
+  ;; Evaluates easing curve 0=linear, 1=smoothstep, 2=ease-out, 3=snap for u-pm in [0, 1000].
+  (def ease-weight-pm ((curve-id i64) (u-pm i64)) -> i64
+    (let ((u (clamp-i64 u-pm 0 1000)))
+      (cond
+        ((fx= curve-id 0) u)
+        ((fx= curve-id 1)
+         (let ((u2 (fx/ (fx* u u) 1000)))
+           (fx/ (fx* u2 (fx- 3000 (fx* 2 u))) 1000)))
+        ((fx= curve-id 2)
+         (let ((inv (fx- 1000 u)))
+           (fx- 1000 (fx/ (fx* inv inv) 1000))))
+        ((fx= curve-id 3) (if (fx>= u 1000) 1000 0))
+        (t -1))))
+
+  ;; Validates single keyframe fields against DoS and physical coordinate bounds.
+  (def- kf-item-valid? ((kf Keyframe) (prev-t i64) (is-first bool)) -> bool
+    (let ((tm (keyframe-t-ms kf))
+          (cid (keyframe-curve-id kf))
+          (ax (keyframe-anchor-x kf))
+          (ay (keyframe-anchor-y kf))
+          (ix (keyframe-impulse-x kf))
+          (iy (keyframe-impulse-y kf)))
+      (and (fx>= tm 0)
+           (fx<= tm 600000)
+           (or is-first (fx> tm prev-t))
+           (fx>= cid 0)
+           (fx<= cid 3)
+           (fx>= ax -50000)
+           (fx<= ax 50000)
+           (fx>= ay -50000)
+           (fx<= ay 50000)
+           (fx>= ix -12000)
+           (fx<= ix 12000)
+           (fx>= iy -12000)
+           (fx<= iy 12000))))
+
+  (def- kf-valid-loop ((kfs (pvec Keyframe)) (idx i64) (n i64) (prev-t i64)) -> bool
+    (if (fx>= idx n)
+      t
+      (let ((kf (pvec-ref kfs idx)))
+        (if (kf-item-valid? kf prev-t (fx= idx 0))
+          (kf-valid-loop kfs (fx+ idx 1) n (keyframe-t-ms kf))
+          nil))))
+
+  ;; True iff 1 <= len(kfs) <= 16 and timestamps are strictly monotonic with valid curves/bounds.
+  (def keyframes-valid? ((kfs (pvec Keyframe))) -> bool
+    (let ((n (pvec-len kfs)))
+      (and (fx>= n 1) (fx<= n 16) (kf-valid-loop kfs 0 n -1))))
+
+  ;; True iff spring parameters lie inside strict stability and DoS bounds.
+  (def params-valid? ((p SpringParams)) -> bool
+    (and (fx>= (springparams-stiffness-pm p) 1)
+         (fx<= (springparams-stiffness-pm p) 10000)
+         (fx>= (springparams-damping-pm p) 0)
+         (fx<= (springparams-damping-pm p) 10000)
+         (fx>= (springparams-rest-len-mm p) 1)
+         (fx<= (springparams-rest-len-mm p) 5000)
+         (fx>= (springparams-gravity-mm-s2 p) -30000)
+         (fx<= (springparams-gravity-mm-s2 p) 30000)
+         (fx>= (springparams-wind-x-mm-s2 p) -30000)
+         (fx<= (springparams-wind-x-mm-s2 p) 30000)
+         (fx>= (springparams-dt-ms p) 1)
+         (fx<= (springparams-dt-ms p) 100)))
+
+  ;; Finds active segment index i such that t[i] <= t-ms < t[i+1].
+  (def- find-seg ((kfs (pvec Keyframe)) (t-ms i64) (idx i64) (last i64)) -> i64
+    (cond
+      ((fx>= idx last) last)
+      ((fx< t-ms (keyframe-t-ms (pvec-ref kfs (fx+ idx 1)))) idx)
+      (t (find-seg kfs t-ms (fx+ idx 1) last))))
+
+  ;; Evaluates interpolated coordinate along choreography beats (axis 0=X, 1=Y).
+  (def- eval-choreo-axis ((kfs (pvec Keyframe)) (t-ms i64) (axis i64)) -> i64
+    (let ((n (pvec-len kfs)))
+      (if (fx<= n 0)
+        0
+        (let* ((first (pvec-ref kfs 0))
+               (last-idx (fx- n 1))
+               (last (pvec-ref kfs last-idx)))
+          (cond
+            ((fx<= t-ms (keyframe-t-ms first))
+             (if (fx= axis 0) (keyframe-anchor-x first) (keyframe-anchor-y first)))
+            ((fx>= t-ms (keyframe-t-ms last))
+             (if (fx= axis 0) (keyframe-anchor-x last) (keyframe-anchor-y last)))
+            (t
+             (let* ((si (find-seg kfs t-ms 0 last-idx))
+                    (k0 (pvec-ref kfs si))
+                    (k1 (pvec-ref kfs (fx+ si 1)))
+                    (span (fx- (keyframe-t-ms k1) (keyframe-t-ms k0)))
+                    (u-pm (if (fx<= span 0) 1000 (fx/ (fx* (fx- t-ms (keyframe-t-ms k0)) 1000) span)))
+                    (w (ease-weight-pm (keyframe-curve-id k0) u-pm))
+                    (v0 (if (fx= axis 0) (keyframe-anchor-x k0) (keyframe-anchor-y k0)))
+                    (v1 (if (fx= axis 0) (keyframe-anchor-x k1) (keyframe-anchor-y k1))))
+               (fx+ v0 (fx/ (fx* (fx- v1 v0) w) 1000)))))))))
+
+  ;; Evaluates X anchor position (mm) at timestamp t-ms.
+  (def eval-choreo-x ((kfs (pvec Keyframe)) (t-ms i64)) -> i64
+    (eval-choreo-axis kfs t-ms 0))
+
+  ;; Evaluates Y anchor position (mm) at timestamp t-ms.
+  (def eval-choreo-y ((kfs (pvec Keyframe)) (t-ms i64)) -> i64
+    (eval-choreo-axis kfs t-ms 1))
+
+  ;; Accumulates impulse deltas for keyframes whose t-ms falls inside [t-ms, t-ms + dt-ms).
+  (def- impulse-loop ((kfs (pvec Keyframe)) (t-ms i64) (t-end i64) (idx i64) (n i64)
+                      (ix i64) (iy i64)) -> (pair i64 i64)
+    (if (fx>= idx n)
+      (cons (clamp-i64 ix -12000 12000) (clamp-i64 iy -12000 12000))
+      (let* ((kf (pvec-ref kfs idx))
+             (kt (keyframe-t-ms kf)))
+        (if (and (fx>= kt t-ms) (fx< kt t-end))
+          (impulse-loop kfs t-ms t-end (fx+ idx 1) n
+                        (fx+ ix (keyframe-impulse-x kf))
+                        (fx+ iy (keyframe-impulse-y kf)))
+          (impulse-loop kfs t-ms t-end (fx+ idx 1) n ix iy)))))
+
+  ;; Returns (impulse-x . impulse-y) in mm/s triggered during step [t-ms, t-ms + dt-ms).
+  (def eval-impulse-at ((kfs (pvec Keyframe)) (t-ms i64) (dt-ms i64)) -> (pair i64 i64)
+    (if (fx<= dt-ms 0)
+      (cons 0 0)
+      (impulse-loop kfs t-ms (fx+ t-ms dt-ms) 0 (pvec-len kfs) 0 0)))
+
+  ;; Advances one spring-damper node toward (target-x, target-y) with strict velocity/position clamp.
+  (def step-spring-node ((node SpringNode) (target-x i64) (target-y i64)
+                         (p SpringParams) (imp-x i64) (imp-y i64)) -> SpringNode
+    (let* ((dt (clamp-i64 (springparams-dt-ms p) 1 100))
+           (k (clamp-i64 (springparams-stiffness-pm p) 1 10000))
+           (c (clamp-i64 (springparams-damping-pm p) 0 10000))
+           (dx (fx- target-x (springnode-x node)))
+           (dy (fx- target-y (springnode-y node)))
+           ;; Spring force + wind/gravity - linear damping (all fixed-point mm/s^2)
+           (ax (fx+ (fx/ (fx* k dx) 10) (fx- (springparams-wind-x-mm-s2 p) (fx/ (fx* c (springnode-vx node)) 100))))
+           (ay (fx+ (fx/ (fx* k dy) 10) (fx- (springparams-gravity-mm-s2 p) (fx/ (fx* c (springnode-vy node)) 100))))
+           ;; Semi-implicit velocity step + impulse + strict energy-bound speed clamp
+           (vx1 (clamp-i64 (fx+ (fx+ (springnode-vx node) imp-x) (fx/ (fx* ax dt) 1000)) -12000 12000))
+           (vy1 (clamp-i64 (fx+ (fx+ (springnode-vy node) imp-y) (fx/ (fx* ay dt) 1000)) -12000 12000))
+           (x1 (clamp-i64 (fx+ (springnode-x node) (fx/ (fx* vx1 dt) 1000)) -50000 50000))
+           (y1 (clamp-i64 (fx+ (springnode-y node) (fx/ (fx* vy1 dt) 1000)) -50000 50000)))
+      (make-springnode x1 y1 vx1 vy1)))
+
+  ;; Advances linked chain of spring nodes sequentially from root anchor.
+  (def- chain-step-loop ((nodes (pvec SpringNode)) (idx i64) (n i64)
+                         (px i64) (py i64) (p SpringParams) (ix i64) (iy i64)
+                         (acc (pvec SpringNode))) -> (pvec SpringNode)
+    (if (fx>= idx n)
+      acc
+      (let* ((rest (springparams-rest-len-mm p))
+             (cur (pvec-ref nodes idx))
+             (nxt (step-spring-node cur px (fx- py rest) p ix iy)))
+        (chain-step-loop nodes (fx+ idx 1) n (springnode-x nxt) (springnode-y nxt)
+                         p ix iy (pvec-push acc nxt)))))
+
+  ;; Advances entire spring-damper chain by one fixed step.
+  (def step-spring-chain ((nodes (pvec SpringNode)) (root-x i64) (root-y i64)
+                          (p SpringParams) (imp-x i64) (imp-y i64)) -> (pvec SpringNode)
+    (chain-step-loop nodes 0 (pvec-len nodes) root-x root-y p imp-x imp-y (pvec-empty)))
+
+  ;; Deterministic 32-bit FNV-1a hash (unsigned 0..4294967295 in i64).
+  (def- fnv-loop ((s str) (idx i64) (n i64) (h i64)) -> i64
+    (if (fx>= idx n)
+      h
+      (let ((h1 (fxand (fx* (fxxor h (byte s idx)) 16777619) 4294967295)))
+        (fnv-loop s (fx+ idx 1) n h1))))
+
+  ;; Computes 32-bit FNV-1a checksum of string s.
+  (def fnv1a-32 ((s str)) -> i64
+    (fnv-loop s 0 (len s) 2166136261))
+
+  ;; Encodes keyframes as compact pipe-delimited string.
+  (def- encode-kfs-loop ((kfs (pvec Keyframe)) (idx i64) (n i64) (acc str)) -> str
+    (if (fx>= idx n)
+      acc
+      (let* ((kf (pvec-ref kfs idx))
+             (seg (cat (number-to-string (keyframe-t-ms kf)) ","
+                       (number-to-string (keyframe-curve-id kf)) ","
+                       (number-to-string (keyframe-anchor-x kf)) ","
+                       (number-to-string (keyframe-anchor-y kf)) ","
+                       (number-to-string (keyframe-impulse-x kf)) ","
+                       (number-to-string (keyframe-impulse-y kf))))
+             (next-acc (if (fx= idx 0) seg (cat acc ";" seg))))
+        (encode-kfs-loop kfs (fx+ idx 1) n next-acc))))
+
+  ;; Compiles choreography + spring chain into a canonical <= 1,024 B policy envelope with FNV-1a checksum.
+  (def encode-policy-envelope ((kfs (pvec Keyframe)) (node-count i64) (frame-count i64)
+                               (p SpringParams)) -> str
+    (if (or (not (keyframes-valid? kfs))
+            (not (params-valid? p))
+            (fx< node-count 1)
+            (fx> node-count 32)
+            (fx< frame-count 1)
+            (fx> frame-count 600))
+      ""
+      (let* ((body (cat "SP1|"
+                        (number-to-string node-count) ","
+                        (number-to-string frame-count) ","
+                        (number-to-string (springparams-stiffness-pm p)) ","
+                        (number-to-string (springparams-damping-pm p)) ","
+                        (number-to-string (springparams-rest-len-mm p)) ","
+                        (number-to-string (springparams-gravity-mm-s2 p)) ","
+                        (number-to-string (springparams-wind-x-mm-s2 p)) ","
+                        (number-to-string (springparams-dt-ms p)) "|"
+                        (encode-kfs-loop kfs 0 (pvec-len kfs) "")))
+             (env (cat body "|" (number-to-string (fnv1a-32 body)))))
+        (if (fx<= (len env) 1024) env ""))))
+
+  ;; Scans backwards for last '|' delimiter index, or -1 if absent.
+  (def- last-pipe-idx ((s str) (idx i64)) -> i64
+    (cond
+      ((fx< idx 0) -1)
+      ((fx= (byte s idx) 124) idx)
+      (t (last-pipe-idx s (fx- idx 1)))))
+
+  ;; Verifies canonical SP1 policy envelope (<= 1,024 B, magic header, exact FNV-1a checksum).
+  (def verify-policy-envelope? ((env str)) -> bool
+    (let ((n (len env)))
+      (cond
+        ((fx< n 8) nil)
+        ((fx> n 1024) nil)
+        ((not (equal (sub env 0 4) "SP1|")) nil)
+        (t
+         (let ((sep (last-pipe-idx env (fx- n 1))))
+           (if (fx<= sep 4)
+             nil
+             (let ((body (sub env 0 sep))
+                   (tag (sub env (fx+ sep 1) n)))
+               (equal tag (number-to-string (fnv1a-32 body))))))))))
+
+  ;; Builds initial rest-hanging spring chain of n nodes beneath (rx, ry).
+  (def- init-chain-loop ((idx i64) (n i64) (rx i64) (ry i64) (rest i64)
+                         (acc (pvec SpringNode))) -> (pvec SpringNode)
+    (if (fx>= idx n)
+      acc
+      (let ((ny (fx- ry (fx* (fx+ idx 1) rest))))
+        (init-chain-loop (fx+ idx 1) n rx ry rest
+                         (pvec-push acc (make-springnode rx ny 0 0))))))
+
+  ;; Max L-inf speed across chain nodes.
+  (def- chain-max-speed ((nodes (pvec SpringNode)) (idx i64) (n i64) (mx i64)) -> i64
+    (if (fx>= idx n)
+      mx
+      (let* ((nd (pvec-ref nodes idx))
+             (sp (let ((ax (i-abs (springnode-vx nd)))
+                       (ay (i-abs (springnode-vy nd))))
+                   (if (fx>= ax ay) ax ay))))
+        (chain-max-speed nodes (fx+ idx 1) n (if (fx> sp mx) sp mx)))))
+
+  ;; Simulates frame-count fixed steps and tracks peak velocity & final tip position.
+  (def- sim-frames-loop ((f i64) (frame-count i64) (kfs (pvec Keyframe))
+                         (nodes (pvec SpringNode)) (p SpringParams) (max-sp i64)
+                         (env-len i64) (chk i64)) -> PolicyReport
+    (if (fx>= f frame-count)
+      (let ((tip (pvec-ref nodes (fx- (pvec-len nodes) 1))))
+        (make-policyreport t env-len chk frame-count max-sp (fx<= max-sp 12000)
+                           (springnode-x tip) (springnode-y tip)))
+      (let* ((dt (springparams-dt-ms p))
+             (t-ms (fx* f dt))
+             (rx (eval-choreo-x kfs t-ms))
+             (ry (eval-choreo-y kfs t-ms))
+             (imp (eval-impulse-at kfs t-ms dt))
+             (next-nodes (step-spring-chain nodes rx ry p (car imp) (cdr imp)))
+             (sp (chain-max-speed next-nodes 0 (pvec-len next-nodes) max-sp)))
+        (sim-frames-loop (fx+ f 1) frame-count kfs next-nodes p sp env-len chk))))
+
+  ;; End-to-end deterministic policy compiler + spring-damper chain simulator.
+  (def run-spring-policy ((kfs (pvec Keyframe)) (node-count i64) (frame-count i64)
+                          (p SpringParams)) -> PolicyReport
+    (let ((env (encode-policy-envelope kfs node-count frame-count p)))
+      (if (fx= (len env) 0)
+        (make-policyreport nil 0 0 0 0 nil 0 0)
+        (let* ((rx0 (eval-choreo-x kfs 0))
+               (ry0 (eval-choreo-y kfs 0))
+               (nodes0 (init-chain-loop 0 node-count rx0 ry0 (springparams-rest-len-mm p) (pvec-empty)))
+               (chk (fnv1a-32 env)))
+          (sim-frames-loop 0 frame-count kfs nodes0 p 0 (len env) chk))))))

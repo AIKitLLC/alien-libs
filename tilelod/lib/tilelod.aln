@@ -1,0 +1,305 @@
+;;; alien/lib/tilelod/tilelod.aln -- Pure-Alien (--caps none) 2-Tier Draft/Final Tile-LOD Scheduler
+;;; Zero external imports, zero FFI, 100% integer/microsecond deterministic.
+;;; Enforces hard DoS caps:
+;;;   width/height in [1..4096], tile_size in [8..256], max_dirty_rects <= 128, budget_us > 0.
+
+(module tilelod
+  (export DirtyRect
+          TileJob
+          FramePlan
+          max-viewport-dim
+          min-tile-size
+          max-tile-size
+          max-dirty-rects
+          target-frame-budget-us
+          make-dirty-rect
+          validate-schedule-params
+          tile-grid-cols
+          tile-grid-rows
+          rect-intersects-tile?
+          tile-in-dirty-list?
+          manhattan-dist
+          score-tile-priority
+          select-lod-tier
+          compute-tile-budget
+          plan-tile-frame
+          pack-frame-summary
+          unpack-summary-tier
+          unpack-summary-budget
+          unpack-summary-dirty
+          unpack-summary-top-prio
+          plan-dirty-bytes-packed)
+
+  ;; -------------------- Types --------------------
+  ;; DirtyRect: (x, y, w, h)
+  (type DirtyRect (tuple i64 i64 i64 i64))
+  ;; TileJob: (tx, ty, px, py, priority, tier)
+  (type TileJob (tuple i64 i64 i64 i64 i64 i64))
+  ;; FramePlan: (status, cols, rows, tier, tiles-budgeted, dirty-tiles-count, jobs)
+  (type FramePlan (tuple i64 i64 i64 i64 i64 i64 (list TileJob)))
+
+  ;; -------------------- Hard DoS & Budget Constants --------------------
+  (def max-viewport-dim () -> i64 4096)
+  (def min-tile-size () -> i64 8)
+  (def max-tile-size () -> i64 256)
+  (def max-dirty-rects () -> i64 128)
+  (def target-frame-budget-us () -> i64 16667)
+
+  (def make-dirty-rect ((x i64) (y i64) (w i64) (h i64)) -> DirtyRect
+    (vec x y w h))
+
+  ;; -------------------- Validation (Structured Error Codes) --------------------
+  ;; Error codes:
+  ;;   0 = OK
+  ;;  -1 = invalid viewport width/height (must be 1..4096)
+  ;;  -2 = invalid tile-size (must be 8..256)
+  ;;  -3 = invalid dirty-count (must be 0..128)
+  ;;  -4 = invalid budget-us (must be > 0)
+  ;;  -5 = invalid per-tile cost estimate (must be > 0)
+  (def validate-schedule-params ((w i64) (h i64) (tile-size i64) (dirty-count i64) (budget-us i64)) -> i64
+    (cond
+      ((or (fx< w 1) (fx> w 4096) (fx< h 1) (fx> h 4096)) -1)
+      ((or (fx< tile-size 8) (fx> tile-size 256)) -2)
+      ((or (fx< dirty-count 0) (fx> dirty-count 128)) -3)
+      ((fx<= budget-us 0) -4)
+      (t 0)))
+
+  (def tile-grid-cols ((w i64) (tile-size i64)) -> i64
+    (if (or (fx< w 1) (fx< tile-size 1))
+      0
+      (fx/ (fx+ w (fx- tile-size 1)) tile-size)))
+
+  (def tile-grid-rows ((h i64) (tile-size i64)) -> i64
+    (if (or (fx< h 1) (fx< tile-size 1))
+      0
+      (fx/ (fx+ h (fx- tile-size 1)) tile-size)))
+
+  ;; -------------------- Geometry & Priority Scoring --------------------
+  (def rect-intersects-tile? ((rx i64) (ry i64) (rw i64) (rh i64) (tx0 i64) (ty0 i64) (tx1 i64) (ty1 i64)) -> bool
+    (and (fx> rw 0)
+         (fx> rh 0)
+         (fx< rx tx1)
+         (fx> (fx+ rx rw) tx0)
+         (fx< ry ty1)
+         (fx> (fx+ ry rh) ty0)))
+
+  (def tile-in-dirty-list? ((tx0 i64) (ty0 i64) (tx1 i64) (ty1 i64) (dirty (list DirtyRect))) -> bool
+    (if (null dirty)
+      nil
+      (let ((r (car dirty)))
+        (if (rect-intersects-tile? (at r 0) (at r 1) (at r 2) (at r 3) tx0 ty0 tx1 ty1)
+          t
+          (tile-in-dirty-list? tx0 ty0 tx1 ty1 (cdr dirty))))))
+
+  (def- iabs ((v i64)) -> i64
+    (if (fx< v 0) (fx- 0 v) v))
+
+  (def manhattan-dist ((ax i64) (ay i64) (bx i64) (by i64)) -> i64
+    (fx+ (iabs (fx- ax bx)) (iabs (fx- ay by))))
+
+  (def score-tile-priority ((tx i64) (ty i64) (hot-tx i64) (hot-ty i64) (is-dirty bool) (is-interacting bool)) -> i64
+    (let* ((dist (manhattan-dist tx ty hot-tx hot-ty))
+           (dirty-pts (if is-dirty 1000 0))
+           (hot-pts (if (fx<= dist 2) (fx- 500 (fx* dist 100)) 0))
+           (prox-raw (fx- 200 (fx* dist 5)))
+           (prox-pts (if (fx> prox-raw 0) prox-raw 0))
+           (act-pts (if (and is-interacting (or is-dirty (fx<= dist 1))) 200 0)))
+      (fx+ (fx+ dirty-pts hot-pts) (fx+ prox-pts act-pts))))
+
+  ;; -------------------- 2-Tier Draft / Final Selection & Budgeting --------------------
+  ;; tier = 0 -> Interactive Draft (WebGL2/Canvas2D fast-path, <16.67ms)
+  ;; tier = 1 -> Progressive Final refinement (idle & within frame budget)
+  (def select-lod-tier ((is-interacting bool) (dirty-tiles i64) (total-tiles i64)
+                        (budget-us i64) (draft-tile-us i64) (final-tile-us i64)) -> i64
+    (let ((work-tiles (if (fx> dirty-tiles 0) dirty-tiles total-tiles)))
+      (cond
+        (is-interacting 0)
+        ((or (fx<= budget-us 0) (fx<= draft-tile-us 0) (fx<= final-tile-us 0)) 0)
+        ((fx< budget-us 8000) 0)
+        ((fx> (fx* work-tiles final-tile-us) budget-us) 0)
+        (t 1))))
+
+  (def compute-tile-budget ((budget-us i64) (tier i64) (draft-tile-us i64) (final-tile-us i64) (total-tiles i64)) -> i64
+    (let ((cost (if (fx= tier 1) final-tile-us draft-tile-us)))
+      (if (or (fx<= budget-us 0) (fx<= cost 0) (fx<= total-tiles 0))
+        0
+        (let* ((raw (fx/ budget-us cost))
+               (clamped-lo (if (fx< raw 1) 1 raw)))
+          (if (fx> clamped-lo total-tiles) total-tiles clamped-lo)))))
+
+  ;; -------------------- O(cols * rows) Clean Tile Frame Planner --------------------
+  (def- count-dirty-tiles-row ((tx i64) (cols i64) (ty i64) (ts i64) (dirty (list DirtyRect)) (acc i64)) -> i64
+    (if (fx>= tx cols)
+      acc
+      (let* ((px0 (fx* tx ts))
+             (py0 (fx* ty ts))
+             (hit (tile-in-dirty-list? px0 py0 (fx+ px0 ts) (fx+ py0 ts) dirty)))
+        (count-dirty-tiles-row (fx+ tx 1) cols ty ts dirty (if hit (fx+ acc 1) acc)))))
+
+  (def- count-dirty-tiles-grid ((ty i64) (rows i64) (cols i64) (ts i64) (dirty (list DirtyRect)) (acc i64)) -> i64
+    (if (fx>= ty rows)
+      acc
+      (count-dirty-tiles-grid (fx+ ty 1) rows cols ts dirty
+        (count-dirty-tiles-row 0 cols ty ts dirty acc))))
+
+  (def- rev-jobs ((xs (list TileJob)) (acc (list TileJob))) -> (list TileJob)
+    (if (null xs) acc (rev-jobs (cdr xs) (cons (car xs) acc))))
+
+  (def- collect-jobs-row ((tx i64) (cols i64) (ty i64) (ts i64) (dirty (list DirtyRect))
+                          (hot-tx i64) (hot-ty i64) (is-interacting bool) (tier i64)
+                          (want-dirty bool) (rem i64) (acc (list TileJob))) -> (tuple i64 (list TileJob))
+    (if (or (fx>= tx cols) (fx<= rem 0))
+      (vec rem acc)
+      (let* ((px0 (fx* tx ts))
+             (py0 (fx* ty ts))
+             (is-dirty (tile-in-dirty-list? px0 py0 (fx+ px0 ts) (fx+ py0 ts) dirty)))
+        (if (equal is-dirty want-dirty)
+          (let* ((prio (score-tile-priority tx ty hot-tx hot-ty is-dirty is-interacting))
+                 (job (vec tx ty px0 py0 prio tier)))
+            (collect-jobs-row (fx+ tx 1) cols ty ts dirty hot-tx hot-ty is-interacting tier want-dirty (fx- rem 1) (cons job acc)))
+          (collect-jobs-row (fx+ tx 1) cols ty ts dirty hot-tx hot-ty is-interacting tier want-dirty rem acc)))))
+
+  (def- collect-jobs-grid ((ty i64) (rows i64) (cols i64) (ts i64) (dirty (list DirtyRect))
+                           (hot-tx i64) (hot-ty i64) (is-interacting bool) (tier i64)
+                           (want-dirty bool) (rem i64) (acc (list TileJob))) -> (tuple i64 (list TileJob))
+    (if (or (fx>= ty rows) (fx<= rem 0))
+      (vec rem acc)
+      (let ((r (collect-jobs-row 0 cols ty ts dirty hot-tx hot-ty is-interacting tier want-dirty rem acc)))
+        (collect-jobs-grid (fx+ ty 1) rows cols ts dirty hot-tx hot-ty is-interacting tier want-dirty (at r 0) (at r 1)))))
+
+  (def plan-tile-frame ((w i64) (h i64) (tile-size i64) (dirty (list DirtyRect))
+                        (hot-px i64) (hot-py i64) (is-interacting bool)
+                        (budget-us i64) (draft-tile-us i64) (final-tile-us i64)) -> FramePlan
+    (let* ((dcount (len dirty))
+           (vrc (validate-schedule-params w h tile-size dcount budget-us)))
+      (cond
+        ((not (fx= vrc 0)) (vec vrc 0 0 0 0 0 nil))
+        ((or (fx<= draft-tile-us 0) (fx<= final-tile-us 0)) (vec -5 0 0 0 0 0 nil))
+        (t
+         (let* ((cols (tile-grid-cols w tile-size))
+                (rows (tile-grid-rows h tile-size))
+                (total (fx* cols rows))
+                (dirty-tiles (if (null dirty) 0 (count-dirty-tiles-grid 0 rows cols tile-size dirty 0)))
+                (tier (select-lod-tier is-interacting dirty-tiles total budget-us draft-tile-us final-tile-us))
+                (tbudget (compute-tile-budget budget-us tier draft-tile-us final-tile-us total))
+                (hot-tx (if (fx>= hot-px 0) (fx/ hot-px tile-size) (fx/ cols 2)))
+                (hot-ty (if (fx>= hot-py 0) (fx/ hot-py tile-size) (fx/ rows 2)))
+                (jobs-res (collect-jobs-grid 0 rows cols tile-size dirty hot-tx hot-ty is-interacting tier (fx> dirty-tiles 0) tbudget nil)))
+           (vec 0 cols rows tier tbudget dirty-tiles (rev-jobs (at jobs-res 1) nil)))))))
+
+  ;; -------------------- Zero-Allocation Packed WASM Fast-Path --------------------
+  ;; Packs (tier:1b, tiles-budgeted:10b, dirty-tiles:10b, top-prio-div2:10b) into non-negative i32.
+  (def pack-frame-summary ((tier i64) (budget i64) (dirty-tiles i64) (top-prio i64)) -> i64
+    (let* ((tb
+             (cond
+               ((fx> budget 1023) 1023)
+               ((fx< budget 0) 0)
+               (t budget)))
+           (dt
+             (cond
+               ((fx> dirty-tiles 1023) 1023)
+               ((fx< dirty-tiles 0) 0)
+               (t dirty-tiles)))
+           (pr (fxshr (if (fx< top-prio 0) 0 top-prio) 1))
+           (pc (if (fx> pr 1023) 1023 pr)))
+      (fxor (fxand tier 1)
+            (fxor (fxshl tb 1)
+                  (fxor (fxshl dt 11)
+                        (fxshl pc 21))))))
+
+  (def unpack-summary-tier ((packed i64)) -> i64 (fxand packed 1))
+  (def unpack-summary-budget ((packed i64)) -> i64 (fxand (fxshr packed 1) 1023))
+  (def unpack-summary-dirty ((packed i64)) -> i64 (fxand (fxshr packed 11) 1023))
+  (def unpack-summary-top-prio ((packed i64)) -> i64 (fxshl (fxand (fxshr packed 21) 1023) 1))
+
+  (def- u8-at ((s str) (i i64)) -> i64 (fxand (byte s i) 255))
+
+  (def- i32-le-at ((s str) (off i64)) -> i64
+    (let ((u (fxor (u8-at s off)
+                   (fxor (fxshl (u8-at s (fx+ off 1)) 8)
+                         (fxor (fxshl (u8-at s (fx+ off 2)) 16)
+                               (fxshl (u8-at s (fx+ off 3)) 24))))))
+      (if (fx>= u 2147483648) (fx- u 4294967296) u)))
+
+  (def- bytes-rect-hits? ((buf str) (idx i64) (dcount i64) (tx0 i64) (ty0 i64) (tx1 i64) (ty1 i64)) -> bool
+    (if (fx>= idx dcount)
+      nil
+      (let* ((off (fx* idx 16))
+             (rx (i32-le-at buf off))
+             (ry (i32-le-at buf (fx+ off 4)))
+             (rw (i32-le-at buf (fx+ off 8)))
+             (rh (i32-le-at buf (fx+ off 12))))
+        (if (rect-intersects-tile? rx ry rw rh tx0 ty0 tx1 ty1)
+          t
+          (bytes-rect-hits? buf (fx+ idx 1) dcount tx0 ty0 tx1 ty1)))))
+
+  (def- scan-rect-row ((tx i64) (tx1 i64) (ty i64) (ts i64) (buf str) (prev-count i64)
+                       (hot-tx i64) (hot-ty i64) (is-interacting bool) (packed i64)) -> i64
+    (if (fx> tx tx1)
+      packed
+      (let* ((px0 (fx* tx ts))
+             (py0 (fx* ty ts))
+             (seen (if (fx> prev-count 0)
+                     (bytes-rect-hits? buf 0 prev-count px0 py0 (fx+ px0 ts) (fx+ py0 ts))
+                     nil)))
+        (if seen
+          (scan-rect-row (fx+ tx 1) tx1 ty ts buf prev-count hot-tx hot-ty is-interacting packed)
+          (let* ((dt (fx+ (fxand packed 65535) 1))
+                 (bp (fxshr packed 16))
+                 (pr (score-tile-priority tx ty hot-tx hot-ty t is-interacting))
+                 (nbp (if (fx> pr bp) pr bp)))
+            (scan-rect-row (fx+ tx 1) tx1 ty ts buf prev-count hot-tx hot-ty is-interacting
+              (fxor (fxshl nbp 16) (fxand dt 65535))))))))
+
+  (def- scan-rect-rows ((ty i64) (ty1 i64) (tx0 i64) (tx1 i64) (ts i64) (buf str) (prev-count i64)
+                        (hot-tx i64) (hot-ty i64) (is-interacting bool) (packed i64)) -> i64
+    (if (fx> ty ty1)
+      packed
+      (scan-rect-rows (fx+ ty 1) ty1 tx0 tx1 ts buf prev-count hot-tx hot-ty is-interacting
+        (scan-rect-row tx0 tx1 ty ts buf prev-count hot-tx hot-ty is-interacting packed))))
+
+  (def- scan-rects-loop ((idx i64) (dcount i64) (cols i64) (rows i64) (ts i64) (buf str)
+                         (hot-tx i64) (hot-ty i64) (is-interacting bool) (packed i64)) -> i64
+    (if (fx>= idx dcount)
+      packed
+      (let* ((off (fx* idx 16))
+             (rx (i32-le-at buf off))
+             (ry (i32-le-at buf (fx+ off 4)))
+             (rw (i32-le-at buf (fx+ off 8)))
+             (rh (i32-le-at buf (fx+ off 12)))
+             (rx1 (fx+ rx rw))
+             (ry1 (fx+ ry rh)))
+        (if (or (fx<= rw 0) (fx<= rh 0) (fx<= rx1 0) (fx<= ry1 0))
+          (scan-rects-loop (fx+ idx 1) dcount cols rows ts buf hot-tx hot-ty is-interacting packed)
+          (let* ((tx0 (if (fx> rx 0) (fx/ rx ts) 0))
+                 (ty0 (if (fx> ry 0) (fx/ ry ts) 0))
+                 (tx1-raw (fx/ (fx- rx1 1) ts))
+                 (ty1-raw (fx/ (fx- ry1 1) ts))
+                 (tx1 (if (fx>= tx1-raw cols) (fx- cols 1) tx1-raw))
+                 (ty1 (if (fx>= ty1-raw rows) (fx- rows 1) ty1-raw))
+                 (npacked (scan-rect-rows ty0 ty1 tx0 tx1 ts buf idx hot-tx hot-ty is-interacting packed)))
+            (scan-rects-loop (fx+ idx 1) dcount cols rows ts buf hot-tx hot-ty is-interacting npacked))))))
+
+  ;; Zero-allocation frame planner over packed dirty rects (16 bytes/rect: x,y,w,h as i32 LE).
+  (def plan-dirty-bytes-packed ((w i64) (h i64) (tile-size i64) (dirty-buf str) (dcount i64)
+                                (hot-px i64) (hot-py i64) (is-interacting bool)
+                                (budget-us i64) (draft-tile-us i64) (final-tile-us i64)) -> i64
+    (let ((vrc (validate-schedule-params w h tile-size dcount budget-us)))
+      (cond
+        ((not (fx= vrc 0)) vrc)
+        ((or (fx<= draft-tile-us 0) (fx<= final-tile-us 0)) -5)
+        ((fx< (len dirty-buf) (fx* dcount 16)) -3)
+        (t
+         (let* ((cols (tile-grid-cols w tile-size))
+                (rows (tile-grid-rows h tile-size))
+                (total (fx* cols rows))
+                (hot-tx (if (fx>= hot-px 0) (fx/ hot-px tile-size) (fx/ cols 2)))
+                (hot-ty (if (fx>= hot-py 0) (fx/ hot-py tile-size) (fx/ rows 2)))
+                (scanned (if (fx> dcount 0)
+                           (scan-rects-loop 0 dcount cols rows tile-size dirty-buf hot-tx hot-ty is-interacting 0)
+                           (fxshl (score-tile-priority hot-tx hot-ty hot-tx hot-ty nil is-interacting) 16)))
+                (dirty-tiles (fxand scanned 65535))
+                (top-prio (fxshr scanned 16))
+                (tier (select-lod-tier is-interacting dirty-tiles total budget-us draft-tile-us final-tile-us))
+                (tbudget (compute-tile-budget budget-us tier draft-tile-us final-tile-us total)))
+           (pack-frame-summary tier tbudget dirty-tiles top-prio)))))))

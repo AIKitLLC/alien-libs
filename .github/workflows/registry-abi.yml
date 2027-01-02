@@ -1,0 +1,39 @@
+name: Registry & ADE DX Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  registry-and-ade:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Alien v0.1.1 (SHA-256 verified per registry/alien_abi.json)
+        run: |
+          set -eu
+          ASSET="$(node -e 'console.log(JSON.parse(require("fs").readFileSync("registry/alien_abi.json","utf8")).ciPin.asset)')"
+          EXPECTED="$(node -e 'console.log(JSON.parse(require("fs").readFileSync("registry/alien_abi.json","utf8")).ciPin.sha256)')"
+          URL="$(node -e 'console.log(JSON.parse(require("fs").readFileSync("registry/alien_abi.json","utf8")).ciPin.releaseUrl)')"
+          WORK="$(mktemp -d)"
+          curl -fsSL -o "$WORK/$ASSET" "$URL"
+          printf '%s  %s\n' "$EXPECTED" "$WORK/$ASSET" | sha256sum -c -
+          tar -xzf "$WORK/$ASSET" -C "$WORK"
+          rm -rf "$HOME/.alien"
+          cp -a "$WORK/alien" "$HOME/.alien"
+          "$HOME/.alien/bin/alien" --version
+
+      - name: Verify Pure-Alien Registry & ABI Compatibility (zero Python)
+        run: node registry/verify_registry.mjs
+
+      - name: Run Cross-ADE MCP & Skills Smoke Test
+        run: node ade/smoke-test.mjs

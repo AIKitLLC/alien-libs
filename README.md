@@ -8,13 +8,19 @@ own.
 | [`coreprinciples/`](coreprinciples/) | `alien-coreprinciples` | Core Principles v1.0 (`#8033`) SKY/WHY gate, `I*C/E` math, and `studio://principles/core` MCP envelope |
 | [`cropdiff/`](cropdiff/) | `alien-cropdiff` | Deterministic 5-crop diagnostic refiner & region-preserving visual diff kernel |
 | [`flowmatch/`](flowmatch/) | `alien-flowmatch` | Flow-matching schedule for few-step image models |
+| [`hybridbridge/`](hybridbridge/) | `alien-hybridbridge` | Fail-closed external-asset SHA-256, MIME-magic, SSRF & leak verifier |
 | [`isodiorama/`](isodiorama/) | `alien-isodiorama` | Isometric 3D dollhouse camera, 2-wall cutaway culling, 3-mood lighting, and ray-AABB picking |
 | [`membudget/`](membudget/) | `alien-membudget` | Will a model fit in memory, and how fast can it run at best |
 | [`pitcore/`](pitcore/) | `alien-pitcore` | PITest-style S-expression mutation testing engine core |
 | [`pose14/`](pose14/) | `alien-pose14` | Physics-constrained 14-bone procedural pose & analytic 2-bone IK solver |
 | [`redact/`](redact/) | `alien-redact` | Masks credentials and personal data in free text |
+| [`regcheck/`](regcheck/) | `alien-regcheck` | Deterministic Pure-Alien leaf registry & compiler ABI compatibility validator |
 | [`rope/`](rope/) | `alien-rope` | Rotary position tables for text and pictures |
 | [`safetensors/`](safetensors/) | `alien-safetensors` | SafeTensors index reader, float decoder and writer |
+| [`springpolicy/`](springpolicy/) | `alien-springpolicy` | Tiny byte-budget 16-keyframe choreography & damped spring-damper physics compiler |
+| [`statemachine/`](statemachine/) | `alien-statemachine` | Rive-inspired deterministic reactive state machine & tiny byte-budget policy evaluator |
+| [`temporalflicker/`](temporalflicker/) | `alien-temporalflicker` | 16-frame luma flicker, block-motion optical-flow jitter & multi-viewport stability gate |
+| [`tilelod/`](tilelod/) | `alien-tilelod` | Deterministic 2-tier Draft/Final Tile-LOD viewport frame scheduler |
 | [`tokenizer/`](tokenizer/) | `alien-tokenizer` | Hugging Face `tokenizer.json` reader and BPE codec |
 | [`weightedaxes/`](weightedaxes/) | `alien-weightedaxes` | Deterministic 30-axis (5×6) multi-level weighted benchmark & ICE priority scorer |
 

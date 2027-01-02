@@ -1,0 +1,144 @@
+;;; Randomized oracle test for goap: compares gp-plan with an exhaustive search.
+;;;
+;;; For each of 2000 seeded random problems (5 facts, 4..8 actions, max-depth 1..5) the brute force
+;;; enumerates every action sequence up to max-depth and takes the cheapest that reaches the goal.
+;;; gp-plan must then:
+;;;   - find a plan exactly when one exists within max-depth (or stop on its expansion budget),
+;;;   - return a plan that replays: every action applicable, length <= max-depth, goal reached,
+;;;     summed cost equal to total-cost,
+;;;   - match the optimal cost.
+;;; With a best-g table keyed by state alone (before the depth fix) case 1552 (max-depth 4) disagrees.
+
+(import goap :as gp)
+
+(def- INF () -> f64 1e300)
+
+(def- lcg ((s i64)) -> i64
+  (fxand (fx+ (fx* s 1103515245) 12345) 2147483647))
+
+(def- status-tag ((st gp/PlanStatus)) -> i64
+  (match st
+    ((gp/PlanFound) 1)
+    ((gp/PlanAlreadySatisfied) 2)
+    ((gp/PlanNotFound) 3)
+    ((gp/PlanBudgetExceeded) 4)))
+
+(def- pick-cost ((r i64)) -> f64
+  (let ((k (fxmod r 5)))
+    (cond
+      ((fx= k 0) 0.5)
+      ((fx= k 1) 1.0)
+      ((fx= k 2) 2.0)
+      ((fx= k 3) 5.0)
+      (t 10.0))))
+
+;; Builds n random actions with ids 1..n over facts 0..4 from seed.
+(def- build-actions ((i i64) (n i64) (seed i64) (out (vec gp/GoapAction))) -> (vec gp/GoapAction)
+  (if (fx>= i n)
+    out
+    (let* ((s1 (lcg seed))
+           (s2 (lcg s1))
+           (s3 (lcg s2))
+           (s4 (lcg s3))
+           (s5 (lcg s4))
+           (pre-mask (fxand (fxshr s1 8) 31))
+           (pre-val (fxand (fxand (fxshr s2 8) 31) pre-mask))
+           (add (fxand (fxshr s3 8) 31))
+           (del (fxand (fxand (fxshr s4 8) 31) (fxxor add 31)))
+           (act (gp/gp-make-action (fx+ i 1) (u64 pre-mask) (u64 pre-val) (u64 add) (u64 del)
+                                   (pick-cost (fxshr s5 8)))))
+      (build-actions (fx+ i 1) n s5 (vec-set out i act)))))
+
+(def- min-f64 ((a f64) (b f64)) -> f64
+  (if (f64< a b) a b))
+
+;; Cheapest cost to reach the goal from state in at most left steps (INF if none).
+(def- brute ((acts (vec gp/GoapAction)) (n i64) (state int) (left i64) (goal gp/GoapGoal)) -> f64
+  (cond
+    ((gp/gp-goal-satisfied? state goal) 0.0)
+    ((fx= left 0) (INF))
+    (t (brute-actions acts 0 n state left goal (INF)))))
+
+(def- brute-actions ((acts (vec gp/GoapAction)) (i i64) (n i64) (state int) (left i64)
+                     (goal gp/GoapGoal) (best f64)) -> f64
+  (if (fx>= i n)
+    best
+    (let ((act (at acts i)))
+      (if (gp/gp-action-applicable? state act)
+        (let* ((rest (brute acts n (gp/gp-apply-action state act) (fx- left 1) goal))
+               (c (if (f64< rest (INF)) (f64+ rest (gp/GoapAction-cost act)) (INF))))
+          (brute-actions acts (fx+ i 1) n state left goal (min-f64 best c)))
+        (brute-actions acts (fx+ i 1) n state left goal best)))))
+
+(def- find-action ((acts (vec gp/GoapAction)) (i i64) (n i64) (aid i64)) -> i64
+  (cond
+    ((fx>= i n) -1)
+    ((fx= (gp/GoapAction-action-id (at acts i)) aid) i)
+    (t (find-action acts (fx+ i 1) n aid))))
+
+;; Replays a plan. Returns its cost, or -1.0 if a step is unknown or not applicable.
+(def- replay ((acts (vec gp/GoapAction)) (n i64) (plan &i64-vec) (k i64) (m i64)
+              (state int) (goal gp/GoapGoal) (cost f64)) -> f64
+  (if (fx>= k m)
+    (if (gp/gp-goal-satisfied? state goal) cost -1.0)
+    (let ((ix (find-action acts 0 n (i64-vec-ref plan k))))
+      (if (fx< ix 0)
+        -1.0
+        (let ((act (at acts ix)))
+          (if (gp/gp-action-applicable? state act)
+            (replay acts n plan (fx+ k 1) m (gp/gp-apply-action state act) goal
+                    (f64+ cost (gp/GoapAction-cost act)))
+            -1.0))))))
+
+(def- close? ((a f64) (b f64)) -> bool
+  (let ((d (f64- a b)))
+    (f64< (if (f64< d 0.0) (f64- 0.0 d) d) 1e-9)))
+
+;; Checks one problem. Returns 0 = agree, 1 = budget hit (not judged), 2 = disagree.
+(def- check-case ((acts (vec gp/GoapAction)) (goal gp/GoapGoal) (depth i64)) -> i64
+  (let* ((n (len acts))
+         (best (brute acts n (u64 0) depth goal))
+         (res (gp/gp-plan (u64 0) goal acts (gp/gp-make-config depth 512)))
+         (tag (status-tag (gp/PlanResult-status res)))
+         (plan (gp/PlanResult-actions res))
+         (m (i64-vec-len plan)))
+    (cond
+      ((fx= tag 4) 1)
+      ((f64= best 0.0) (if (fx= tag 2) 0 2))
+      ((not (f64< best (INF))) (if (fx= tag 3) 0 2))
+      ((not (fx= tag 1)) 2)
+      ((fx> m depth) 2)
+      (t
+       (let ((c (replay acts n plan 0 m (u64 0) goal 0.0)))
+         (if (and (close? c (gp/PlanResult-total-cost res)) (close? c best)) 0 2))))))
+
+;; Counters are packed as agree + budget * 10^4 + bad * 10^8.
+(def- run-cases ((i i64) (total i64) (seed i64) (acc i64)) -> i64 !io
+  (if (fx>= i total)
+    acc
+    (let* ((s1 (lcg (fx+ seed (fx* i 7919))))
+           (n-act (fx+ 4 (fxmod (fxshr s1 8) 5)))
+           (s2 (lcg s1))
+           (depth (fx+ 1 (fxmod (fxshr s2 8) 5)))
+           (s3 (lcg s2))
+           (gmask (fx+ 1 (fxand (fxshr s3 8) 30)))
+           (s4 (lcg s3))
+           (gval (fxand (fxshr s4 8) gmask))
+           (goal (gp/gp-make-goal (u64 gmask) (u64 gval)))
+           (a0 (gp/gp-make-action 0 (u64 0) (u64 0) (u64 0) (u64 0) 1.0))
+           (acts (build-actions 0 n-act s4 (vec-make n-act a0)))
+           (r (check-case acts goal depth))
+           (_ (if (fx= r 2) (print (cat "DISAGREE case " (str i) " depth " (str depth))) 0)))
+      (run-cases (fx+ i 1) total seed
+                 (fx+ acc (cond ((fx= r 0) 1) ((fx= r 1) 10000) (t 100000000)))))))
+
+(def xa-cli-main () -> i64 !io
+  (let* ((res (run-cases 0 2000 20270101 0))
+         (agree (fxmod res 10000))
+         (budget (fxmod (fx/ res 10000) 10000))
+         (bad (fx/ res 100000000))
+         (_ (print (cat "oracle: " (str agree) " agree, " (str budget) " budget-limited, "
+                        (str bad) " disagree (2000 cases)"))))
+    (if (and (fx= bad 0) (fx>= agree 1900))
+      (let ((_ (print "PASS goap_oracle_test"))) 0)
+      (let ((_ (print "FAIL goap_oracle_test"))) 1))))

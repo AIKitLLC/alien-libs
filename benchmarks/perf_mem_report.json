@@ -1,0 +1,1957 @@
+{
+  "schema": "alien-libs.perf-mem-report.v1",
+  "environment": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "node_version": "v26.15.1",
+    "alien_version": "alien v0.1.2",
+    "rss_tool": "/usr/bin/time -l"
+  },
+  "config": {
+    "runs": 3,
+    "gc_size": 65536,
+    "check_mode": true,
+    "limit_mb_override": null
+  },
+  "perfguard_verifier": {
+    "compile_ms": 2978.771,
+    "binary_bytes": 100888,
+    "gc64k_ok": true,
+    "gc64k_rss_mib": 1.734
+  },
+  "summary": {
+    "passed": true,
+    "packages_total": 12,
+    "packages_passed": 12,
+    "gc64k_total": 13,
+    "gc64k_passed": 13,
+    "scaling_total": 6,
+    "scaling_passed": 6,
+    "failure_count": 0
+  },
+  "packages": [
+    {
+      "package": "coreprinciples",
+      "compile_ms_total": 2800.868,
+      "binary_bytes_total": 150600,
+      "wall_min_ms": 13.284,
+      "wall_median_ms": 74.496,
+      "wall_p95_ms": 301.913,
+      "max_rss_bytes": 5537792,
+      "max_rss_mib": 5.281,
+      "peak_footprint_bytes": 5095712,
+      "peak_footprint_mib": 4.86,
+      "compat_shims": [],
+      "gc64k": {
+        "gc_size": 65536,
+        "ok": true,
+        "wall_ms_total": 139.627,
+        "max_rss_bytes": 5521408,
+        "max_rss_mib": 5.266,
+        "peak_footprint_bytes": 5079328,
+        "peak_footprint_mib": 4.844,
+        "perfguard_verdict": {
+          "passed": true,
+          "code": "ok",
+          "mem_code": "ok",
+          "latency_code": "ok",
+          "effective_mem_limit_bytes": 10485760,
+          "engine": "alien-perfguard"
+        }
+      },
+      "budget": {
+        "limit_mb": 10,
+        "max_median_ms": 250,
+        "gc64k_limit_mb": 10
+      },
+      "verdict": {
+        "passed": true,
+        "code": "ok",
+        "perfguard": {
+          "passed": true,
+          "code": "ok",
+          "mem_code": "ok",
+          "latency_code": "ok",
+          "effective_mem_limit_bytes": 10485760,
+          "engine": "alien-perfguard"
+        }
+      },
+      "tests": [
+        {
+          "test": "tests/coreprinciples_test.aln",
+          "build_ok": true,
+          "compile_ms": 2800.868,
+          "binary_bytes": 150600,
+          "compat_shim": null,
+          "exit_code": 0,
+          "timing": {
+            "cold_first_run_ms": 166.368,
+            "samples_ms": [
+              74.496,
+              301.913,
+              13.284
+            ],
+            "min_ms": 13.284,
+            "median_ms": 74.496,
+            "p95_ms": 301.913,
+            "max_ms": 301.913,
+            "median_us": 74496
+          },
+          "rss": {
+            "tool": "/usr/bin/time -l",
+            "samples_bytes": [
+              5537792,
+              5521408,
+              5521408
+            ],
+            "max_rss_bytes": 5537792,
+            "median_rss_bytes": 5521408,
+            "max_rss_mib": 5.281,
+            "peak_footprint_bytes": 5095712,
+            "peak_footprint_mib": 4.86
+          },
+          "gc64k": {
+            "ok": true,
+            "exit_code": 0,
+            "wall_ms": 139.627,
+            "max_rss_bytes": 5521408,
+            "max_rss_mib": 5.266,
+            "peak_footprint_bytes": 5079328,
+            "peak_footprint_mib": 4.844
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "package": "cropdiff",
+      "compile_ms_total": 4625.159,
+      "binary_bytes_total": 167208,
+      "wall_min_ms": 30.759,
+      "wall_median_ms": 38.952,
+      "wall_p95_ms": 157.806,
+      "max_rss_bytes": 1949696,
+      "max_rss_mib": 1.859,
+      "peak_footprint_bytes": 1474848,
+      "peak_footprint_mib": 1.407,
+      "compat_shims": [],
+      "gc64k": {
+        "gc_size": 65536,
+        "ok": true,
+        "wall_ms_total": 51.698,
+        "max_rss_bytes": 1949696,
+        "max_rss_mib": 1.859,
+        "peak_footprint_bytes": 1474848,
+        "peak_footprint_mib": 1.407,
+        "perfguard_verdict": {
+          "passed": true,
+          "code": "ok",
+          "mem_code": "ok",
+          "latency_code": "ok",
+          "effective_mem_limit_bytes": 6291456,
+          "engine": "alien-perfguard"
+        }
+      },
+      "budget": {
+        "limit_mb": 6,
+        "max_median_ms": 250,
+        "gc64k_limit_mb": 6
+      },
+      "verdict": {
+        "passed": true,
+        "code": "ok",
+        "perfguard": {
+          "passed": true,
+          "code": "ok",
+          "mem_code": "ok",
+          "latency_code": "ok",
+          "effective_mem_limit_bytes": 6291456,
+          "engine": "alien-perfguard"
+        }
+      },
+      "tests": [
+        {
+          "test": "tests/cropdiff_test.aln",
+          "build_ok": true,
+          "compile_ms": 4625.159,
+          "binary_bytes": 167208,
+          "compat_shim": null,
+          "exit_code": 0,
+          "timing": {
+            "cold_first_run_ms": 91.175,
+            "samples_ms": [
+              30.759,
+              38.952,
+              157.806
+            ],
+            "min_ms": 30.759,
+            "median_ms": 38.952,
+            "p95_ms": 157.806,
+            "max_ms": 157.806,
+            "median_us": 38952
+          },
+          "rss": {
+            "tool": "/usr/bin/time -l",
+            "samples_bytes": [
+              1949696,
+              1949696,
+              1949696
+            ],
+            "max_rss_bytes": 1949696,
+            "median_rss_bytes": 1949696,
+            "max_rss_mib": 1.859,
+            "peak_footprint_bytes": 1474848,
+            "peak_footprint_mib": 1.407
+          },
+          "gc64k": {
+            "ok": true,
+            "exit_code": 0,
+            "wall_ms": 51.698,
+            "max_rss_bytes": 1949696,
+            "max_rss_mib": 1.859,
+            "peak_footprint_bytes": 1474848,
+            "peak_footprint_mib": 1.407
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "package": "flowmatch",
+      "compile_ms_total": 4631.497,
+      "binary_bytes_total": 134008,
+      "wall_min_ms": 27.244,
+      "wall_median_ms": 37.422,
+      "wall_p95_ms": 204.257,
+      "max_rss_bytes": 1785856,
+      "max_rss_mib": 1.703,
+      "peak_footprint_bytes": 1360160,
+      "peak_footprint_mib": 1.297,
+      "compat_shims": [
+        {
+          "test": "tests/flowmatch_test.aln",
+          "shim": "staged-test-eq-rename-for-alien-v0.1.2"
+        }
+      ],
+      "gc64k": {
+        "gc_size": 65536,
+        "ok": true,
+        "wall_ms_total": 144.121,
+        "max_rss_bytes": 1785856,
+        "max_rss_mib": 1.703,
+        "peak_footprint_bytes": 1360160,
+        "peak_footprint_mib": 1.297,
+        "perfguard_verdict": {
+          "passed": true,
+          "code": "ok",
+          "mem_code": "ok",
+          "latency_code": "ok",
+          "effective_mem_limit_bytes": 6291456,
+          "engine": "alien-perfguard"
+        }
+      },
+      "budget": {
+        "limit_mb": 6,
+        "max_median_ms": 250,
+        "gc64k_limit_mb": 6
+      },
+      "verdict": {
+        "passed": true,
+        "code": "ok",
+        "perfguard": {
+          "passed": true,
+          "code": "ok",
+          "mem_code": "ok",
+          "latency_code": "ok",
+          "effective_mem_limit_bytes": 6291456,
+          "engine": "alien-perfguard"
+        }
+      },
+      "tests": [
+        {
+          "test": "tests/flowmatch_test.aln",
+          "build_ok": true,
+          "compile_ms": 4631.497,
+          "binary_bytes": 134008,
+          "compat_shim": "staged-test-eq-rename-for-alien-v0.1.2",
+          "exit_code": 0,
+          "timing": {
+            "cold_first_run_ms": 82.537,
+            "samples_ms": [
+              204.257,
+              37.422,
+              27.244
+            ],
+            "min_ms": 27.244,
+            "median_ms": 37.422,
+            "p95_ms": 204.257,
+            "max_ms": 204.257,
+            "median_us": 37422
+          },
+          "rss": {
+            "tool": "/usr/bin/time -l",
+            "samples_bytes": [
+              1785856,
+              1785856,
+              1785856
+            ],
+            "max_rss_bytes": 1785856,
+            "median_rss_bytes": 1785856,
+            "max_rss_mib": 1.703,
+            "peak_footprint_bytes": 1360160,
+            "peak_footprint_mib": 1.297
+          },
+          "gc64k": {
+            "ok": true,
+            "exit_code": 0,
+            "wall_ms": 144.121,
+            "max_rss_bytes": 1785856,
+            "max_rss_mib": 1.703,
+            "peak_footprint_bytes": 1360160,
+            "peak_footprint_mib": 1.297
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "package": "isodiorama",
+      "compile_ms_total": 5717.735,
+      "binary_bytes_total": 150504,
+      "wall_min_ms": 25.286,
+      "wall_median_ms": 29.565,
+      "wall_p95_ms": 84.962,
+      "max_rss_bytes": 1818624,
+      "max_rss_mib": 1.734,
+      "peak_footprint_bytes": 1360160,
+      "peak_footprint_mib": 1.297,
+      "compat_shims": [],
+      "gc64k": {
+        "gc_size": 65536,
+        "ok": true,
+        "wall_ms_total": 158.769,
+        "max_rss_bytes": 1818624,
+        "max_rss_mib": 1.734,
+        "peak_footprint_bytes": 1360160,
+        "peak_footprint_mib": 1.297,
+        "perfguard_verdict": {
+          "passed": true,
+          "code": "ok",
+          "mem_code": "ok",
+          "latency_code": "ok",
+          "effective_mem_limit_bytes": 6291456,
+          "engine": "alien-perfguard"
+        }
+      },
+      "budget": {
+        "limit_mb": 6,
+        "max_median_ms": 250,
+        "gc64k_limit_mb": 6
+      },
+      "verdict": {
+        "passed": true,
+        "code": "ok",
+        "perfguard": {
+          "passed": true,
+          "code": "ok",
+          "mem_code": "ok",
+          "latency_code": "ok",
+          "effective_mem_limit_bytes": 6291456,
+          "engine": "alien-perfguard"
+        }
+      },
+      "tests": [
+        {
+          "test": "tests/isodiorama_test.aln",
+          "build_ok": true,
+          "compile_ms": 5717.735,
+          "binary_bytes": 150504,
+          "compat_shim": null,
+          "exit_code": 0,
+          "timing": {
+            "cold_first_run_ms": 49.587,
+            "samples_ms": [
+              84.962,
+              29.565,
+              25.286
+            ],
+            "min_ms": 25.286,
+            "median_ms": 29.565,
+            "p95_ms": 84.962,
+            "max_ms": 84.962,
+            "median_us": 29565
+          },
+          "rss": {
+            "tool": "/usr/bin/time -l",
+            "samples_bytes": [
+              1818624,
+              1818624,
+              1818624
+            ],
+            "max_rss_bytes": 1818624,
+            "median_rss_bytes": 1818624,
+            "max_rss_mib": 1.734,
+            "peak_footprint_bytes": 1360160,
+            "peak_footprint_mib": 1.297
+          },
+          "gc64k": {
+            "ok": true,
+            "exit_code": 0,
+            "wall_ms": 158.769,
+            "max_rss_bytes": 1818624,
+            "max_rss_mib": 1.734,
+            "peak_footprint_bytes": 1360160,
+            "peak_footprint_mib": 1.297
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "package": "membudget",
+      "compile_ms_total": 2872.032,
+      "binary_bytes_total": 117432,
+      "wall_min_ms": 13.638,
+      "wall_median_ms": 27.093,
+      "wall_p95_ms": 100.789,
+      "max_rss_bytes": 1851392,
+      "max_rss_mib": 1.766,
+      "peak_footprint_bytes": 1425696,
+      "peak_footprint_mib": 1.36,
+      "compat_shims": [],
+      "gc64k": {
+        "gc_size": 65536,
+        "ok": true,
+        "wall_ms_total": 53.15,
+        "max_rss_bytes": 1851392,
+        "max_rss_mib": 1.766,
+        "peak_footprint_bytes": 1425696,
+        "peak_footprint_mib": 1.36,
+        "perfguard_verdict": {
+          "passed": true,
+          "code": "ok",
+          "mem_code": "ok",
+          "latency_code": "ok",
+          "effective_mem_limit_bytes": 6291456,
+          "engine": "alien-perfguard"
+        }
+      },
+      "budget": {
+        "limit_mb": 6,
+        "max_median_ms": 250,
+        "gc64k_limit_mb": 6
+      },
+      "verdict": {
+        "passed": true,
+        "code": "ok",
+        "perfguard": {
+          "passed": true,
+          "code": "ok",
+          "mem_code": "ok",
+          "latency_code": "ok",
+          "effective_mem_limit_bytes": 6291456,
+          "engine": "alien-perfguard"
+        }
+      },
+      "tests": [
+        {
+          "test": "tests/membudget_test.aln",
+          "build_ok": true,
+          "compile_ms": 2872.032,
+          "binary_bytes": 117432,
+          "compat_shim": null,
+          "exit_code": 0,
+          "timing": {
+            "cold_first_run_ms": 147.01,
+            "samples_ms": [
+              100.789,
+              27.093,
+              13.638
+            ],
+            "min_ms": 13.638,
+            "median_ms": 27.093,
+            "p95_ms": 100.789,
+            "max_ms": 100.789,
+            "median_us": 27093
+          },
+          "rss": {
+            "tool": "/usr/bin/time -l",
+            "samples_bytes": [
+              1851392,
+              1851392,
+              1851392
+            ],
+            "max_rss_bytes": 1851392,
+            "median_rss_bytes": 1851392,
+            "max_rss_mib": 1.766,
+            "peak_footprint_bytes": 1425696,
+            "peak_footprint_mib": 1.36
+          },
+          "gc64k": {
+            "ok": true,
+            "exit_code": 0,
+            "wall_ms": 53.15,
+            "max_rss_bytes": 1851392,
+            "max_rss_mib": 1.766,
+            "peak_footprint_bytes": 1425696,
+            "peak_footprint_mib": 1.36
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "package": "perfguard",
+      "compile_ms_total": 2803.574,
+      "binary_bytes_total": 117432,
+      "wall_min_ms": 24.22,
+      "wall_median_ms": 43.003,
+      "wall_p95_ms": 52.374,
+      "max_rss_bytes": 1835008,
+      "max_rss_mib": 1.75,
+      "peak_footprint_bytes": 1409312,
+      "peak_footprint_mib": 1.344,
+      "compat_shims": [],
+      "gc64k": {
+        "gc_size": 65536,
+        "ok": true,
+        "wall_ms_total": 176.6,
+        "max_rss_bytes": 1835008,
+        "max_rss_mib": 1.75,
+        "peak_footprint_bytes": 1409312,
+        "peak_footprint_mib": 1.344,
+        "perfguard_verdict": {
+          "passed": true,
+          "code": "ok",
+          "mem_code": "ok",
+          "latency_code": "ok",
+          "effective_mem_limit_bytes": 6291456,
+          "engine": "alien-perfguard"
+        }
+      },
+      "budget": {
+        "limit_mb": 6,
+        "max_median_ms": 250,
+        "gc64k_limit_mb": 6
+      },
+      "verdict": {
+        "passed": true,
+        "code": "ok",
+        "perfguard": {
+          "passed": true,
+          "code": "ok",
+          "mem_code": "ok",
+          "latency_code": "ok",
+          "effective_mem_limit_bytes": 6291456,
+          "engine": "alien-perfguard"
+        }
+      },
+      "tests": [
+        {
+          "test": "tests/perfguard_test.aln",
+          "build_ok": true,
+          "compile_ms": 2803.574,
+          "binary_bytes": 117432,
+          "compat_shim": null,
+          "exit_code": 0,
+          "timing": {
+            "cold_first_run_ms": 59.685,
+            "samples_ms": [
+              24.22,
+              43.003,
+              52.374
+            ],
+            "min_ms": 24.22,
+            "median_ms": 43.003,
+            "p95_ms": 52.374,
+            "max_ms": 52.374,
+            "median_us": 43003
+          },
+          "rss": {
+            "tool": "/usr/bin/time -l",
+            "samples_bytes": [
+              1835008,
+              1835008,
+              1835008
+            ],
+            "max_rss_bytes": 1835008,
+            "median_rss_bytes": 1835008,
+            "max_rss_mib": 1.75,
+            "peak_footprint_bytes": 1409312,
+            "peak_footprint_mib": 1.344
+          },
+          "gc64k": {
+            "ok": true,
+            "exit_code": 0,
+            "wall_ms": 176.6,
+            "max_rss_bytes": 1835008,
+            "max_rss_mib": 1.75,
+            "peak_footprint_bytes": 1409312,
+            "peak_footprint_mib": 1.344
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "package": "pose14",
+      "compile_ms_total": 4445.17,
+      "binary_bytes_total": 183640,
+      "wall_min_ms": 9.827,
+      "wall_median_ms": 15.672,
+      "wall_p95_ms": 43.712,
+      "max_rss_bytes": 2211840,
+      "max_rss_mib": 2.109,
+      "peak_footprint_bytes": 1720608,
+      "peak_footprint_mib": 1.641,
+      "compat_shims": [],
+      "gc64k": {
+        "gc_size": 65536,
+        "ok": true,
+        "wall_ms_total": 52.449,
+        "max_rss_bytes": 2211840,
+        "max_rss_mib": 2.109,
+        "peak_footprint_bytes": 1720608,
+        "peak_footprint_mib": 1.641,
+        "perfguard_verdict": {
+          "passed": true,
+          "code": "ok",
+          "mem_code": "ok",
+          "latency_code": "ok",
+          "effective_mem_limit_bytes": 6291456,
+          "engine": "alien-perfguard"
+        }
+      },
+      "budget": {
+        "limit_mb": 6,
+        "max_median_ms": 250,
+        "gc64k_limit_mb": 6
+      },
+      "verdict": {
+        "passed": true,
+        "code": "ok",
+        "perfguard": {
+          "passed": true,
+          "code": "ok",
+          "mem_code": "ok",
+          "latency_code": "ok",
+          "effective_mem_limit_bytes": 6291456,
+          "engine": "alien-perfguard"
+        }
+      },
+      "tests": [
+        {
+          "test": "tests/pose14_test.aln",
+          "build_ok": true,
+          "compile_ms": 4445.17,
+          "binary_bytes": 183640,
+          "compat_shim": null,
+          "exit_code": 0,
+          "timing": {
+            "cold_first_run_ms": 65.245,
+            "samples_ms": [
+              9.827,
+              43.712,
+              15.672
+            ],
+            "min_ms": 9.827,
+            "median_ms": 15.672,
+            "p95_ms": 43.712,
+            "max_ms": 43.712,
+            "median_us": 15672
+          },
+          "rss": {
+            "tool": "/usr/bin/time -l",
+            "samples_bytes": [
+              2211840,
+              2211840,
+              2211840
+            ],
+            "max_rss_bytes": 2211840,
+            "median_rss_bytes": 2211840,
+            "max_rss_mib": 2.109,
+            "peak_footprint_bytes": 1720608,
+            "peak_footprint_mib": 1.641
+          },
+          "gc64k": {
+            "ok": true,
+            "exit_code": 0,
+            "wall_ms": 52.449,
+            "max_rss_bytes": 2211840,
+            "max_rss_mib": 2.109,
+            "peak_footprint_bytes": 1720608,
+            "peak_footprint_mib": 1.641
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "package": "redact",
+      "compile_ms_total": 9766.245,
+      "binary_bytes_total": 401264,
+      "wall_min_ms": 13.616,
+      "wall_median_ms": 24.182,
+      "wall_p95_ms": 85.856,
+      "max_rss_bytes": 2113536,
+      "max_rss_mib": 2.016,
+      "peak_footprint_bytes": 1556768,
+      "peak_footprint_mib": 1.485,
+      "compat_shims": [],
+      "gc64k": {
+        "gc_size": 65536,
+        "ok": true,
+        "wall_ms_total": 109.986,
+        "max_rss_bytes": 2113536,
+        "max_rss_mib": 2.016,
+        "peak_footprint_bytes": 1556768,
+        "peak_footprint_mib": 1.485,
+        "perfguard_verdict": {
+          "passed": true,
+          "code": "ok",
+          "mem_code": "ok",
+          "latency_code": "ok",
+          "effective_mem_limit_bytes": 6291456,
+          "engine": "alien-perfguard"
+        }
+      },
+      "budget": {
+        "limit_mb": 6,
+        "max_median_ms": 350,
+        "gc64k_limit_mb": 6
+      },
+      "verdict": {
+        "passed": true,
+        "code": "ok",
+        "perfguard": {
+          "passed": true,
+          "code": "ok",
+          "mem_code": "ok",
+          "latency_code": "ok",
+          "effective_mem_limit_bytes": 6291456,
+          "engine": "alien-perfguard"
+        }
+      },
+      "tests": [
+        {
+          "test": "tests/leaf_test.aln",
+          "build_ok": true,
+          "compile_ms": 3337.5,
+          "binary_bytes": 150552,
+          "compat_shim": null,
+          "exit_code": 0,
+          "timing": {
+            "cold_first_run_ms": 38.533,
+            "samples_ms": [
+              20.206,
+              14.229,
+              9.251
+            ],
+            "min_ms": 9.251,
+            "median_ms": 14.229,
+            "p95_ms": 20.206,
+            "max_ms": 20.206,
+            "median_us": 14229
+          },
+          "rss": {
+            "tool": "/usr/bin/time -l",
+            "samples_bytes": [
+              1851392,
+              1851392,
+              1851392
+            ],
+            "max_rss_bytes": 1851392,
+            "median_rss_bytes": 1851392,
+            "max_rss_mib": 1.766,
+            "peak_footprint_bytes": 1392928,
+            "peak_footprint_mib": 1.328
+          },
+          "gc64k": {
+            "ok": true,
+            "exit_code": 0,
+            "wall_ms": 45.682,
+            "max_rss_bytes": 1867776,
+            "max_rss_mib": 1.781,
+            "peak_footprint_bytes": 1409312,
+            "peak_footprint_mib": 1.344
+          },
+          "error": null
+        },
+        {
+          "test": "tests/vectors_test.aln",
+          "build_ok": true,
+          "compile_ms": 6428.745,
+          "binary_bytes": 250712,
+          "compat_shim": null,
+          "exit_code": 0,
+          "timing": {
+            "cold_first_run_ms": 97.197,
+            "samples_ms": [
+              4.365,
+              9.953,
+              65.65
+            ],
+            "min_ms": 4.365,
+            "median_ms": 9.953,
+            "p95_ms": 65.65,
+            "max_ms": 65.65,
+            "median_us": 9953
+          },
+          "rss": {
+            "tool": "/usr/bin/time -l",
+            "samples_bytes": [
+              2113536,
+              2113536,
+              2113536
+            ],
+            "max_rss_bytes": 2113536,
+            "median_rss_bytes": 2113536,
+            "max_rss_mib": 2.016,
+            "peak_footprint_bytes": 1556768,
+            "peak_footprint_mib": 1.485
+          },
+          "gc64k": {
+            "ok": true,
+            "exit_code": 0,
+            "wall_ms": 64.304,
+            "max_rss_bytes": 2113536,
+            "max_rss_mib": 2.016,
+            "peak_footprint_bytes": 1556768,
+            "peak_footprint_mib": 1.485
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "package": "rope",
+      "compile_ms_total": 4938.922,
+      "binary_bytes_total": 150616,
+      "wall_min_ms": 6.44,
+      "wall_median_ms": 10.791,
+      "wall_p95_ms": 11.058,
+      "max_rss_bytes": 2031616,
+      "max_rss_mib": 1.938,
+      "peak_footprint_bytes": 1589536,
+      "peak_footprint_mib": 1.516,
+      "compat_shims": [
+        {
+          "test": "tests/rope_test.aln",
+          "shim": "staged-test-eq-rename-for-alien-v0.1.2"
+        }
+      ],
+      "gc64k": {
+        "gc_size": 65536,
+        "ok": true,
+        "wall_ms_total": 21.805,
+        "max_rss_bytes": 2031616,
+        "max_rss_mib": 1.938,
+        "peak_footprint_bytes": 1589536,
+        "peak_footprint_mib": 1.516,
+        "perfguard_verdict": {
+          "passed": true,
+          "code": "ok",
+          "mem_code": "ok",
+          "latency_code": "ok",
+          "effective_mem_limit_bytes": 6291456,
+          "engine": "alien-perfguard"
+        }
+      },
+      "budget": {
+        "limit_mb": 6,
+        "max_median_ms": 250,
+        "gc64k_limit_mb": 6
+      },
+      "verdict": {
+        "passed": true,
+        "code": "ok",
+        "perfguard": {
+          "passed": true,
+          "code": "ok",
+          "mem_code": "ok",
+          "latency_code": "ok",
+          "effective_mem_limit_bytes": 6291456,
+          "engine": "alien-perfguard"
+        }
+      },
+      "tests": [
+        {
+          "test": "tests/rope_test.aln",
+          "build_ok": true,
+          "compile_ms": 4938.922,
+          "binary_bytes": 150616,
+          "compat_shim": "staged-test-eq-rename-for-alien-v0.1.2",
+          "exit_code": 0,
+          "timing": {
+            "cold_first_run_ms": 78.315,
+            "samples_ms": [
+              6.44,
+              10.791,
+              11.058
+            ],
+            "min_ms": 6.44,
+            "median_ms": 10.791,
+            "p95_ms": 11.058,
+            "max_ms": 11.058,
+            "median_us": 10791
+          },
+          "rss": {
+            "tool": "/usr/bin/time -l",
+            "samples_bytes": [
+              2031616,
+              2031616,
+              2031616
+            ],
+            "max_rss_bytes": 2031616,
+            "median_rss_bytes": 2031616,
+            "max_rss_mib": 1.938,
+            "peak_footprint_bytes": 1589536,
+            "peak_footprint_mib": 1.516
+          },
+          "gc64k": {
+            "ok": true,
+            "exit_code": 0,
+            "wall_ms": 21.805,
+            "max_rss_bytes": 2031616,
+            "max_rss_mib": 1.938,
+            "peak_footprint_bytes": 1589536,
+            "peak_footprint_mib": 1.516
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "package": "safetensors",
+      "compile_ms_total": 3465.162,
+      "binary_bytes_total": 200600,
+      "wall_min_ms": 7.771,
+      "wall_median_ms": 8.36,
+      "wall_p95_ms": 13.196,
+      "max_rss_bytes": 2015232,
+      "max_rss_mib": 1.922,
+      "peak_footprint_bytes": 1507616,
+      "peak_footprint_mib": 1.438,
+      "compat_shims": [],
+      "gc64k": {
+        "gc_size": 65536,
+        "ok": true,
+        "wall_ms_total": 63.424,
+        "max_rss_bytes": 2015232,
+        "max_rss_mib": 1.922,
+        "peak_footprint_bytes": 1507616,
+        "peak_footprint_mib": 1.438,
+        "perfguard_verdict": {
+          "passed": true,
+          "code": "ok",
+          "mem_code": "ok",
+          "latency_code": "ok",
+          "effective_mem_limit_bytes": 6291456,
+          "engine": "alien-perfguard"
+        }
+      },
+      "budget": {
+        "limit_mb": 6,
+        "max_median_ms": 250,
+        "gc64k_limit_mb": 6
+      },
+      "verdict": {
+        "passed": true,
+        "code": "ok",
+        "perfguard": {
+          "passed": true,
+          "code": "ok",
+          "mem_code": "ok",
+          "latency_code": "ok",
+          "effective_mem_limit_bytes": 6291456,
+          "engine": "alien-perfguard"
+        }
+      },
+      "tests": [
+        {
+          "test": "tests/safetensors_test.aln",
+          "build_ok": true,
+          "compile_ms": 3465.162,
+          "binary_bytes": 200600,
+          "compat_shim": null,
+          "exit_code": 0,
+          "timing": {
+            "cold_first_run_ms": 104.326,
+            "samples_ms": [
+              8.36,
+              7.771,
+              13.196
+            ],
+            "min_ms": 7.771,
+            "median_ms": 8.36,
+            "p95_ms": 13.196,
+            "max_ms": 13.196,
+            "median_us": 8360
+          },
+          "rss": {
+            "tool": "/usr/bin/time -l",
+            "samples_bytes": [
+              2015232,
+              2015232,
+              2015232
+            ],
+            "max_rss_bytes": 2015232,
+            "median_rss_bytes": 2015232,
+            "max_rss_mib": 1.922,
+            "peak_footprint_bytes": 1507616,
+            "peak_footprint_mib": 1.438
+          },
+          "gc64k": {
+            "ok": true,
+            "exit_code": 0,
+            "wall_ms": 63.424,
+            "max_rss_bytes": 2015232,
+            "max_rss_mib": 1.922,
+            "peak_footprint_bytes": 1507616,
+            "peak_footprint_mib": 1.438
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "package": "tokenizer",
+      "compile_ms_total": 16273.675,
+      "binary_bytes_total": 614504,
+      "wall_min_ms": 9.684,
+      "wall_median_ms": 14.639,
+      "wall_p95_ms": 37.899,
+      "max_rss_bytes": 3670016,
+      "max_rss_mib": 3.5,
+      "peak_footprint_bytes": 2785568,
+      "peak_footprint_mib": 2.657,
+      "compat_shims": [],
+      "gc64k": {
+        "gc_size": 65536,
+        "ok": true,
+        "wall_ms_total": 59.502,
+        "max_rss_bytes": 3670016,
+        "max_rss_mib": 3.5,
+        "peak_footprint_bytes": 2785568,
+        "peak_footprint_mib": 2.657,
+        "perfguard_verdict": {
+          "passed": true,
+          "code": "ok",
+          "mem_code": "ok",
+          "latency_code": "ok",
+          "effective_mem_limit_bytes": 8388608,
+          "engine": "alien-perfguard"
+        }
+      },
+      "budget": {
+        "limit_mb": 8,
+        "max_median_ms": 250,
+        "gc64k_limit_mb": 8
+      },
+      "verdict": {
+        "passed": true,
+        "code": "ok",
+        "perfguard": {
+          "passed": true,
+          "code": "ok",
+          "mem_code": "ok",
+          "latency_code": "ok",
+          "effective_mem_limit_bytes": 8388608,
+          "engine": "alien-perfguard"
+        }
+      },
+      "tests": [
+        {
+          "test": "tests/vectors_test.aln",
+          "build_ok": true,
+          "compile_ms": 16273.675,
+          "binary_bytes": 614504,
+          "compat_shim": null,
+          "exit_code": 0,
+          "timing": {
+            "cold_first_run_ms": 55.656,
+            "samples_ms": [
+              37.899,
+              14.639,
+              9.684
+            ],
+            "min_ms": 9.684,
+            "median_ms": 14.639,
+            "p95_ms": 37.899,
+            "max_ms": 37.899,
+            "median_us": 14639
+          },
+          "rss": {
+            "tool": "/usr/bin/time -l",
+            "samples_bytes": [
+              3670016,
+              3670016,
+              3670016
+            ],
+            "max_rss_bytes": 3670016,
+            "median_rss_bytes": 3670016,
+            "max_rss_mib": 3.5,
+            "peak_footprint_bytes": 2785568,
+            "peak_footprint_mib": 2.657
+          },
+          "gc64k": {
+            "ok": true,
+            "exit_code": 0,
+            "wall_ms": 59.502,
+            "max_rss_bytes": 3670016,
+            "max_rss_mib": 3.5,
+            "peak_footprint_bytes": 2785568,
+            "peak_footprint_mib": 2.657
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "package": "weightedaxes",
+      "compile_ms_total": 3844.506,
+      "binary_bytes_total": 134024,
+      "wall_min_ms": 27.898,
+      "wall_median_ms": 109.514,
+      "wall_p95_ms": 133.802,
+      "max_rss_bytes": 1802240,
+      "max_rss_mib": 1.719,
+      "peak_footprint_bytes": 1360160,
+      "peak_footprint_mib": 1.297,
+      "compat_shims": [],
+      "gc64k": {
+        "gc_size": 65536,
+        "ok": true,
+        "wall_ms_total": 97.143,
+        "max_rss_bytes": 1802240,
+        "max_rss_mib": 1.719,
+        "peak_footprint_bytes": 1360160,
+        "peak_footprint_mib": 1.297,
+        "perfguard_verdict": {
+          "passed": true,
+          "code": "ok",
+          "mem_code": "ok",
+          "latency_code": "ok",
+          "effective_mem_limit_bytes": 6291456,
+          "engine": "alien-perfguard"
+        }
+      },
+      "budget": {
+        "limit_mb": 6,
+        "max_median_ms": 250,
+        "gc64k_limit_mb": 6
+      },
+      "verdict": {
+        "passed": true,
+        "code": "ok",
+        "perfguard": {
+          "passed": true,
+          "code": "ok",
+          "mem_code": "ok",
+          "latency_code": "ok",
+          "effective_mem_limit_bytes": 6291456,
+          "engine": "alien-perfguard"
+        }
+      },
+      "tests": [
+        {
+          "test": "tests/weightedaxes_test.aln",
+          "build_ok": true,
+          "compile_ms": 3844.506,
+          "binary_bytes": 134024,
+          "compat_shim": null,
+          "exit_code": 0,
+          "timing": {
+            "cold_first_run_ms": 151.348,
+            "samples_ms": [
+              109.514,
+              133.802,
+              27.898
+            ],
+            "min_ms": 27.898,
+            "median_ms": 109.514,
+            "p95_ms": 133.802,
+            "max_ms": 133.802,
+            "median_us": 109514
+          },
+          "rss": {
+            "tool": "/usr/bin/time -l",
+            "samples_bytes": [
+              1802240,
+              1802240,
+              1802240
+            ],
+            "max_rss_bytes": 1802240,
+            "median_rss_bytes": 1802240,
+            "max_rss_mib": 1.719,
+            "peak_footprint_bytes": 1360160,
+            "peak_footprint_mib": 1.297
+          },
+          "gc64k": {
+            "ok": true,
+            "exit_code": 0,
+            "wall_ms": 97.143,
+            "max_rss_bytes": 1802240,
+            "max_rss_mib": 1.719,
+            "peak_footprint_bytes": 1360160,
+            "peak_footprint_mib": 1.297
+          },
+          "error": null
+        }
+      ]
+    }
+  ],
+  "scaling": [
+    {
+      "package": "redact",
+      "budget_key": "scale:redact",
+      "unit": "records (~160B/rec)",
+      "sizes": [
+        4000,
+        12000,
+        24000
+      ],
+      "expected_growth": "linear",
+      "build_ok": true,
+      "compile_ms": 2888.171,
+      "binary_bytes": 117576,
+      "points": [
+        {
+          "n": 4000,
+          "exit_code": 0,
+          "timing": {
+            "cold_first_run_ms": 133.965,
+            "samples_ms": [
+              9.925,
+              17.279,
+              17.296
+            ],
+            "min_ms": 9.925,
+            "median_ms": 17.279,
+            "p95_ms": 17.296,
+            "max_ms": 17.296,
+            "median_us": 17279
+          },
+          "rss": {
+            "tool": "/usr/bin/time -l",
+            "samples_bytes": [
+              3407872,
+              3407872,
+              3407872
+            ],
+            "max_rss_bytes": 3407872,
+            "median_rss_bytes": 3407872,
+            "max_rss_mib": 3.25,
+            "peak_footprint_bytes": 2982176,
+            "peak_footprint_mib": 2.844
+          },
+          "stdout": "redact n=4000 in=556000 out=468000",
+          "error": null
+        },
+        {
+          "n": 12000,
+          "exit_code": 0,
+          "timing": {
+            "cold_first_run_ms": 177.949,
+            "samples_ms": [
+              48.738,
+              142.326,
+              249.758
+            ],
+            "min_ms": 48.738,
+            "median_ms": 142.326,
+            "p95_ms": 249.758,
+            "max_ms": 249.758,
+            "median_us": 142326
+          },
+          "rss": {
+            "tool": "/usr/bin/time -l",
+            "samples_bytes": [
+              8830976,
+              8830976,
+              8830976
+            ],
+            "max_rss_bytes": 8830976,
+            "median_rss_bytes": 8830976,
+            "max_rss_mib": 8.422,
+            "peak_footprint_bytes": 8405280,
+            "peak_footprint_mib": 8.016
+          },
+          "stdout": "redact n=12000 in=1668000 out=1404000",
+          "error": null
+        },
+        {
+          "n": 24000,
+          "exit_code": 0,
+          "timing": {
+            "cold_first_run_ms": 336.634,
+            "samples_ms": [
+              283.208,
+              291.104,
+              94.111
+            ],
+            "min_ms": 94.111,
+            "median_ms": 283.208,
+            "p95_ms": 291.104,
+            "max_ms": 291.104,
+            "median_us": 283208
+          },
+          "rss": {
+            "tool": "/usr/bin/time -l",
+            "samples_bytes": [
+              12550144,
+              12550144,
+              12550144
+            ],
+            "max_rss_bytes": 12550144,
+            "median_rss_bytes": 12550144,
+            "max_rss_mib": 11.969,
+            "peak_footprint_bytes": 12124448,
+            "peak_footprint_mib": 11.563
+          },
+          "stdout": "redact n=24000 in=3336000 out=2808000",
+          "error": null
+        }
+      ],
+      "budget": {
+        "limit_mb": 18,
+        "max_median_ms": 800
+      },
+      "verdict": {
+        "passed": true,
+        "code": "ok",
+        "growth": "linear",
+        "effective_mem_limit_bytes": 18874368,
+        "headroom_bytes": 6324224,
+        "headroom_us": 516792,
+        "engine": "alien-perfguard"
+      }
+    },
+    {
+      "package": "tokenizer",
+      "budget_key": "scale:tokenizer",
+      "unit": "sentences (~64B/sent)",
+      "sizes": [
+        400,
+        1000,
+        1800
+      ],
+      "expected_growth": "linear",
+      "build_ok": true,
+      "compile_ms": 15727.336,
+      "binary_bytes": 597928,
+      "points": [
+        {
+          "n": 400,
+          "exit_code": 0,
+          "timing": {
+            "cold_first_run_ms": 80.087,
+            "samples_ms": [
+              8.784,
+              10.283,
+              64.38
+            ],
+            "min_ms": 8.784,
+            "median_ms": 10.283,
+            "p95_ms": 64.38,
+            "max_ms": 64.38,
+            "median_us": 10283
+          },
+          "rss": {
+            "tool": "/usr/bin/time -l",
+            "samples_bytes": [
+              4227072,
+              4243456,
+              4243456
+            ],
+            "max_rss_bytes": 4243456,
+            "median_rss_bytes": 4243456,
+            "max_rss_mib": 4.047,
+            "peak_footprint_bytes": 3424544,
+            "peak_footprint_mib": 3.266
+          },
+          "stdout": "tokenizer n=400 tokens=22800",
+          "error": null
+        },
+        {
+          "n": 1000,
+          "exit_code": 0,
+          "timing": {
+            "cold_first_run_ms": 24.256,
+            "samples_ms": [
+              104.015,
+              9.449,
+              10.986
+            ],
+            "min_ms": 9.449,
+            "median_ms": 10.986,
+            "p95_ms": 104.015,
+            "max_ms": 104.015,
+            "median_us": 10986
+          },
+          "rss": {
+            "tool": "/usr/bin/time -l",
+            "samples_bytes": [
+              8044544,
+              8044544,
+              8044544
+            ],
+            "max_rss_bytes": 8044544,
+            "median_rss_bytes": 8044544,
+            "max_rss_mib": 7.672,
+            "peak_footprint_bytes": 7225632,
+            "peak_footprint_mib": 6.891
+          },
+          "stdout": "tokenizer n=1000 tokens=57000",
+          "error": null
+        },
+        {
+          "n": 1800,
+          "exit_code": 0,
+          "timing": {
+            "cold_first_run_ms": 61.107,
+            "samples_ms": [
+              146.632,
+              26.935,
+              44.513
+            ],
+            "min_ms": 26.935,
+            "median_ms": 44.513,
+            "p95_ms": 146.632,
+            "max_ms": 146.632,
+            "median_us": 44513
+          },
+          "rss": {
+            "tool": "/usr/bin/time -l",
+            "samples_bytes": [
+              8699904,
+              8699904,
+              8699904
+            ],
+            "max_rss_bytes": 8699904,
+            "median_rss_bytes": 8699904,
+            "max_rss_mib": 8.297,
+            "peak_footprint_bytes": 7880992,
+            "peak_footprint_mib": 7.516
+          },
+          "stdout": "tokenizer n=1800 tokens=102600",
+          "error": null
+        }
+      ],
+      "budget": {
+        "limit_mb": 12,
+        "max_median_ms": 600
+      },
+      "verdict": {
+        "passed": true,
+        "code": "ok",
+        "growth": "linear",
+        "effective_mem_limit_bytes": 12582912,
+        "headroom_bytes": 3883008,
+        "headroom_us": 555487,
+        "engine": "alien-perfguard"
+      }
+    },
+    {
+      "package": "safetensors",
+      "budget_key": "scale:safetensors",
+      "unit": "f32 elements (4B/elem)",
+      "sizes": [
+        65536,
+        196608,
+        393216
+      ],
+      "expected_growth": "linear",
+      "build_ok": true,
+      "compile_ms": 2958.043,
+      "binary_bytes": 184008,
+      "points": [
+        {
+          "n": 65536,
+          "exit_code": 0,
+          "timing": {
+            "cold_first_run_ms": 112.652,
+            "samples_ms": [
+              55.298,
+              79.009,
+              11.529
+            ],
+            "min_ms": 11.529,
+            "median_ms": 55.298,
+            "p95_ms": 79.009,
+            "max_ms": 79.009,
+            "median_us": 55298
+          },
+          "rss": {
+            "tool": "/usr/bin/time -l",
+            "samples_bytes": [
+              2670592,
+              2670592,
+              2670592
+            ],
+            "max_rss_bytes": 2670592,
+            "median_rss_bytes": 2670592,
+            "max_rss_mib": 2.547,
+            "peak_footprint_bytes": 2179360,
+            "peak_footprint_mib": 2.078
+          },
+          "stdout": "safetensors n=65536 bytes=262224",
+          "error": null
+        },
+        {
+          "n": 196608,
+          "exit_code": 0,
+          "timing": {
+            "cold_first_run_ms": 22.74,
+            "samples_ms": [
+              6.069,
+              129.314,
+              24.726
+            ],
+            "min_ms": 6.069,
+            "median_ms": 24.726,
+            "p95_ms": 129.314,
+            "max_ms": 129.314,
+            "median_us": 24726
+          },
+          "rss": {
+            "tool": "/usr/bin/time -l",
+            "samples_bytes": [
+              4243456,
+              4243456,
+              4243456
+            ],
+            "max_rss_bytes": 4243456,
+            "median_rss_bytes": 4243456,
+            "max_rss_mib": 4.047,
+            "peak_footprint_bytes": 3752224,
+            "peak_footprint_mib": 3.578
+          },
+          "stdout": "safetensors n=196608 bytes=786512",
+          "error": null
+        },
+        {
+          "n": 393216,
+          "exit_code": 0,
+          "timing": {
+            "cold_first_run_ms": 50.64,
+            "samples_ms": [
+              8.305,
+              30.075,
+              9.919
+            ],
+            "min_ms": 8.305,
+            "median_ms": 9.919,
+            "p95_ms": 30.075,
+            "max_ms": 30.075,
+            "median_us": 9919
+          },
+          "rss": {
+            "tool": "/usr/bin/time -l",
+            "samples_bytes": [
+              6619136,
+              6619136,
+              6619136
+            ],
+            "max_rss_bytes": 6619136,
+            "median_rss_bytes": 6619136,
+            "max_rss_mib": 6.313,
+            "peak_footprint_bytes": 6144312,
+            "peak_footprint_mib": 5.86
+          },
+          "stdout": "safetensors n=393216 bytes=1572944",
+          "error": null
+        }
+      ],
+      "budget": {
+        "limit_mb": 12,
+        "max_median_ms": 400
+      },
+      "verdict": {
+        "passed": true,
+        "code": "ok",
+        "growth": "linear",
+        "effective_mem_limit_bytes": 12582912,
+        "headroom_bytes": 5963776,
+        "headroom_us": 344702,
+        "engine": "alien-perfguard"
+      }
+    },
+    {
+      "package": "weightedaxes",
+      "budget_key": "scale:weightedaxes",
+      "unit": "30-axis scorecard evals",
+      "sizes": [
+        5000,
+        20000,
+        80000
+      ],
+      "expected_growth": "flat",
+      "build_ok": true,
+      "compile_ms": 1832.314,
+      "binary_bytes": 100872,
+      "points": [
+        {
+          "n": 5000,
+          "exit_code": 0,
+          "timing": {
+            "cold_first_run_ms": 110.811,
+            "samples_ms": [
+              153.982,
+              21.893,
+              11.322
+            ],
+            "min_ms": 11.322,
+            "median_ms": 21.893,
+            "p95_ms": 153.982,
+            "max_ms": 153.982,
+            "median_us": 21893
+          },
+          "rss": {
+            "tool": "/usr/bin/time -l",
+            "samples_bytes": [
+              1753088,
+              1753088,
+              1753088
+            ],
+            "max_rss_bytes": 1753088,
+            "median_rss_bytes": 1753088,
+            "max_rss_mib": 1.672,
+            "peak_footprint_bytes": 1343776,
+            "peak_footprint_mib": 1.282
+          },
+          "stdout": "weightedaxes n=5000 chk=89812000",
+          "error": null
+        },
+        {
+          "n": 20000,
+          "exit_code": 0,
+          "timing": {
+            "cold_first_run_ms": 144.57,
+            "samples_ms": [
+              26.447,
+              18.094,
+              13.913
+            ],
+            "min_ms": 13.913,
+            "median_ms": 18.094,
+            "p95_ms": 26.447,
+            "max_ms": 26.447,
+            "median_us": 18094
+          },
+          "rss": {
+            "tool": "/usr/bin/time -l",
+            "samples_bytes": [
+              1753088,
+              1753088,
+              1753088
+            ],
+            "max_rss_bytes": 1753088,
+            "median_rss_bytes": 1753088,
+            "max_rss_mib": 1.672,
+            "peak_footprint_bytes": 1343776,
+            "peak_footprint_mib": 1.282
+          },
+          "stdout": "weightedaxes n=20000 chk=359248000",
+          "error": null
+        },
+        {
+          "n": 80000,
+          "exit_code": 0,
+          "timing": {
+            "cold_first_run_ms": 30.125,
+            "samples_ms": [
+              84.505,
+              52.092,
+              107.615
+            ],
+            "min_ms": 52.092,
+            "median_ms": 84.505,
+            "p95_ms": 107.615,
+            "max_ms": 107.615,
+            "median_us": 84505
+          },
+          "rss": {
+            "tool": "/usr/bin/time -l",
+            "samples_bytes": [
+              1753088,
+              1753088,
+              1753088
+            ],
+            "max_rss_bytes": 1753088,
+            "median_rss_bytes": 1753088,
+            "max_rss_mib": 1.672,
+            "peak_footprint_bytes": 1343776,
+            "peak_footprint_mib": 1.282
+          },
+          "stdout": "weightedaxes n=80000 chk=1436992000",
+          "error": null
+        }
+      ],
+      "budget": {
+        "limit_mb": 6,
+        "max_median_ms": 300
+      },
+      "verdict": {
+        "passed": true,
+        "code": "ok",
+        "growth": "flat",
+        "effective_mem_limit_bytes": 6291456,
+        "headroom_bytes": 4538368,
+        "headroom_us": 215495,
+        "engine": "alien-perfguard"
+      }
+    },
+    {
+      "package": "cropdiff",
+      "budget_key": "scale:cropdiff",
+      "unit": "RGBA pixels (side^2)",
+      "sizes": [
+        65536,
+        147456,
+        262144
+      ],
+      "expected_growth": "linear",
+      "build_ok": true,
+      "compile_ms": 3103.083,
+      "binary_bytes": 117464,
+      "points": [
+        {
+          "n": 65536,
+          "exit_code": 0,
+          "timing": {
+            "cold_first_run_ms": 92.202,
+            "samples_ms": [
+              54.811,
+              12.748,
+              8.325
+            ],
+            "min_ms": 8.325,
+            "median_ms": 12.748,
+            "p95_ms": 54.811,
+            "max_ms": 54.811,
+            "median_us": 12748
+          },
+          "rss": {
+            "tool": "/usr/bin/time -l",
+            "samples_bytes": [
+              2375680,
+              2375680,
+              2375680
+            ],
+            "max_rss_bytes": 2375680,
+            "median_rss_bytes": 2375680,
+            "max_rss_mib": 2.266,
+            "peak_footprint_bytes": 1949984,
+            "peak_footprint_mib": 1.86
+          },
+          "stdout": "cropdiff side=256 pixels=65536 mae=318 status=improved",
+          "error": null
+        },
+        {
+          "n": 147456,
+          "exit_code": 0,
+          "timing": {
+            "cold_first_run_ms": 19.234,
+            "samples_ms": [
+              62.828,
+              48.542,
+              65.948
+            ],
+            "min_ms": 48.542,
+            "median_ms": 62.828,
+            "p95_ms": 65.948,
+            "max_ms": 65.948,
+            "median_us": 62828
+          },
+          "rss": {
+            "tool": "/usr/bin/time -l",
+            "samples_bytes": [
+              3031040,
+              3031040,
+              3031040
+            ],
+            "max_rss_bytes": 3031040,
+            "median_rss_bytes": 3031040,
+            "max_rss_mib": 2.891,
+            "peak_footprint_bytes": 2605344,
+            "peak_footprint_mib": 2.485
+          },
+          "stdout": "cropdiff side=384 pixels=147456 mae=310 status=improved",
+          "error": null
+        },
+        {
+          "n": 262144,
+          "exit_code": 0,
+          "timing": {
+            "cold_first_run_ms": 21.241,
+            "samples_ms": [
+              28.13,
+              26.723,
+              128.625
+            ],
+            "min_ms": 26.723,
+            "median_ms": 28.13,
+            "p95_ms": 128.625,
+            "max_ms": 128.625,
+            "median_us": 28130
+          },
+          "rss": {
+            "tool": "/usr/bin/time -l",
+            "samples_bytes": [
+              3948544,
+              3948544,
+              3948544
+            ],
+            "max_rss_bytes": 3948544,
+            "median_rss_bytes": 3948544,
+            "max_rss_mib": 3.766,
+            "peak_footprint_bytes": 3522848,
+            "peak_footprint_mib": 3.36
+          },
+          "stdout": "cropdiff side=512 pixels=262144 mae=306 status=improved",
+          "error": null
+        }
+      ],
+      "budget": {
+        "limit_mb": 8,
+        "max_median_ms": 500
+      },
+      "verdict": {
+        "passed": true,
+        "code": "ok",
+        "growth": "linear",
+        "effective_mem_limit_bytes": 8388608,
+        "headroom_bytes": 4440064,
+        "headroom_us": 437172,
+        "engine": "alien-perfguard"
+      }
+    },
+    {
+      "package": "perfguard",
+      "budget_key": "scale:perfguard",
+      "unit": "gate evaluations",
+      "sizes": [
+        5000,
+        25000,
+        100000
+      ],
+      "expected_growth": "flat",
+      "build_ok": true,
+      "compile_ms": 2595.334,
+      "binary_bytes": 100904,
+      "points": [
+        {
+          "n": 5000,
+          "exit_code": 0,
+          "timing": {
+            "cold_first_run_ms": 88.083,
+            "samples_ms": [
+              18.794,
+              24.995,
+              71.142
+            ],
+            "min_ms": 18.794,
+            "median_ms": 24.995,
+            "p95_ms": 71.142,
+            "max_ms": 71.142,
+            "median_us": 24995
+          },
+          "rss": {
+            "tool": "/usr/bin/time -l",
+            "samples_bytes": [
+              1802240,
+              1818624,
+              1818624
+            ],
+            "max_rss_bytes": 1818624,
+            "median_rss_bytes": 1818624,
+            "max_rss_mib": 1.734,
+            "peak_footprint_bytes": 1409312,
+            "peak_footprint_mib": 1.344
+          },
+          "stdout": "perfguard n=5000 passed=5000",
+          "error": null
+        },
+        {
+          "n": 25000,
+          "exit_code": 0,
+          "timing": {
+            "cold_first_run_ms": 48.359,
+            "samples_ms": [
+              13.73,
+              87.555,
+              12.461
+            ],
+            "min_ms": 12.461,
+            "median_ms": 13.73,
+            "p95_ms": 87.555,
+            "max_ms": 87.555,
+            "median_us": 13730
+          },
+          "rss": {
+            "tool": "/usr/bin/time -l",
+            "samples_bytes": [
+              1818624,
+              1818624,
+              1818624
+            ],
+            "max_rss_bytes": 1818624,
+            "median_rss_bytes": 1818624,
+            "max_rss_mib": 1.734,
+            "peak_footprint_bytes": 1409312,
+            "peak_footprint_mib": 1.344
+          },
+          "stdout": "perfguard n=25000 passed=25000",
+          "error": null
+        },
+        {
+          "n": 100000,
+          "exit_code": 0,
+          "timing": {
+            "cold_first_run_ms": 46.66,
+            "samples_ms": [
+              99.393,
+              47.789,
+              11.833
+            ],
+            "min_ms": 11.833,
+            "median_ms": 47.789,
+            "p95_ms": 99.393,
+            "max_ms": 99.393,
+            "median_us": 47789
+          },
+          "rss": {
+            "tool": "/usr/bin/time -l",
+            "samples_bytes": [
+              1818624,
+              1818624,
+              1818624
+            ],
+            "max_rss_bytes": 1818624,
+            "median_rss_bytes": 1818624,
+            "max_rss_mib": 1.734,
+            "peak_footprint_bytes": 1409312,
+            "peak_footprint_mib": 1.344
+          },
+          "stdout": "perfguard n=100000 passed=100000",
+          "error": null
+        }
+      ],
+      "budget": {
+        "limit_mb": 6,
+        "max_median_ms": 300
+      },
+      "verdict": {
+        "passed": true,
+        "code": "ok",
+        "growth": "flat",
+        "effective_mem_limit_bytes": 6291456,
+        "headroom_bytes": 4472832,
+        "headroom_us": 252211,
+        "engine": "alien-perfguard"
+      }
+    }
+  ],
+  "failures": []
+}

@@ -1,10 +1,15 @@
 ;;; lib/cropdiff.aln -- Pure-Alien 5-Crop Diagnostic Refiner Sheet & Region-Preserving Diff Leaf
-;;; Pure (--caps none --strict-types). Composed from 3 zero-import leaves:
-;;;   - cropdiff.guards : Bounds, DoS caps, NaN/Inf guards, exact integer math
-;;;   - cropdiff.pixels : Stride-incremental RGBA pixel metrics, MAE & quality scorer
-;;;   - cropdiff.svg    : Bulk-slice XML escaper & zero-concat SVG overlay emitter
+;;; Pure (--caps none --strict-types) facade composing four standalone zero-import leaves:
+;;;   - cropdiff.guards  : DoS bounds, IEEE-754 finite/bps guards, isqrt-u8 & 5-crop ROI planner
+;;;   - cropdiff.metrics : fused single-load RGBA metrics, quality bps, defect classifier, MAE & top-3
+;;;   - cropdiff.verdict : region-preserving diff verdict & refiner summary
+;;;   - cropdiff.svg     : streaming zero-temp-string SVG contact sheet overlay
 
 (module cropdiff
+  (import cropdiff.guards :as gd)
+  (import cropdiff.metrics :as mt)
+  (import cropdiff.verdict :as vd)
+  (import cropdiff.svg :as svg)
   (export max-frame-side min-frame-side max-payload-bytes
           valid-dims? valid-payload-bytes? valid-threshold-bps?
           finite-f64? safe-f64-to-bps isqrt-u8
@@ -24,218 +29,99 @@
           region-metrics region-mae-bps diff-region-verdict
           rank-weakest-top3 summarize-refiner render-crop-sheet-svg)
 
-  (import cropdiff.guards :as g)
-  (import cropdiff.pixels :as px)
-  (import cropdiff.svg :as svg)
+  ;; ---- Guards & 5-Crop ROI Planner ----
 
-  ;; ---- Re-exported Guards & Math ----
+  (def max-frame-side () -> i64 (gd/max-frame-side))
+  (def min-frame-side () -> i64 (gd/min-frame-side))
+  (def max-payload-bytes () -> i64 (gd/max-payload-bytes))
+  (def valid-dims? ((w i64) (h i64)) -> bool (gd/valid-dims? w h))
+  (def valid-payload-bytes? ((bytes i64)) -> bool (gd/valid-payload-bytes? bytes))
+  (def valid-threshold-bps? ((bps i64)) -> bool (gd/valid-threshold-bps? bps))
+  (def finite-f64? ((x f64)) -> bool (gd/finite-f64? x))
+  (def safe-f64-to-bps ((x f64) (fallback i64)) -> i64 (gd/safe-f64-to-bps x fallback))
+  (def isqrt-u8 ((n i64)) -> i64 (gd/isqrt-u8 n))
 
-  (def max-frame-side () -> i64 (g/max-frame-side))
-  (def min-frame-side () -> i64 (g/min-frame-side))
-  (def max-payload-bytes () -> i64 (g/max-payload-bytes))
-  (def valid-dims? ((w i64) (h i64)) -> bool (g/valid-dims? w h))
-  (def valid-payload-bytes? ((bytes i64)) -> bool (g/valid-payload-bytes? bytes))
-  (def valid-threshold-bps? ((bps i64)) -> bool (g/valid-threshold-bps? bps))
-  (def finite-f64? ((x f64)) -> bool (g/finite-f64? x))
-  (def safe-f64-to-bps ((x f64) (fallback i64)) -> i64 (g/safe-f64-to-bps x fallback))
-  (def isqrt-u8 ((n i64)) -> i64 (g/isqrt-u8 n))
+  (type Crop gd/Crop)
+  (def make-crop ((id str) (x i64) (y i64) (w i64) (h i64)) -> Crop (gd/make-crop id x y w h))
+  (def crop-id ((c Crop)) -> str (gd/crop-id c))
+  (def crop-x ((c Crop)) -> i64 (gd/crop-x c))
+  (def crop-y ((c Crop)) -> i64 (gd/crop-y c))
+  (def crop-w ((c Crop)) -> i64 (gd/crop-w c))
+  (def crop-h ((c Crop)) -> i64 (gd/crop-h c))
+  (def plan-five-crops ((w i64) (h i64)) -> (list Crop) (gd/plan-five-crops w h))
 
-  ;; ---- Structs ----
+  ;; ---- Pixel Metrics, Quality & Ranking ----
 
-  (struct Crop
-    (id str)
-    (x i64)
-    (y i64)
-    (w i64)
-    (h i64))
-
-  (struct Metrics
-    (id str)
-    (mean-luma i64)
-    (std-luma i64)
-    (edge-density-bps i64)
-    (sat-mean-bps i64)
-    (clip-hi-bps i64)
-    (clip-lo-bps i64)
-    (quality-bps i64))
-
-  (struct Verdict
-    (id str)
-    (status str)
-    (is-target bool)
-    (mae-bps i64)
-    (luma-delta i64)
-    (edge-delta-bps i64)
-    (quality-delta-bps i64)
-    (drift-bps i64)
-    (regression-detected bool))
-
-  (struct Summary
-    (preserved bool)
-    (regression-detected bool)
-    (verdict str)
-    (regressed-ids (list str))
-    (weakest-top3 (list str)))
-
-  ;; ---- 5-Crop Diagnostic ROI Planner ----
-
-  ;; Generates 5 deterministic diagnostic crops clamped to [0..w, 0..h]:
-  ;; 4 quadrants with 5% overlap + 1 center hero (50% x 50%).
-  (def plan-five-crops ((w i64) (h i64)) -> (list Crop)
-    (if (not (g/valid-dims? w h))
-      nil
-      (let* ((hw (fx/ w 2))
-             (hh (fx/ h 2))
-             (ox (g/max-i64 1 (fx/ (fx* w 5) 100)))
-             (oy (g/max-i64 1 (fx/ (fx* h 5) 100)))
-             (tl-w (fx+ hw ox))
-             (tl-h (fx+ hh oy))
-             (tr-x (fx- hw ox))
-             (bl-y (fx- hh oy))
-             (cx (fx/ w 4))
-             (cy (fx/ h 4)))
-        (list
-          (make-crop "top_left" 0 0 tl-w tl-h)
-          (make-crop "top_right" tr-x 0 (fx- w tr-x) tl-h)
-          (make-crop "bottom_left" 0 bl-y tl-w (fx- h bl-y))
-          (make-crop "bottom_right" tr-x bl-y (fx- w tr-x) (fx- h bl-y))
-          (make-crop "center_hero" cx cy hw hh)))))
-
-  ;; ---- Quality & Defect Classification ----
+  (type Metrics mt/Metrics)
+  (def make-metrics ((id str) (ml i64) (sl i64) (ed i64) (sm i64) (ch i64) (cl i64) (q i64)) -> Metrics
+    (mt/make-metrics id ml sl ed sm ch cl q))
+  (def metrics-id ((m Metrics)) -> str (mt/metrics-id m))
+  (def metrics-mean-luma ((m Metrics)) -> i64 (mt/metrics-mean-luma m))
+  (def metrics-std-luma ((m Metrics)) -> i64 (mt/metrics-std-luma m))
+  (def metrics-edge-density-bps ((m Metrics)) -> i64 (mt/metrics-edge-density-bps m))
+  (def metrics-sat-mean-bps ((m Metrics)) -> i64 (mt/metrics-sat-mean-bps m))
+  (def metrics-clip-hi-bps ((m Metrics)) -> i64 (mt/metrics-clip-hi-bps m))
+  (def metrics-clip-lo-bps ((m Metrics)) -> i64 (mt/metrics-clip-lo-bps m))
+  (def metrics-quality-bps ((m Metrics)) -> i64 (mt/metrics-quality-bps m))
 
   (def compute-quality-bps ((std-luma i64) (edge-bps i64) (sat-bps i64)
                             (clip-hi-bps i64) (clip-lo-bps i64)) -> i64
-    (px/compute-quality-bps std-luma edge-bps sat-bps clip-hi-bps clip-lo-bps))
+    (mt/compute-quality-bps std-luma edge-bps sat-bps clip-hi-bps clip-lo-bps))
 
-  (def classify-region-defect ((m Metrics)) -> str
-    (cond
-      ((fx>= (metrics-clip-hi-bps m) 2500) "blown_highlights")
-      ((fx>= (metrics-clip-lo-bps m) 4000) "crushed_blacks")
-      ((and (fx< (metrics-std-luma m) 8)
-            (fx< (metrics-edge-density-bps m) 150)) "flat_or_blank")
-      ((fx< (metrics-edge-density-bps m) 300) "low_edge_sharpness")
-      ((fx< (metrics-std-luma m) 18) "low_contrast")
-      (t "healthy")))
-
-  ;; ---- Pixel-Level Region Metrics & MAE ----
+  (def classify-region-defect ((m Metrics)) -> str (mt/classify-region-defect m))
 
   (def region-metrics ((rgba str) (w i64) (h i64) (rx i64) (ry i64) (rw i64) (rh i64) (id str)) -> Metrics
-    (if (not (px/valid-region? (len rgba) w h rx ry rw rh))
-      (make-metrics id 0 0 0 0 0 0 0)
-      (let* ((st (px/scan-region-stats rgba w h rx ry rw rh))
-             (mean-l (at st 0))
-             (std-l (g/isqrt-u8 (at st 1)))
-             (edge-bps (at st 2))
-             (sat-bps (at st 3))
-             (clip-hi-bps (at st 4))
-             (clip-lo-bps (at st 5))
-             (q-bps (px/compute-quality-bps std-l edge-bps sat-bps clip-hi-bps clip-lo-bps)))
-        (make-metrics id mean-l std-l edge-bps sat-bps clip-hi-bps clip-lo-bps q-bps))))
+    (mt/region-metrics rgba w h rx ry rw rh id))
 
   (def region-mae-bps ((before-rgba str) (after-rgba str) (w i64) (h i64)
                        (rx i64) (ry i64) (rw i64) (rh i64)) -> i64
-    (px/region-mae-bps before-rgba after-rgba w h rx ry rw rh))
+    (mt/region-mae-bps before-rgba after-rgba w h rx ry rw rh))
 
-  ;; ---- Region-Preserving Diff Verdict ----
+  (def rank-weakest-top3 ((ms (list Metrics))) -> (list Metrics) (mt/rank-weakest-top3 ms))
+
+  ;; ---- Diff Verdicts & Refiner Summary ----
+
+  (type Verdict vd/Verdict)
+  (def make-verdict ((id str) (st str) (tgt bool) (mae i64) (ld i64) (ed i64) (qd i64) (dr i64) (reg bool))
+    -> Verdict
+    (vd/make-verdict id st tgt mae ld ed qd dr reg))
+  (def verdict-id ((v Verdict)) -> str (vd/verdict-id v))
+  (def verdict-status ((v Verdict)) -> str (vd/verdict-status v))
+  (def verdict-is-target ((v Verdict)) -> bool (vd/verdict-is-target v))
+  (def verdict-mae-bps ((v Verdict)) -> i64 (vd/verdict-mae-bps v))
+  (def verdict-luma-delta ((v Verdict)) -> i64 (vd/verdict-luma-delta v))
+  (def verdict-edge-delta-bps ((v Verdict)) -> i64 (vd/verdict-edge-delta-bps v))
+  (def verdict-quality-delta-bps ((v Verdict)) -> i64 (vd/verdict-quality-delta-bps v))
+  (def verdict-drift-bps ((v Verdict)) -> i64 (vd/verdict-drift-bps v))
+  (def verdict-regression-detected ((v Verdict)) -> bool (vd/verdict-regression-detected v))
+
+  (type Summary vd/Summary)
+  (def make-summary ((pr bool) (rd bool) (v str) (ri (list str)) (w3 (list str))) -> Summary
+    (vd/make-summary pr rd v ri w3))
+  (def summary-preserved ((s Summary)) -> bool (vd/summary-preserved s))
+  (def summary-regression-detected ((s Summary)) -> bool (vd/summary-regression-detected s))
+  (def summary-verdict ((s Summary)) -> str (vd/summary-verdict s))
+  (def summary-regressed-ids ((s Summary)) -> (list str) (vd/summary-regressed-ids s))
+  (def summary-weakest-top3 ((s Summary)) -> (list str) (vd/summary-weakest-top3 s))
 
   (def diff-region-verdict ((before-m Metrics) (after-m Metrics)
                             (mae-bps i64) (is-target bool) (max-regression-bps i64)) -> Verdict
-    (let* ((max-reg (g/clamp-bps max-regression-bps))
-           (c-mae (g/clamp-bps mae-bps))
-           (luma-delta (fx- (metrics-mean-luma after-m) (metrics-mean-luma before-m)))
-           (edge-delta (fx- (metrics-edge-density-bps after-m) (metrics-edge-density-bps before-m)))
-           (q-delta (fx- (metrics-quality-bps after-m) (metrics-quality-bps before-m)))
-           (abs-luma-bps (fx/ (fx* (g/abs-i64 luma-delta) 10000) 255))
-           (drift-bps (g/clamp-bps (g/max-i64 c-mae (g/max-i64 abs-luma-bps (fx/ (g/abs-i64 edge-delta) 2)))))
-           (unchanged (and (fx= c-mae 0) (fx= luma-delta 0) (fx= edge-delta 0)))
-           (neg-max-reg (fx- 0 max-reg))
-           (regressed (if is-target
-                        (fx< q-delta neg-max-reg)
-                        (or (fx> drift-bps max-reg) (fx< q-delta neg-max-reg))))
-           (status (cond
-                     (regressed "regressed")
-                     ((and is-target (fx> q-delta 0)) "improved")
-                     (unchanged "unchanged")
-                     (t "preserved"))))
-      (make-verdict
-        (metrics-id after-m)
-        status
-        is-target
-        c-mae
-        luma-delta
-        edge-delta
-        q-delta
-        drift-bps
-        regressed)))
-
-  ;; ---- Top-3 Weakest Defect Ranking ----
-
-  (def- weaker-than? ((a Metrics) (b Metrics)) -> bool
-    (let ((qa (metrics-quality-bps a))
-          (qb (metrics-quality-bps b)))
-      (cond
-        ((fx< qa qb) t)
-        ((fx> qa qb) nil)
-        (t (fx< (metrics-edge-density-bps a) (metrics-edge-density-bps b))))))
-
-  (def- insert-weak ((m Metrics) (xs (list Metrics))) -> (list Metrics)
-    (cond
-      ((null xs) (list m))
-      ((weaker-than? m (car xs)) (cons m xs))
-      (t (cons (car xs) (insert-weak m (cdr xs))))))
-
-  (def- sort-weak ((xs (list Metrics)) (acc (list Metrics))) -> (list Metrics)
-    (if (null xs) acc (sort-weak (cdr xs) (insert-weak (car xs) acc))))
-
-  (def- take-metrics ((xs (list Metrics)) (k i64) (acc (list Metrics))) -> (list Metrics)
-    (if (or (null xs) (fx<= k 0))
-      (reverse acc)
-      (take-metrics (cdr xs) (fx- k 1) (cons (car xs) acc))))
-
-  (def rank-weakest-top3 ((ms (list Metrics))) -> (list Metrics)
-    (take-metrics (sort-weak ms nil) 3 nil))
-
-  ;; ---- Overall Refiner Summary ----
-
-  (def- collect-regressed ((vs (list Verdict)) (acc (list str))) -> (list str)
-    (cond
-      ((null vs) (reverse acc))
-      ((verdict-regression-detected (car vs))
-       (collect-regressed (cdr vs) (cons (verdict-id (car vs)) acc)))
-      (t (collect-regressed (cdr vs) acc))))
-
-  (def- any-non-target-reg? ((vs (list Verdict))) -> bool
-    (cond
-      ((null vs) nil)
-      ((and (not (verdict-is-target (car vs)))
-            (verdict-regression-detected (car vs))) t)
-      (t (any-non-target-reg? (cdr vs)))))
-
-  (def- any-improved? ((vs (list Verdict))) -> bool
-    (cond
-      ((null vs) nil)
-      ((equal (verdict-status (car vs)) "improved") t)
-      (t (any-improved? (cdr vs)))))
+    (vd/diff-region-verdict-raw
+      (mt/metrics-id after-m)
+      (mt/metrics-mean-luma before-m) (mt/metrics-edge-density-bps before-m) (mt/metrics-quality-bps before-m)
+      (mt/metrics-mean-luma after-m) (mt/metrics-edge-density-bps after-m) (mt/metrics-quality-bps after-m)
+      mae-bps is-target max-regression-bps))
 
   (def- metric-ids ((ms (list Metrics)) (acc (list str))) -> (list str)
     (if (null ms)
       (reverse acc)
-      (metric-ids (cdr ms) (cons (metrics-id (car ms)) acc))))
+      (metric-ids (cdr ms) (cons (mt/metrics-id (car ms)) acc))))
 
   (def summarize-refiner ((vs (list Verdict)) (after-metrics (list Metrics))
                           (single-frame bool)) -> Summary
-    (let* ((reg-ids (collect-regressed vs nil))
-           (has-reg (not (null reg-ids)))
-           (preserved (not (any-non-target-reg? vs)))
-           (weak3 (metric-ids (rank-weakest-top3 after-metrics) nil))
-           (verdict (cond
-                      (single-frame "single_frame_audit")
-                      (has-reg "reject_regression")
-                      ((any-improved? vs) "accept")
-                      (t "needs_refinement"))))
-      (make-summary preserved has-reg verdict reg-ids weak3)))
+    (vd/summarize-refiner-raw vs (metric-ids (mt/rank-weakest-top3 after-metrics) nil) single-frame))
 
-  ;; ---- Deterministic Diagnostic SVG Contact Sheet Overlay ----
+  ;; ---- Diagnostic SVG Contact Sheet Overlay ----
 
   (def- str-in-list? ((x str) (xs (list str))) -> bool
     (cond
@@ -246,7 +132,7 @@
   (def- find-verdict ((id str) (vs (list Verdict))) -> str
     (cond
       ((null vs) "unchanged")
-      ((equal id (verdict-id (car vs))) (verdict-status (car vs)))
+      ((equal id (vd/verdict-id (car vs))) (vd/verdict-status (car vs)))
       (t (find-verdict id (cdr vs)))))
 
   (def- render-crops-svg-loop ((crops (list Crop)) (vs (list Verdict))
@@ -254,16 +140,12 @@
     (if (null crops)
       sb
       (let* ((c (car crops))
-             (cid (crop-id c))
-             (v (find-verdict cid vs))
-             (wk (str-in-list? cid weakest))
-             (stroke (svg/verdict-stroke v wk)))
+             (cid (gd/crop-id c)))
         (render-crops-svg-loop
           (cdr crops) vs weakest
-          (svg/push-crop-box! sb cid (crop-x c) (crop-y c) (crop-w c) (crop-h c) v stroke)))))
+          (svg/svg-push-crop! sb cid (gd/crop-x c) (gd/crop-y c) (gd/crop-w c) (gd/crop-h c)
+                              (find-verdict cid vs) (str-in-list? cid weakest))))))
 
   (def render-crop-sheet-svg ((w i64) (h i64) (crops (list Crop))
                               (vs (list Verdict)) (weakest (list str))) -> str
-    (let* (((sb0 !strbuf) (svg/push-svg-header! (strbuf-new (g/max-i64 w h)) w h))
-           ((sb1 !strbuf) (render-crops-svg-loop crops vs weakest sb0)))
-      (strbuf-to-str (strbuf-push-str! sb1 "</svg>")))))
+    (svg/svg-close (render-crops-svg-loop crops vs weakest (svg/svg-open! w h)))))

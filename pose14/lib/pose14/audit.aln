@@ -1,0 +1,68 @@
+;;; lib/pose14/audit.aln -- PendulumState, PoseAudit, Joint-Pop Check & Verdict Aggregator
+;;; Standalone zero-import pure-Alien leaf (--caps none --strict-types).
+
+(module pose14.audit
+  (export PendulumState make-pendulumstate pendulumstate-theta pendulumstate-omega
+          PoseAudit make-poseaudit poseaudit-pass poseaudit-slide-mm
+          poseaudit-pop-deg poseaudit-clips poseaudit-seam-mm poseaudit-rom-errs
+          check-joint-pop? evaluate-audit-verdict)
+
+  ;; State of a 1-DOF damped hanging prop pendulum (angle rad, angular velocity rad/s).
+  (struct PendulumState
+    (theta f64)
+    (omega f64))
+
+  ;; Aggregated deterministic 4-check motion audit verdict.
+  (struct PoseAudit
+    (pass bool)
+    (slide-mm i64)
+    (pop-deg i64)
+    (clips i64)
+    (seam-mm i64)
+    (rom-errs i64))
+
+  (def- fin? ((x f64)) -> bool (f64= (f64- x x) 0.0))
+  (def- f64-le ((a f64) (b f64)) -> bool (or (f64< a b) (f64= a b)))
+  (def- f64-ge ((a f64) (b f64)) -> bool (or (f64> a b) (f64= a b)))
+  (def- f64-abs ((x f64)) -> f64 (if (f64< x 0.0) (f64- 0.0 x) x))
+
+  (def- round-nonneg-cap ((x f64) (hi i64)) -> i64
+    (let ((r (f64+ x 0.5)))
+      (if (f64-ge r (f64 hi)) hi (f64->int r))))
+
+  ;; Check 2: Frame-to-frame joint angular velocity guard (|cur - prev| <= max-pop-deg).
+  ;; Note: f64-abs >= 0.0 automatically rejects negative max-pop-deg when all inputs are finite.
+  (def check-joint-pop? ((prev-deg f64) (cur-deg f64) (max-pop-deg f64)) -> bool
+    (if (or (not (fin? prev-deg))
+            (not (fin? cur-deg))
+            (not (fin? max-pop-deg)))
+      nil
+      (f64-le (f64-abs (f64- cur-deg prev-deg)) max-pop-deg)))
+
+  ;; Combines all 4 motion checks + ROM error count into a deterministic PoseAudit verdict.
+  (def evaluate-audit-verdict ((slide-m f64) (pop-deg f64) (clip-count i64) (seam-m f64)
+                               (rom-errs i64) (max-slide-m f64) (max-pop-deg f64)
+                               (max-seam-m f64)) -> PoseAudit
+    (if (or (not (fin? slide-m))
+            (not (fin? pop-deg))
+            (not (fin? seam-m))
+            (not (fin? max-slide-m))
+            (not (fin? max-pop-deg))
+            (not (fin? max-seam-m))
+            (f64< slide-m 0.0)
+            (f64< pop-deg 0.0)
+            (f64< seam-m 0.0)
+            (fx< clip-count 0)
+            (fx< rom-errs 0))
+      (make-poseaudit nil 999999 999999 999 999999 999)
+      (let ((ok (and (f64-le slide-m max-slide-m)
+                     (f64-le pop-deg max-pop-deg)
+                     (fx= clip-count 0)
+                     (f64-le seam-m max-seam-m)
+                     (fx= rom-errs 0))))
+        (make-poseaudit ok
+                        (round-nonneg-cap (f64* slide-m 1000.0) 999999)
+                        (round-nonneg-cap pop-deg 999999)
+                        clip-count
+                        (round-nonneg-cap (f64* seam-m 1000.0) 999999)
+                        rom-errs)))))

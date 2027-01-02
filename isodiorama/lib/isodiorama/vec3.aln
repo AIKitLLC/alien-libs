@@ -1,5 +1,5 @@
-;;; lib/isodiorama/vec3.aln -- NaN/Inf-safe scalar & 3D vector math primitives
-;;; Zero-import pure leaf (--caps none --strict-types).
+;;; lib/isodiorama/vec3.aln -- NaN/Inf-Safe Scalar Guards & 3D Vector Math
+;;; Standalone zero-import pure-Alien leaf (--caps none --strict-types).
 
 (module isodiorama.vec3
   (export V3
@@ -38,9 +38,7 @@
   (def safe-f64->i64 ((x f64) (lo i64) (hi i64)) -> i64
     (if (not (is-finite-f64 x))
       lo
-      (let* ((cx (fmin (f64 hi) (fmax (f64 lo) x)))
-             (iv (f64->int cx)))
-        (if (fixnump iv) (fx+ iv 0) lo))))
+      (f64->int (fmin (f64 hi) (fmax (f64 lo) x)))))
 
   (def lerp ((a f64) (b f64) (t0 f64)) -> f64
     (f64+ a (f64* (f64- b a) t0)))
@@ -69,9 +67,10 @@
         (f64- (f64* (vz a) (vx b)) (f64* (vx a) (vz b)))
         (f64- (f64* (vx a) (vy b)) (f64* (vy a) (vx b)))))
 
+  ;; Unit vector; safely falls back to (0, 0, 1) on near-zero, NaN, or infinite magnitude.
   (def vnorm ((a V3)) -> V3
     (let ((l (f64sqrt (vdot a a))))
-      (if (f64> l 0.000001)
+      (if (and (f64> l 0.000001) (f64= (f64- l l) 0.0))
         (vmul a (f64/ 1.0 l))
         (v3 0.0 0.0 1.0))))
 

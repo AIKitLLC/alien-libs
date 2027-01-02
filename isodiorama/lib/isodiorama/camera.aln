@@ -1,0 +1,82 @@
+;;; lib/isodiorama/camera.aln -- Analytic Isometric Orthographic Camera Basis, Ray & Projection
+;;; Standalone zero-import pure-Alien leaf (--caps none --strict-types).
+
+(module isodiorama.camera
+  (export V3 Ray IsoBasis
+          iso-default-yaw iso-default-pitch
+          build-iso-basis-trig make-iso-ray project-world-to-iso-px)
+
+  (type V3 (tuple f64 f64 f64))
+  (type Ray (tuple V3 V3))
+  (type IsoBasis (tuple V3 V3 V3 V3))
+
+  (def- safe-f ((x f64)) -> f64
+    (if (and (f64= x x) (not (f64> x 1000000000.0)) (not (f64< x -1000000000.0))) x 0.0))
+  (def- safe-cl ((x f64) (lo f64) (hi f64)) -> f64
+    (cond
+      ((or (not (f64= x x)) (f64< x lo) (f64> x 1000000000.0)) lo)
+      ((f64> x hi) hi)
+      (t x)))
+
+  ;; Classic isometric angles: yaw = 45 deg (pi/4), pitch = 35.26439 deg (atan(1/sqrt(2))).
+  (def iso-default-yaw () -> f64 0.7853981633974483)
+  (def iso-default-pitch () -> f64 0.6154797086703874)
+
+  ;; Closed-form orthonormal isometric basis (ro, fwd, rgt, upv) from pre-evaluated cos/sin(yaw, pitch).
+  ;; Exact unit vectors by trig identity (zero sqrt, zero div, zero temporary V3 allocations).
+  (def build-iso-basis-trig ((look V3) (cy f64) (sy f64) (cp f64) (sp f64) (dist f64)) -> IsoBasis
+    (let* ((sdist (safe-cl dist 1.5 40.0))
+           (fx (f64* cp sy))
+           (fy (f64* cp cy))
+           (fz (f64- 0.0 sp))
+           (ro (vec (f64- (at look 0) (f64* sdist fx))
+                    (f64- (at look 1) (f64* sdist fy))
+                    (f64+ (at look 2) (f64* sdist sp))))
+           (fwd (vec fx fy fz))
+           (rgt (vec cy (f64- 0.0 sy) 0.0))
+           (upv (vec (f64* sy sp) (f64* cy sp) cp)))
+      (vec ro fwd rgt upv)))
+
+  ;; Parallel orthographic ray for pixel (px, py) in [0..w-1] x [0..h-1] (zero temporary V3 allocations).
+  (def make-iso-ray ((px f64) (py f64) (w i64) (h i64) (zoom f64)
+                     (ro V3) (fwd V3) (rgt V3) (upv V3) (ortho-scale f64)) -> Ray
+    (let* ((sw (if (fx> w 0) w 1))
+           (sh (if (fx> h 0) h 1))
+           (spx (safe-f px))
+           (spy (safe-f py))
+           (sz (safe-cl zoom 0.35 4.0))
+           (os (safe-cl ortho-scale 0.5 20.0))
+           (fsw (f64 sw))
+           (fsh (f64 sh))
+           (nx (f64- (f64* (f64/ (f64+ spx 0.5) fsw) 2.0) 1.0))
+           (ny (f64- 1.0 (f64* (f64/ (f64+ spy 0.5) fsh) 2.0)))
+           (half-h (f64/ os sz))
+           (half-w (f64* half-h (f64/ fsw fsh)))
+           (dx (f64* nx half-w))
+           (dy (f64* ny half-h))
+           (orig (vec (f64+ (at ro 0) (f64+ (f64* (at rgt 0) dx) (f64* (at upv 0) dy)))
+                      (f64+ (at ro 1) (f64+ (f64* (at rgt 1) dx) (f64* (at upv 1) dy)))
+                      (f64+ (at ro 2) (f64+ (f64* (at rgt 2) dx) (f64* (at upv 2) dy))))))
+      (vec orig fwd)))
+
+  ;; Exact inverse of make-iso-ray: projects a 3D world point to (px, py) pixel coordinates (zero temp V3).
+  (def project-world-to-iso-px ((p V3) (w i64) (h i64) (zoom f64)
+                                (ro V3) (rgt V3) (upv V3) (ortho-scale f64)) -> (tuple f64 f64)
+    (let* ((sw (if (fx> w 0) w 1))
+           (sh (if (fx> h 0) h 1))
+           (sz (safe-cl zoom 0.35 4.0))
+           (os (safe-cl ortho-scale 0.5 20.0))
+           (fsw (f64 sw))
+           (fsh (f64 sh))
+           (half-h (f64/ os sz))
+           (half-w (f64* half-h (f64/ fsw fsh)))
+           (rx (f64- (at p 0) (at ro 0)))
+           (ry (f64- (at p 1) (at ro 1)))
+           (rz (f64- (at p 2) (at ro 2)))
+           (dr (f64+ (f64* rx (at rgt 0)) (f64+ (f64* ry (at rgt 1)) (f64* rz (at rgt 2)))))
+           (du (f64+ (f64* rx (at upv 0)) (f64+ (f64* ry (at upv 1)) (f64* rz (at upv 2)))))
+           (nx (f64/ dr half-w))
+           (ny (f64/ du half-h))
+           (px (f64- (f64* (f64* (f64+ nx 1.0) 0.5) fsw) 0.5))
+           (py (f64- (f64* (f64* (f64- 1.0 ny) 0.5) fsh) 0.5)))
+      (vec px py))))

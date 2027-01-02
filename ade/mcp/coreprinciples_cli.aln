@@ -19,9 +19,12 @@
 (def- parse-i64 ((s str)) -> i64
   (let ((n (len s)))
     (cond
-      ((fx= n 0) -9999)
+      ((or (fx= n 0) (fx> n 12)) -9999)
       ((fx= (byte s 0) 45)
-       (if (fx= n 1) -9999 (fx- 0 (parse-i64-loop s 1 n 0))))
+       (if (fx= n 1)
+         -9999
+         (let ((v (parse-i64-loop s 1 n 0)))
+           (if (fx< v 0) -9999 (fx- 0 v)))))
       (t (parse-i64-loop s 0 n 0)))))
 
 (def- parse-bool ((s str)) -> bool

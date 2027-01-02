@@ -1,6 +1,6 @@
 # alien-pose14
 
-Physics-constrained 14-bone procedural pose & analytic 2-bone IK solver in pure [Alien](https://github.com/alienlang/alien). No I/O, no capabilities (`--caps none --strict-types`), composed from 2 zero-import pure sub-leaves (`pose14.rom`, `pose14.checks`) plus Alien stdlib `raster_math` for IK/pendulum trigonometry.
+Physics-constrained 14-bone procedural pose & analytic 2-bone IK solver in pure [Alien](https://github.com/alienlang/alien). No I/O, no capabilities (`--caps none --strict-types`), depending only on Alien stdlib `raster_math`.
 
 ```lisp
 (import pose14 :as p14)
@@ -25,7 +25,6 @@ alien-run --lib-dir alien-libs/pose14/lib --lib-dir ~/.alien/lib your_program.al
 
 ```bash
 make test
-make mutation PIT=/path/to/alien-pit
 ```
 
 ## License

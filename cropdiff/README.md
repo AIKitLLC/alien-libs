@@ -1,6 +1,6 @@
 # alien-cropdiff
 
-Deterministic 5-Crop Diagnostic Refiner & Region-Preserving Visual Diff kernel in pure [Alien](https://github.com/alienlang/alien). No I/O, no capabilities (`--caps none --strict-types`), composed from 3 zero-import pure sub-leaves (`cropdiff.guards`, `cropdiff.pixels`, `cropdiff.svg`).
+Deterministic 5-Crop Diagnostic Refiner & Region-Preserving Visual Diff kernel in pure [Alien](https://github.com/alienlang/alien). No I/O, no imports, no capabilities (`--caps none --strict-types`).
 
 ```lisp
 (import cropdiff :as cd)
@@ -24,7 +24,6 @@ alien-run --lib-dir alien-libs/cropdiff/lib your_program.aln
 
 ```bash
 make test
-make mutation PIT=/path/to/alien-pit
 ```
 
 ## License

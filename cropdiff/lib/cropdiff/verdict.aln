@@ -1,0 +1,100 @@
+;;; lib/cropdiff/verdict.aln -- Region-Preserving Diff Verdict & Refiner Summary Engine
+;;; Standalone zero-import pure-Alien leaf (--caps none --strict-types).
+
+(module cropdiff.verdict
+  (export Verdict make-verdict
+          verdict-id verdict-status verdict-is-target
+          verdict-mae-bps verdict-luma-delta verdict-edge-delta-bps
+          verdict-quality-delta-bps verdict-drift-bps verdict-regression-detected
+          Summary make-summary
+          summary-preserved summary-regression-detected
+          summary-verdict summary-regressed-ids summary-weakest-top3
+          diff-region-verdict-raw summarize-refiner-raw)
+
+  (struct Verdict
+    (id str)
+    (status str)
+    (is-target bool)
+    (mae-bps i64)
+    (luma-delta i64)
+    (edge-delta-bps i64)
+    (quality-delta-bps i64)
+    (drift-bps i64)
+    (regression-detected bool))
+
+  (struct Summary
+    (preserved bool)
+    (regression-detected bool)
+    (verdict str)
+    (regressed-ids (list str))
+    (weakest-top3 (list str)))
+
+  (def- abs-i64 ((x i64)) -> i64
+    (let ((m (fxshr x 60)))
+      (fxxor (fx+ x m) m)))
+
+  (def- min2 ((a i64) (b i64)) -> i64
+    (let ((d (fx- a b)))
+      (fx+ b (fxand d (fxshr d 60)))))
+
+  (def- max2 ((a i64) (b i64)) -> i64
+    (let ((d (fx- a b)))
+      (fx- a (fxand d (fxshr d 60)))))
+
+  (def- clamp-bps ((v i64)) -> i64
+    (min2 10000 (max2 0 v)))
+
+  ;; Region-preserving diff verdict computed from scalar before/after metrics.
+  (def diff-region-verdict-raw ((id str) (b-luma i64) (b-edge i64) (b-q i64)
+                                (a-luma i64) (a-edge i64) (a-q i64)
+                                (mae-bps i64) (is-target bool) (max-regression-bps i64)) -> Verdict
+    (let* ((max-reg (clamp-bps max-regression-bps))
+           (c-mae (clamp-bps mae-bps))
+           (luma-delta (fx- a-luma b-luma))
+           (edge-delta (fx- a-edge b-edge))
+           (q-delta (fx- a-q b-q))
+           (abs-luma-bps (fx/ (fx* (abs-i64 luma-delta) 10000) 255))
+           (drift-bps (min2 10000 (max2 c-mae (max2 abs-luma-bps (fx/ (abs-i64 edge-delta) 2)))))
+           (unchanged (and (fx= c-mae 0) (fx= luma-delta 0) (fx= edge-delta 0)))
+           (neg-max-reg (fx- 0 max-reg))
+           (regressed (if is-target
+                        (fx< q-delta neg-max-reg)
+                        (or (fx> drift-bps max-reg) (fx< q-delta neg-max-reg))))
+           (status (cond
+                     (regressed "regressed")
+                     ((and is-target (fx> q-delta 0)) "improved")
+                     (unchanged "unchanged")
+                     (t "preserved"))))
+      (make-verdict id status is-target c-mae luma-delta edge-delta q-delta drift-bps regressed)))
+
+  (def- collect-regressed ((vs (list Verdict)) (acc (list str))) -> (list str)
+    (cond
+      ((null vs) (reverse acc))
+      ((verdict-regression-detected (car vs))
+       (collect-regressed (cdr vs) (cons (verdict-id (car vs)) acc)))
+      (t (collect-regressed (cdr vs) acc))))
+
+  (def- any-non-target-reg? ((vs (list Verdict))) -> bool
+    (cond
+      ((null vs) nil)
+      ((and (not (verdict-is-target (car vs)))
+            (verdict-regression-detected (car vs))) t)
+      (t (any-non-target-reg? (cdr vs)))))
+
+  (def- any-improved? ((vs (list Verdict))) -> bool
+    (cond
+      ((null vs) nil)
+      ((equal (verdict-status (car vs)) "improved") t)
+      (t (any-improved? (cdr vs)))))
+
+  ;; Summarizes refiner pass given region verdicts and pre-ranked weakest-top3 IDs.
+  (def summarize-refiner-raw ((vs (list Verdict)) (weak3 (list str)) (single-frame bool)) -> Summary
+    (let* ((reg-ids (collect-regressed vs nil))
+           (has-reg (not (null reg-ids)))
+           (preserved (not (any-non-target-reg? vs)))
+           (verdict (cond
+                      (single-frame "single_frame_audit")
+                      (has-reg "reject_regression")
+                      ((any-improved? vs) "accept")
+                      (t "needs_refinement"))))
+      (make-summary preserved has-reg verdict reg-ids weak3))))

@@ -1,10 +1,14 @@
-;;; lib/weightedaxes.aln -- Deterministic 30-Axis Multi-Level Weighted Benchmark & ICE Scorer Facade
+;;; lib/weightedaxes.aln -- Deterministic 30-Axis Multi-Level Weighted Benchmark & ICE Scorer
 ;;;
-;;; Pure (--strict-types --caps none). Composed from 2 zero-import leaves:
-;;;   - weightedaxes.weights : 5-Level x 6-Axis weight profiles & strict validators
-;;;   - weightedaxes.ranking : Competition ranking, stable descending sort, gap & Core Principles v1.0 ICE scorer
+;;; Pure (--strict-types --caps none) facade composing three standalone zero-import leaves:
+;;;   - weightedaxes.profiles : 5-level x 6-axis weight profiles & strict validators
+;;;   - weightedaxes.scoring  : overflow-safe single-pass weighted sums, bps rollups & NaN-safe conversion
+;;;   - weightedaxes.ranking  : competition ranking, stable descending sort & ICE priority tiers
 
 (module weightedaxes
+  (import weightedaxes.profiles :as prof)
+  (import weightedaxes.scoring :as sc)
+  (import weightedaxes.ranking :as rk)
   (export default-level-weights default-axis-weights
           equal-level-weights equal-level-axis-weights
           incumbent-stress-level-weights incumbent-stress-axis-weights
@@ -15,101 +19,48 @@
           axis-gap-raw ice-score-x100 ice-tier-code
           safe-f64-to-score sensitivity-delta-bps)
 
-  (import weightedaxes.weights :as wt)
-  (import weightedaxes.ranking :as rk)
+  (def default-level-weights () -> (vec i64) (prof/default-level-weights))
+  (def default-axis-weights () -> (vec i64) (prof/default-axis-weights))
+  (def equal-level-weights () -> (vec i64) (prof/equal-level-weights))
+  (def equal-level-axis-weights () -> (vec i64) (prof/equal-level-axis-weights))
+  (def incumbent-stress-level-weights () -> (vec i64) (prof/incumbent-stress-level-weights))
+  (def incumbent-stress-axis-weights () -> (vec i64) (prof/incumbent-stress-axis-weights))
 
-  ;; ---- Re-exported Profiles, Validators & Ranking ----
+  (def weights-valid? ((axis-w (vec i64)) (level-w (vec i64))) -> bool
+    (prof/weights-valid? axis-w level-w))
 
-  (def default-level-weights () -> (vec i64) (wt/default-level-weights))
-  (def default-axis-weights () -> (vec i64) (wt/default-axis-weights))
-  (def equal-level-weights () -> (vec i64) (wt/equal-level-weights))
-  (def equal-level-axis-weights () -> (vec i64) (wt/equal-level-axis-weights))
-  (def incumbent-stress-level-weights () -> (vec i64) (wt/incumbent-stress-level-weights))
-  (def incumbent-stress-axis-weights () -> (vec i64) (wt/incumbent-stress-axis-weights))
-  (def weights-valid? ((axis-w (vec i64)) (level-w (vec i64))) -> bool (wt/weights-valid? axis-w level-w))
-  (def scores-valid? ((scores (vec i64))) -> bool (wt/scores-valid? scores))
-  (def rank-of-index ((totals (vec i64)) (idx i64)) -> i64 (rk/rank-of-index totals idx))
-  (def sort-indices-desc ((totals (vec i64))) -> (vec i64) (rk/sort-indices-desc totals))
+  (def scores-valid? ((scores (vec i64))) -> bool
+    (prof/scores-valid? scores))
+
+  (def weighted-raw-sum ((scores (vec i64)) (axis-w (vec i64))) -> i64
+    (sc/weighted-raw-sum scores axis-w))
+
+  (def weighted-score-bps ((scores (vec i64)) (axis-w (vec i64))) -> i64
+    (sc/weighted-score-bps scores axis-w))
+
+  (def level-score-bps ((scores (vec i64)) (axis-w (vec i64)) (lvl i64)) -> i64
+    (sc/level-score-bps scores axis-w lvl))
+
+  (def level-contrib-bps ((scores (vec i64)) (axis-w (vec i64)) (lvl i64)) -> i64
+    (sc/level-contrib-bps scores axis-w lvl))
+
+  (def rank-of-index ((totals (vec i64)) (idx i64)) -> i64
+    (rk/rank-of-index totals idx))
+
+  (def sort-indices-desc ((totals (vec i64))) -> (vec i64)
+    (rk/sort-indices-desc totals))
+
   (def axis-gap-raw ((leader-score i64) (subject-score i64) (axis-weight i64)) -> i64
-    (rk/axis-gap-raw leader-score subject-score axis-weight))
+    (sc/axis-gap-raw leader-score subject-score axis-weight))
+
   (def ice-score-x100 ((impact i64) (confidence i64) (effort i64)) -> i64
     (rk/ice-score-x100 impact confidence effort))
-  (def ice-tier-code ((score-x100 i64)) -> i64 (rk/ice-tier-code score-x100))
-  (def safe-f64-to-score ((x f64)) -> i64 (rk/safe-f64-to-score x))
 
-  ;; ---- Fused Single-Pass Weighted Scoring Kernel ----
+  (def ice-tier-code ((score-x100 i64)) -> i64
+    (rk/ice-tier-code score-x100))
 
-  ;; Single-pass fused bounds check [0, 100] + dot product over [idx, end); returns -1 if any score is out of range.
-  (def- dot-checked ((scores (vec i64)) (axis-w (vec i64)) (idx i64) (end i64) (acc i64)) -> i64
-    (if (fx>= idx end)
-      acc
-      (let ((s (vec-ref scores idx)))
-        (if (or (fx< s 0) (fx> s 100))
-          -1
-          (dot-checked scores axis-w (fx+ idx 1) end
-                       (fx+ acc (fx* s (vec-ref axis-w idx))))))))
+  (def safe-f64-to-score ((x f64)) -> i64
+    (sc/safe-f64-to-score x))
 
-  ;; Tail-recursive dot product over [idx, end) for already-validated scores.
-  (def- dot-range ((scores (vec i64)) (axis-w (vec i64)) (idx i64) (end i64) (acc i64)) -> i64
-    (if (fx>= idx end)
-      acc
-      (dot-range scores axis-w (fx+ idx 1) end
-                 (fx+ acc (fx* (vec-ref scores idx) (vec-ref axis-w idx))))))
-
-  ;; Tail-recursive weight sum over [idx, end).
-  (def- sum-range ((axis-w (vec i64)) (idx i64) (end i64) (acc i64)) -> i64
-    (if (fx>= idx end)
-      acc
-      (sum-range axis-w (fx+ idx 1) end (fx+ acc (vec-ref axis-w idx)))))
-
-  ;; Exact raw weighted sum: sum_{i=0..29} (scores[i] * axis-w[i]) in [0, 1000000], or -1 on invalid input.
-  (def weighted-raw-sum ((scores (vec i64)) (axis-w (vec i64))) -> i64
-    (if (or (not (fx= (vec-len scores) 30))
-            (not (fx= (vec-len axis-w) 30)))
-      -1
-      (dot-checked scores axis-w 0 30 0)))
-
-  ;; Overall weighted score in bps (0..10000, where 8425 = 84.25/100.00), half-up rounded; -1 on invalid input.
-  (def weighted-score-bps ((scores (vec i64)) (axis-w (vec i64))) -> i64
-    (let ((raw (weighted-raw-sum scores axis-w)))
-      (if (fx< raw 0)
-        -1
-        (fx/ (fx+ raw 50) 100))))
-
-  ;; Normalized level score in bps (0..10000) for level lvl in [0..4]; -1 on invalid input.
-  (def level-score-bps ((scores (vec i64)) (axis-w (vec i64)) (lvl i64)) -> i64
-    (if (or (fx< lvl 0)
-            (fx>= lvl 5)
-            (not (wt/scores-valid? scores))
-            (not (fx= (vec-len axis-w) 30)))
-      -1
-      (let* ((base (fx* lvl 6))
-             (end (fx+ base 6))
-             (raw (dot-range scores axis-w base end 0))
-             (wsum (sum-range axis-w base end 0)))
-        (if (fx<= wsum 0)
-          -1
-          (fx/ (fx+ (fx* raw 100) (fx/ wsum 2)) wsum)))))
-
-  ;; Contribution of level lvl in [0..4] toward the 10000-bps overall score; -1 on invalid input.
-  (def level-contrib-bps ((scores (vec i64)) (axis-w (vec i64)) (lvl i64)) -> i64
-    (if (or (fx< lvl 0)
-            (fx>= lvl 5)
-            (not (wt/scores-valid? scores))
-            (not (fx= (vec-len axis-w) 30)))
-      -1
-      (let* ((base (fx* lvl 6))
-             (raw (dot-range scores axis-w base (fx+ base 6) 0)))
-        (fx/ (fx+ raw 50) 100))))
-
-  ;; Sensitivity delta in bps: score(alt-w) - score(base-w), validating scores once; -10001 on invalid input.
   (def sensitivity-delta-bps ((scores (vec i64)) (base-w (vec i64)) (alt-w (vec i64))) -> i64
-    (if (or (not (fx= (vec-len base-w) 30))
-            (not (fx= (vec-len alt-w) 30)))
-      -10001
-      (let ((raw-b (weighted-raw-sum scores base-w)))
-        (if (fx< raw-b 0)
-          -10001
-          (let ((b (fx/ (fx+ raw-b 50) 100))
-                (a (fx/ (fx+ (dot-range scores alt-w 0 30 0) 50) 100)))
-            (fx- a b)))))))
+    (sc/sensitivity-delta-bps scores base-w alt-w)))

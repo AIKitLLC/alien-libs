@@ -1,8 +1,8 @@
 # alien-coreprinciples
 
-Deterministic runtime primitives for **Core Principles v1.0** (Root WHY First, SKY evidence-only, 2-Tier Reflective Symbiosis, 3-Layer Filter & Security First, Decision Doctrine `Score = Impact × Confidence ÷ Effort`) in pure [Alien](https://github.com/alienlang/alien).
+Deterministic runtime primitives for **Core Principles v1.0** (`AIKitLLC/lumilink-be#8033` — Root WHY First, SKY evidence-only, 2-Tier Reflective Symbiosis, 3-Layer Filter & Security First, Decision Doctrine `Score = Impact × Confidence ÷ Effort`) in pure [Alien](https://github.com/alienlang/alien).
 
-No I/O, no capabilities (`--caps none --strict-types`), composed from 4 zero-import pure sub-leaves (`coreprinciples.scoring`, `coreprinciples.hash`, `coreprinciples.audit`, `coreprinciples.json`).
+No I/O, no imports, no capabilities (`--caps none --strict-types`).
 
 ```lisp
 (import coreprinciples :as cp)
@@ -31,7 +31,6 @@ alien-run --lib-dir alien-libs/coreprinciples/lib your_program.aln
 
 ```bash
 make test
-make mutation PIT=/path/to/alien-pit
 ```
 
 ## License

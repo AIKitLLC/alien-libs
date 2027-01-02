@@ -1,0 +1,102 @@
+;;; lib/pose14/geom.aln -- 3D Vector Geometry, Timing Phases & Spatial Motion Self-Checks
+;;; Standalone zero-import pure-Alien leaf (--caps none --strict-types).
+
+(module pose14.geom
+  (export Vec3 make-vec3 vec3-x vec3-y vec3-z
+          vec3-finite? vec3-dist point-seg-dist3
+          delayed-phase impact-frame-index
+          check-foot-slide? check-capsule-clear? check-loop-seam?)
+
+  ;; 3D Cartesian vector in meters (X=actor-left, Y=rear, Z=up).
+  (struct Vec3
+    (x f64)
+    (y f64)
+    (z f64))
+
+  (def- fin? ((x f64)) -> bool (f64= (f64- x x) 0.0))
+  (def- f64-le ((a f64) (b f64)) -> bool (or (f64< a b) (f64= a b)))
+  (def- f64-ge ((a f64) (b f64)) -> bool (or (f64> a b) (f64= a b)))
+  (def- f64-abs ((x f64)) -> f64 (if (f64< x 0.0) (f64- 0.0 x) x))
+
+  (def- f64-clamp01 ((x f64)) -> f64
+    (cond
+      ((f64< x 0.0) 0.0)
+      ((f64> x 1.0) 1.0)
+      (t x)))
+
+  ;; Returns t iff all three coordinates of v are finite IEEE-754 f64 numbers.
+  (def vec3-finite? ((v Vec3)) -> bool
+    (and (fin? (vec3-x v))
+         (fin? (vec3-y v))
+         (fin? (vec3-z v))))
+
+  ;; Euclidean 3D distance between a and b, or -1.0 if any coordinate is non-finite.
+  (def vec3-dist ((a Vec3) (b Vec3)) -> f64
+    (if (and (vec3-finite? a) (vec3-finite? b))
+      (let ((dx (f64- (vec3-x a) (vec3-x b)))
+            (dy (f64- (vec3-y a) (vec3-y b)))
+            (dz (f64- (vec3-z a) (vec3-z b))))
+        (f64sqrt (f64+ (f64* dx dx) (f64+ (f64* dy dy) (f64* dz dz)))))
+      -1.0))
+
+  ;; Shortest 3D Euclidean distance from point p to line segment a..b (-1.0 if non-finite).
+  ;; Computes closest-point offset inline with zero temporary Vec3 allocation.
+  (def point-seg-dist3 ((p Vec3) (a Vec3) (b Vec3)) -> f64
+    (if (not (and (vec3-finite? p) (vec3-finite? a) (vec3-finite? b)))
+      -1.0
+      (let* ((ax (vec3-x a)) (ay (vec3-y a)) (az (vec3-z a))
+             (abx (f64- (vec3-x b) ax))
+             (aby (f64- (vec3-y b) ay))
+             (abz (f64- (vec3-z b) az))
+             (l2 (f64+ (f64* abx abx) (f64+ (f64* aby aby) (f64* abz abz)))))
+        (if (f64-le l2 1.0e-12)
+          (vec3-dist p a)
+          (let* ((apx (f64- (vec3-x p) ax))
+                 (apy (f64- (vec3-y p) ay))
+                 (apz (f64- (vec3-z p) az))
+                 (proj (f64/ (f64+ (f64* apx abx) (f64+ (f64* apy aby) (f64* apz abz))) l2))
+                 (u (f64-clamp01 proj))
+                 (dx (f64- apx (f64* abx u)))
+                 (dy (f64- apy (f64* aby u)))
+                 (dz (f64- apz (f64* abz u))))
+            (f64sqrt (f64+ (f64* dx dx) (f64+ (f64* dy dy) (f64* dz dz)))))))))
+
+  ;; Normalized looping phase in [0.0, 1.0) delayed by lag-frames (0.0 on invalid counts).
+  ;; Alien fxmod is Euclidean non-negative modulo into [0, frame-count).
+  (def delayed-phase ((frame-idx i64) (frame-count i64) (lag-frames i64)) -> f64
+    (if (or (fx<= frame-count 0) (fx< lag-frames 0))
+      0.0
+      (f64/ (f64 (fxmod (fx- frame-idx lag-frames) frame-count)) (f64 frame-count))))
+
+  ;; Deterministic impact frame index round(impact-t-s * fps) clamped to [0, frame-count - 1].
+  (def impact-frame-index ((impact-t-s f64) (fps i64) (frame-count i64)) -> i64
+    (if (or (not (fin? impact-t-s)) (f64< impact-t-s 0.0) (fx<= fps 0) (fx< frame-count 1))
+      -1
+      (let* ((raw (f64+ (f64* impact-t-s (f64 fps)) 0.5))
+             (hi (fx- frame-count 1)))
+        (if (f64-ge raw (f64 hi))
+          hi
+          (f64->int raw)))))
+
+  ;; Check 1: Planted foot slide & floor-contact guard (<= max-slide-m).
+  (def check-foot-slide? ((prev-foot Vec3) (cur-foot Vec3) (max-slide-m f64)) -> bool
+    (if (not (fin? max-slide-m))
+      nil
+      (let ((d (vec3-dist prev-foot cur-foot)))
+        (and (f64-ge d 0.0)
+             (f64-le d max-slide-m)
+             (f64-le (f64-abs (vec3-z cur-foot)) max-slide-m)))))
+
+  ;; Check 3: Non-adjacent point-to-capsule clearance guard (dist >= min-clear-m).
+  (def check-capsule-clear? ((pt Vec3) (seg-a Vec3) (seg-b Vec3) (min-clear-m f64)) -> bool
+    (if (or (not (fin? min-clear-m)) (f64< min-clear-m 0.0))
+      nil
+      (let ((d (point-seg-dist3 pt seg-a seg-b)))
+        (and (f64-ge d 0.0) (f64-ge d min-clear-m)))))
+
+  ;; Check 4: Walk-loop seam continuity guard (dist(first, last) <= max-seam-m).
+  (def check-loop-seam? ((first-pt Vec3) (last-pt Vec3) (max-seam-m f64)) -> bool
+    (if (not (fin? max-seam-m))
+      nil
+      (let ((d (vec3-dist first-pt last-pt)))
+        (and (f64-ge d 0.0) (f64-le d max-seam-m))))))

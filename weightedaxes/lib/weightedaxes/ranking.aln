@@ -1,10 +1,8 @@
-;;; lib/weightedaxes/ranking.aln -- Competition Ranking, Stable Sort, Gap & ICE Priority Kernel
-;;; Zero-import pure leaf (--caps none --strict-types).
+;;; lib/weightedaxes/ranking.aln -- Competition Ranking, Stable Descending Sort & ICE Decision Doctrine
+;;; Standalone zero-import pure-Alien leaf (--caps none --strict-types).
 
 (module weightedaxes.ranking
-  (export rank-of-index sort-indices-desc
-          axis-gap-raw ice-score-x100 ice-tier-code
-          safe-f64-to-score)
+  (export rank-of-index sort-indices-desc ice-score-x100 ice-tier-code)
 
   ;; Counts entries in totals strictly greater than target.
   (def- count-greater ((totals (vec i64)) (target i64) (i i64) (n i64) (rank i64)) -> i64
@@ -20,12 +18,6 @@
         -1
         (count-greater totals (vec-ref totals idx) 0 n 1))))
 
-  ;; Initializes a unique vector with 0, 1, ..., n-1.
-  (def- fill-iota ((dst (!vec i64)) (i i64) (n i64)) -> (!vec i64)
-    (if (fx>= i n)
-      dst
-      (fill-iota (put dst i i) (fx+ i 1) n)))
-
   ;; Shifts elements smaller than key-val rightward and inserts key-idx stably.
   (def- insert-desc ((totals (vec i64)) (ord (!vec i64)) (j i64) (key-idx i64) (key-val i64)) -> (!vec i64)
     (if (fx< j 0)
@@ -35,32 +27,21 @@
           (insert-desc totals (put ord (fx+ j 1) prev-idx) (fx- j 1) key-idx key-val)
           (put ord (fx+ j 1) key-idx)))))
 
-  ;; Insertion-sort outer pass for descending order.
+  ;; Single-pass fused iota + stable descending insertion sort (skips separate fill-iota pass).
   (def- sort-desc-loop ((totals (vec i64)) (ord (!vec i64)) (i i64) (n i64)) -> (vec i64)
     (if (fx>= i n)
       (let ((done ord)) done)
-      (let* ((key-idx (vec-ref ord i))
-             (key-val (vec-ref totals key-idx)))
-        (sort-desc-loop totals (insert-desc totals ord (fx- i 1) key-idx key-val) (fx+ i 1) n))))
+      (sort-desc-loop totals
+                      (insert-desc totals ord (fx- i 1) i (vec-ref totals i))
+                      (fx+ i 1)
+                      n)))
 
   ;; Stable descending insertion sort returning indices [0..n-1] ordered by totals[idx] desc (lower index wins ties).
   (def sort-indices-desc ((totals (vec i64))) -> (vec i64)
     (let ((n (vec-len totals)))
-      (sort-desc-loop totals (fill-iota (vec-make n n) 0 n) 1 n)))
+      (sort-desc-loop totals (vec-make n 0) 1 n)))
 
-  ;; Exact raw weighted gap on one axis: max(0, leader - subject) * axis-weight, or -1 on invalid bounds.
-  (def axis-gap-raw ((leader-score i64) (subject-score i64) (axis-weight i64)) -> i64
-    (cond
-      ((or (fx< leader-score 0)
-           (fx> leader-score 100)
-           (fx< subject-score 0)
-           (fx> subject-score 100)
-           (fx<= axis-weight 0))
-       -1)
-      ((fx< leader-score subject-score) 0)
-      (t (fx* (fx- leader-score subject-score) axis-weight))))
-
-  ;; Core Principles v1.0 Decision Doctrine: Score = (I * C / E) * 100, half-up rounded.
+  ;; Core Principles v1.0 (lumilink-be#8033) Decision Doctrine: Score = (I * C / E) * 100, half-up rounded.
   ;; Inputs I, C, E must lie in [1, 5]; returns -1 on invalid input.
   (def ice-score-x100 ((impact i64) (confidence i64) (effort i64)) -> i64
     (if (or (fx< impact 1) (fx> impact 5)
@@ -76,12 +57,4 @@
       ((fx>= score-x100 1000) 0)
       ((fx>= score-x100 600) 1)
       ((fx>= score-x100 300) 2)
-      (t 3)))
-
-  ;; Safe IEEE-754 f64 telemetry score [0.0, 100.0] -> integer [0, 100] (half-up); rejects NaN / +/-Inf / out-of-range with -1.
-  (def safe-f64-to-score ((x f64)) -> i64
-    (if (or (not (f64= (f64- x x) 0.0))
-            (f64< x 0.0)
-            (f64> x 100.0))
-      -1
-      (f64->int (f64+ x 0.5)))))
+      (t 3))))

@@ -1,0 +1,116 @@
+;;; lib/weightedaxes/scoring.aln -- Overflow-Safe Single-Pass 30-Axis Weighted Scoring & Telemetry Guards
+;;; Standalone zero-import pure-Alien leaf (--caps none --strict-types).
+
+(module weightedaxes.scoring
+  (export weighted-raw-sum weighted-score-bps
+          level-score-bps level-contrib-bps
+          axis-gap-raw safe-f64-to-score sensitivity-delta-bps)
+
+  ;; Validates scores[i..end) are all in [0, 100].
+  (def- scores-range-ok? ((scores (vec i64)) (i i64) (end i64)) -> bool
+    (if (fx>= i end)
+      t
+      (let ((s (vec-ref scores i)))
+        (if (or (fx< s 0) (fx> s 100))
+          nil
+          (scores-range-ok? scores (fx+ i 1) end)))))
+
+  ;; Single-pass fused score/weight validation + dot product + weight sum over [idx, end).
+  ;; Enforces scores in [0, 100], axis weights >= 0, and running weight sum <= 10000 (overflow-proof).
+  (def- dot-checked ((scores (vec i64)) (axis-w (vec i64)) (idx i64) (end i64) (acc i64) (wsum i64))
+    -> (values i64 i64)
+    (if (fx>= idx end)
+      (values acc wsum)
+      (let ((s (vec-ref scores idx))
+            (w (vec-ref axis-w idx)))
+        (if (or (fx< s 0) (fx> s 100) (fx< w 0) (fx> w (fx- 10000 wsum)))
+          (values -1 -1)
+          (dot-checked scores axis-w (fx+ idx 1) end (fx+ acc (fx* s w)) (fx+ wsum w))))))
+
+  ;; Exact raw weighted sum: sum_{i=0..29} (scores[i] * axis-w[i]) in [0, 1000000], or -1 on invalid input.
+  (def weighted-raw-sum ((scores (vec i64)) (axis-w (vec i64))) -> i64
+    (if (or (not (fx= (vec-len scores) 30))
+            (not (fx= (vec-len axis-w) 30)))
+      -1
+      (bind (raw _wsum) (dot-checked scores axis-w 0 30 0 0)
+        raw)))
+
+  ;; Overall weighted score in bps (0..10000, where 8425 = 84.25/100.00), half-up rounded; -1 on invalid input.
+  (def weighted-score-bps ((scores (vec i64)) (axis-w (vec i64))) -> i64
+    (let ((raw (weighted-raw-sum scores axis-w)))
+      (if (fx< raw 0)
+        -1
+        (fx/ (fx+ raw 50) 100))))
+
+  ;; Normalized level score in bps (0..10000) for level lvl in [0..4]; -1 on invalid input.
+  (def level-score-bps ((scores (vec i64)) (axis-w (vec i64)) (lvl i64)) -> i64
+    (if (or (fx< lvl 0)
+            (fx>= lvl 5)
+            (not (fx= (vec-len scores) 30))
+            (not (fx= (vec-len axis-w) 30)))
+      -1
+      (let* ((base (fx* lvl 6))
+             (end (fx+ base 6)))
+        (if (and (scores-range-ok? scores 0 base) (scores-range-ok? scores end 30))
+          (bind (raw wsum) (dot-checked scores axis-w base end 0 0)
+            (if (or (fx< raw 0) (fx<= wsum 0))
+              -1
+              (fx/ (fx+ (fx* raw 100) (fx/ wsum 2)) wsum)))
+          -1))))
+
+  ;; Contribution of level lvl in [0..4] toward the 10000-bps overall score; -1 on invalid input.
+  (def level-contrib-bps ((scores (vec i64)) (axis-w (vec i64)) (lvl i64)) -> i64
+    (if (or (fx< lvl 0)
+            (fx>= lvl 5)
+            (not (fx= (vec-len scores) 30))
+            (not (fx= (vec-len axis-w) 30)))
+      -1
+      (let* ((base (fx* lvl 6))
+             (end (fx+ base 6)))
+        (if (and (scores-range-ok? scores 0 base) (scores-range-ok? scores end 30))
+          (bind (raw _wsum) (dot-checked scores axis-w base end 0 0)
+            (if (fx< raw 0) -1 (fx/ (fx+ raw 50) 100)))
+          -1))))
+
+  ;; Exact raw weighted gap on one axis: max(0, leader - subject) * axis-weight, or -1 on invalid bounds.
+  (def axis-gap-raw ((leader-score i64) (subject-score i64) (axis-weight i64)) -> i64
+    (if (or (fx< leader-score 0)
+            (fx> leader-score 100)
+            (fx< subject-score 0)
+            (fx> subject-score 100)
+            (fx<= axis-weight 0))
+      -1
+      (let ((diff (fx- leader-score subject-score)))
+        (if (fx< diff 1) 0 (fx* diff axis-weight)))))
+
+  ;; Safe IEEE-754 f64 telemetry score [0.0, 100.0] -> integer [0, 100] (half-up); rejects NaN / +/-Inf / out-of-range with -1.
+  (def safe-f64-to-score ((x f64)) -> i64
+    (if (or (not (f64= x x))
+            (f64< x 0.0)
+            (f64> x 100.0))
+      -1
+      (f64->int (f64+ x 0.5))))
+
+  ;; Single-pass fused sensitivity delta loop computing base and alt weighted sums simultaneously.
+  (def- sens-loop ((scores (vec i64)) (bw (vec i64)) (aw (vec i64)) (i i64)
+                   (br i64) (bws i64) (ar i64) (aws i64)) -> i64
+    (if (fx>= i 30)
+      (fx- (fx/ (fx+ ar 50) 100) (fx/ (fx+ br 50) 100))
+      (let ((s (vec-ref scores i))
+            (w0 (vec-ref bw i))
+            (w1 (vec-ref aw i)))
+        (if (or (fx< s 0) (fx> s 100)
+                (fx< w0 0) (fx> w0 (fx- 10000 bws))
+                (fx< w1 0) (fx> w1 (fx- 10000 aws)))
+          -10001
+          (sens-loop scores bw aw (fx+ i 1)
+                     (fx+ br (fx* s w0)) (fx+ bws w0)
+                     (fx+ ar (fx* s w1)) (fx+ aws w1))))))
+
+  ;; Sensitivity delta in bps: score(alt-w) - score(base-w), or -10001 if either input is invalid.
+  (def sensitivity-delta-bps ((scores (vec i64)) (base-w (vec i64)) (alt-w (vec i64))) -> i64
+    (if (or (not (fx= (vec-len scores) 30))
+            (not (fx= (vec-len base-w) 30))
+            (not (fx= (vec-len alt-w) 30)))
+      -10001
+      (sens-loop scores base-w alt-w 0 0 0 0 0))))

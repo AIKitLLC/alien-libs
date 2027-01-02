@@ -1,9 +1,9 @@
-;;; lib/isodiorama.aln -- Pure-Alien (--caps none) Isometric Dollhouse Diorama Library Facade
-;;; Composed from 3 zero-import pure leaves + Alien stdlib `ml.math_pure`:
-;;;   - isodiorama.vec3     : Zero-import NaN/Inf-safe scalar & V3 vector primitives
-;;;   - isodiorama.lighting : Zero-import 2-wall dollhouse cutaway culling & 3-mood lighting
-;;;   - isodiorama.picking  : Zero-import zero-alloc ray-AABB hotspot hit-testing & pixel bounds
-;;;   - isodiorama          : Isometric orthographic camera basis, parallel rays & world->px projection
+;;; lib/isodiorama.aln -- Pure-Alien (--caps none) Isometric Dollhouse Diorama Leaf Library
+;;; Facade composing four standalone zero-import leaves + Alien stdlib ml.math_pure (sin/cos):
+;;;   - isodiorama.vec3    : NaN/Inf-safe scalar guards & 3D vector math
+;;;   - isodiorama.camera  : Closed-form isometric camera basis, parallel rays & world->px projection
+;;;   - isodiorama.cull    : Open-front 2-wall dollhouse cutaway culling & 3-mood lighting curves
+;;;   - isodiorama.picking : Zero-alloc ray-AABB hotspot hit-testing & pixel coordinate validation
 
 (module isodiorama
   (export V3
@@ -47,36 +47,20 @@
           ray-aabb-t
           pick-hotspot-aabb)
 
-  (import isodiorama.vec3 :as v)
-  (import isodiorama.lighting :as lt)
-  (import isodiorama.picking :as pk)
   (import ml.math_pure :as mp)
+  (import isodiorama.vec3 :as v)
+  (import isodiorama.camera :as cam)
+  (import isodiorama.cull :as cull)
+  (import isodiorama.picking :as pick)
 
-  ;; -------------------- Types --------------------
+  ;; ---- Types ----
   (type V3 (tuple f64 f64 f64))
   (type Ray (tuple V3 V3))
   (type IsoBasis (tuple V3 V3 V3 V3))
   (type MoodPalette (tuple V3 V3 V3 V3))
   (type HotspotSpec (tuple i64 V3 V3))
 
-  ;; -------------------- Private Unboxed Helpers for Camera Hot Path --------------------
-  (def- fin-u? ((x f64)) -> bool
-    (and (f64= x x) (f64< x 1000000000.0) (f64> x -1000000000.0)))
-
-  (def- safe-u ((x f64) (fb f64)) -> f64
-    (if (fin-u? x) x fb))
-
-  (def- clamp-u ((x f64) (lo f64) (hi f64)) -> f64
-    (if (fin-u? x)
-      (let ((m (if (f64> lo x) lo x)))
-        (if (f64< hi m) hi m))
-      lo))
-
-  (def- vnorm-xy ((x f64) (y f64)) -> V3
-    (let ((inv (f64/ 1.0 (f64sqrt (f64+ (f64* x x) (f64* y y))))))
-      (vec (f64* x inv) (f64* y inv) 0.0)))
-
-  ;; -------------------- Re-exported Scalar & Vector Math --------------------
+  ;; ---- Safe Scalar & Vector Math ----
   (def fabs ((x f64)) -> f64 (v/fabs x))
   (def fmin ((a f64) (b f64)) -> f64 (v/fmin a b))
   (def fmax ((a f64) (b f64)) -> f64 (v/fmax a b))
@@ -99,84 +83,42 @@
   (def vnorm ((a V3)) -> V3 (v/vnorm a))
   (def lerp-v3 ((a V3) (b V3) (t0 f64)) -> V3 (v/lerp-v3 a b t0))
 
-  ;; -------------------- Isometric Orthographic Camera --------------------
-  ;; Classic isometric angles: yaw = 45 deg (pi/4), pitch = 35.26439 deg (atan(1/sqrt(2)))
-  (def iso-default-yaw () -> f64 0.7853981633974483)
-  (def iso-default-pitch () -> f64 0.6154797086703874)
+  ;; ---- Isometric Orthographic Camera ----
+  (def iso-default-yaw () -> f64 (cam/iso-default-yaw))
+  (def iso-default-pitch () -> f64 (cam/iso-default-pitch))
 
   ;; Builds orthonormal isometric basis (ro, fwd, rgt, upv) looking at `look`.
-  ;; Computes exact analytical trig vectors directly with zero intermediate V3 allocations.
   (def build-iso-basis ((look V3) (yaw f64) (pitch f64) (dist f64)) -> IsoBasis
-    (let* ((syaw (safe-u yaw 0.7853981633974483))
-           (spitch (clamp-u pitch 0.15 1.35))
-           (sdist (clamp-u dist 1.5 40.0))
-           (cy (mp/cos syaw))
-           (sy (mp/sin syaw))
-           (cp (mp/cos spitch))
-           (sp (mp/sin spitch))
-           (fx (f64* cp sy))
-           (fy (f64* cp cy))
-           (fz (f64- 0.0 sp))
-           (ro (vec (f64- (at look 0) (f64* sdist fx))
-                    (f64- (at look 1) (f64* sdist fy))
-                    (f64+ (at look 2) (f64* sdist sp))))
-           (fwd (vec fx fy fz))
-           (rgt (vnorm-xy fy (f64- 0.0 fx)))
-           (rx (at rgt 0)) (ry (at rgt 1))
-           (upv (vec (f64* ry fz)
-                     (f64- 0.0 (f64* rx fz))
-                     (f64- (f64* rx fy) (f64* ry fx)))))
-      (vec ro fwd rgt upv)))
+    (let ((syaw (v/safe-f64 yaw 0.7853981633974483))
+          (spitch (v/safe-clamp pitch 0.15 1.35)))
+      (cam/build-iso-basis-trig look (mp/cos syaw) (mp/sin syaw) (mp/cos spitch) (mp/sin spitch) dist)))
 
-  ;; Parallel orthographic ray for pixel (px, py) in [0..w-1] x [0..h-1].
   (def make-iso-ray ((px f64) (py f64) (w i64) (h i64) (zoom f64)
                      (ro V3) (fwd V3) (rgt V3) (upv V3) (ortho-scale f64)) -> Ray
-    (let* ((sw (if (fx> w 0) w 1))
-           (sh (if (fx> h 0) h 1))
-           (fsw (f64 sw))
-           (fsh (f64 sh))
-           (spx (safe-u px 0.0))
-           (spy (safe-u py 0.0))
-           (sz (clamp-u zoom 0.35 4.0))
-           (os (clamp-u ortho-scale 0.5 20.0))
-           (nx (f64- (f64* (f64/ (f64+ spx 0.5) fsw) 2.0) 1.0))
-           (ny (f64- 1.0 (f64* (f64/ (f64+ spy 0.5) fsh) 2.0)))
-           (half-h (f64/ os sz))
-           (half-w (f64* half-h (f64/ fsw fsh)))
-           (ux (f64* nx half-w))
-           (uy (f64* ny half-h))
-           (orig (vec (f64+ (at ro 0) (f64+ (f64* (at rgt 0) ux) (f64* (at upv 0) uy)))
-                      (f64+ (at ro 1) (f64+ (f64* (at rgt 1) ux) (f64* (at upv 1) uy)))
-                      (f64+ (at ro 2) (f64+ (f64* (at rgt 2) ux) (f64* (at upv 2) uy))))))
-      (vec orig fwd)))
+    (cam/make-iso-ray px py w h zoom ro fwd rgt upv ortho-scale))
 
-  ;; Exact inverse of make-iso-ray: projects a 3D world point to (px, py) pixel coordinates.
   (def project-world-to-iso-px ((p V3) (w i64) (h i64) (zoom f64)
                                 (ro V3) (rgt V3) (upv V3) (ortho-scale f64)) -> (tuple f64 f64)
-    (let* ((sw (if (fx> w 0) w 1))
-           (sh (if (fx> h 0) h 1))
-           (fsw (f64 sw))
-           (fsh (f64 sh))
-           (sz (clamp-u zoom 0.35 4.0))
-           (os (clamp-u ortho-scale 0.5 20.0))
-           (half-h (f64/ os sz))
-           (half-w (f64* half-h (f64/ fsw fsh)))
-           (rx (f64- (at p 0) (at ro 0)))
-           (ry (f64- (at p 1) (at ro 1)))
-           (rz (f64- (at p 2) (at ro 2)))
-           (nx (f64/ (f64+ (f64* rx (at rgt 0)) (f64+ (f64* ry (at rgt 1)) (f64* rz (at rgt 2)))) half-w))
-           (ny (f64/ (f64+ (f64* rx (at upv 0)) (f64+ (f64* ry (at upv 1)) (f64* rz (at upv 2)))) half-h))
-           (px (f64- (f64* (f64* (f64+ nx 1.0) 0.5) fsw) 0.5))
-           (py (f64- (f64* (f64* (f64- 1.0 ny) 0.5) fsh) 0.5)))
-      (vec px py)))
+    (cam/project-world-to-iso-px p w h zoom ro rgt upv ortho-scale))
 
-  ;; -------------------- Re-exported Lighting & Picking --------------------
-  (def dollhouse-wall-visible ((wall-id i64) (fwd V3)) -> bool (lt/dollhouse-wall-visible wall-id fwd))
-  (def dollhouse-back-wall-signs ((fwd V3)) -> (tuple i64 i64) (lt/dollhouse-back-wall-signs fwd))
-  (def mood-preset-t ((mood-id i64)) -> f64 (lt/mood-preset-t mood-id))
-  (def mood-palette ((theme-t f64)) -> MoodPalette (lt/mood-palette theme-t))
-  (def mood-ambient ((theme-t f64)) -> f64 (lt/mood-ambient theme-t))
-  (def mood-emissive-boost ((theme-t f64)) -> f64 (lt/mood-emissive-boost theme-t))
-  (def validate-pixel-coord ((px i64) (py i64) (w i64) (h i64)) -> bool (pk/validate-pixel-coord px py w h))
-  (def ray-aabb-t ((ro V3) (rd V3) (center V3) (half V3)) -> f64 (pk/ray-aabb-t ro rd center half))
-  (def pick-hotspot-aabb ((ro V3) (rd V3) (items (list HotspotSpec))) -> i64 (pk/pick-hotspot-aabb ro rd items)))
+  ;; ---- Open-Front 2-Wall Dollhouse Culling & 3-Mood Lighting ----
+  (def dollhouse-wall-visible ((wall-id i64) (fwd V3)) -> bool
+    (cull/dollhouse-wall-visible wall-id fwd))
+
+  (def dollhouse-back-wall-signs ((fwd V3)) -> (tuple i64 i64)
+    (cull/dollhouse-back-wall-signs fwd))
+
+  (def mood-preset-t ((mood-id i64)) -> f64 (cull/mood-preset-t mood-id))
+  (def mood-palette ((theme-t f64)) -> MoodPalette (cull/mood-palette theme-t))
+  (def mood-ambient ((theme-t f64)) -> f64 (cull/mood-ambient theme-t))
+  (def mood-emissive-boost ((theme-t f64)) -> f64 (cull/mood-emissive-boost theme-t))
+
+  ;; ---- Deterministic Hotspot Hit-Testing ----
+  (def validate-pixel-coord ((px i64) (py i64) (w i64) (h i64)) -> bool
+    (pick/validate-pixel-coord px py w h))
+
+  (def ray-aabb-t ((ro V3) (rd V3) (center V3) (half V3)) -> f64
+    (pick/ray-aabb-t ro rd center half))
+
+  (def pick-hotspot-aabb ((ro V3) (rd V3) (items (list HotspotSpec))) -> i64
+    (pick/pick-hotspot-aabb ro rd items)))

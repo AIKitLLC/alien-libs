@@ -1,34 +1,27 @@
-;;; lib/cropdiff/svg.aln -- Bulk-slice XML escaper & zero-concat SVG overlay emitter
-;;; Zero-import pure leaf (--caps none --strict-types).
+;;; lib/cropdiff/svg.aln -- Streaming Zero-Temp-String Diagnostic SVG Contact Sheet Emitter
+;;; Standalone zero-import pure-Alien leaf (--caps none --strict-types).
 
 (module cropdiff.svg
-  (export xml-escape-into! verdict-stroke push-svg-header! push-crop-box!)
+  (export verdict-stroke push-xml-esc! svg-open! svg-push-crop! svg-close)
 
-  (def- xml-special? ((b i64)) -> bool
-    (or (fx= b 38) (fx= b 60) (fx= b 62) (fx= b 34) (fx= b 39) (fx= b 127)
-        (and (fx< b 32) (not (or (fx= b 9) (fx= b 10) (fx= b 13))))))
+  (def- push-xml-esc-loop ((s str) (i i64) (n i64) (sb !strbuf)) -> !strbuf
+    (if (fx>= i n)
+      sb
+      (let ((b (byte s i)))
+        (cond
+          ((fx= b 38) (push-xml-esc-loop s (fx+ i 1) n (strbuf-push-str! sb "&amp;")))
+          ((fx= b 60) (push-xml-esc-loop s (fx+ i 1) n (strbuf-push-str! sb "&lt;")))
+          ((fx= b 62) (push-xml-esc-loop s (fx+ i 1) n (strbuf-push-str! sb "&gt;")))
+          ((fx= b 34) (push-xml-esc-loop s (fx+ i 1) n (strbuf-push-str! sb "&quot;")))
+          ((fx= b 39) (push-xml-esc-loop s (fx+ i 1) n (strbuf-push-str! sb "&apos;")))
+          ((or (fx= b 127)
+               (and (fx< b 32) (not (or (fx= b 9) (fx= b 10) (fx= b 13)))))
+           (push-xml-esc-loop s (fx+ i 1) n sb))
+          (t (push-xml-esc-loop s (fx+ i 1) n (strbuf-push-byte! sb b)))))))
 
-  (def- push-xml-special ((sb !strbuf) (b i64)) -> !strbuf
-    (cond
-      ((fx= b 38) (strbuf-push-str! sb "&amp;"))
-      ((fx= b 60) (strbuf-push-str! sb "&lt;"))
-      ((fx= b 62) (strbuf-push-str! sb "&gt;"))
-      ((fx= b 34) (strbuf-push-str! sb "&quot;"))
-      ((fx= b 39) (strbuf-push-str! sb "&apos;"))
-      (t sb)))
-
-  ;; Bulk-slice XML escaper: copies clean spans with strbuf-push-slice! and strips illegal XML 1.0 controls.
-  (def- xml-esc-loop ((s str) (start i64) (i i64) (n i64) (sb !strbuf)) -> !strbuf
-    (cond
-      ((fx>= i n) (strbuf-push-slice! sb s start n))
-      ((xml-special? (byte s i))
-       (let* (((s1 !strbuf) (strbuf-push-slice! sb s start i))
-              ((s2 !strbuf) (push-xml-special s1 (byte s i))))
-         (xml-esc-loop s (fx+ i 1) (fx+ i 1) n s2)))
-      (t (xml-esc-loop s start (fx+ i 1) n sb))))
-
-  (def xml-escape-into! ((sb !strbuf) (s str)) -> !strbuf
-    (xml-esc-loop s 0 0 (len s) sb))
+  ;; Streams XML-escaped text directly into sb (zero intermediate string allocation).
+  (def push-xml-esc! ((sb !strbuf) (s str)) -> !strbuf
+    (push-xml-esc-loop s 0 (len s) sb))
 
   (def verdict-stroke ((v str) (is-weak bool)) -> str
     (cond
@@ -37,44 +30,51 @@
       (is-weak "#F59E0B")
       (t "#38BDF8")))
 
-  (def push-svg-header! ((sb0 !strbuf) (w i64) (h i64)) -> !strbuf
+  ;; Opens an SVG root element in a fresh streaming buffer.
+  (def svg-open! ((w i64) (h i64)) -> !strbuf
     (let* ((ws (str w))
            (hs (str h))
-           ((sb1 !strbuf) (strbuf-push-str! sb0 "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 "))
-           ((sb2 !strbuf) (strbuf-push-str! sb1 ws))
-           ((sb3 !strbuf) (strbuf-push-str! sb2 " "))
-           ((sb4 !strbuf) (strbuf-push-str! sb3 hs))
-           ((sb5 !strbuf) (strbuf-push-str! sb4 "\" width=\""))
-           ((sb6 !strbuf) (strbuf-push-str! sb5 ws))
-           ((sb7 !strbuf) (strbuf-push-str! sb6 "\" height=\""))
-           ((sb8 !strbuf) (strbuf-push-str! sb7 hs)))
-      (strbuf-push-str! sb8 "\">")))
+           ((s0 !strbuf) (strbuf-new 1024))
+           ((s1 !strbuf) (strbuf-push-str! s0 "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 "))
+           ((s2 !strbuf) (strbuf-push-str! s1 ws))
+           ((s3 !strbuf) (strbuf-push-str! s2 " "))
+           ((s4 !strbuf) (strbuf-push-str! s3 hs))
+           ((s5 !strbuf) (strbuf-push-str! s4 "\" width=\""))
+           ((s6 !strbuf) (strbuf-push-str! s5 ws))
+           ((s7 !strbuf) (strbuf-push-str! s6 "\" height=\""))
+           ((s8 !strbuf) (strbuf-push-str! s7 hs)))
+      (strbuf-push-str! s8 "\">")))
 
-  ;; Appends one crop box + label badge directly into sb without intermediate cat allocations.
-  (def push-crop-box! ((sb0 !strbuf) (cid str) (x i64) (y i64) (w i64) (h i64)
-                       (verdict str) (stroke str)) -> !strbuf
-    (let* (((sb1 !strbuf) (strbuf-push-str! sb0 "<rect x=\""))
-           ((sb2 !strbuf) (strbuf-push-str! sb1 (str x)))
-           ((sb3 !strbuf) (strbuf-push-str! sb2 "\" y=\""))
-           ((sb4 !strbuf) (strbuf-push-str! sb3 (str y)))
-           ((sb5 !strbuf) (strbuf-push-str! sb4 "\" width=\""))
-           ((sb6 !strbuf) (strbuf-push-str! sb5 (str w)))
-           ((sb7 !strbuf) (strbuf-push-str! sb6 "\" height=\""))
-           ((sb8 !strbuf) (strbuf-push-str! sb7 (str h)))
-           ((sb9 !strbuf) (strbuf-push-str! sb8 "\" fill=\"none\" stroke=\""))
-           ((sb10 !strbuf) (strbuf-push-str! sb9 stroke))
-           ((sb11 !strbuf) (strbuf-push-str! sb10 "\" stroke-width=\"3\"/><rect x=\""))
-           ((sb12 !strbuf) (strbuf-push-str! sb11 (str (fx+ x 6))))
-           ((sb13 !strbuf) (strbuf-push-str! sb12 "\" y=\""))
-           ((sb14 !strbuf) (strbuf-push-str! sb13 (str (fx+ y 6))))
-           ((sb15 !strbuf) (strbuf-push-str! sb14 "\" width=\"210\" height=\"26\" rx=\"6\" fill=\"#0F172A\" stroke=\""))
-           ((sb16 !strbuf) (strbuf-push-str! sb15 stroke))
-           ((sb17 !strbuf) (strbuf-push-str! sb16 "\" stroke-width=\"1\"/><text x=\""))
-           ((sb18 !strbuf) (strbuf-push-str! sb17 (str (fx+ x 12))))
-           ((sb19 !strbuf) (strbuf-push-str! sb18 "\" y=\""))
-           ((sb20 !strbuf) (strbuf-push-str! sb19 (str (fx+ y 23))))
-           ((sb21 !strbuf) (strbuf-push-str! sb20 "\" fill=\"#FFFFFF\" font-family=\"-apple-system,sans-serif\" font-size=\"13\" font-weight=\"700\">"))
-           ((sb22 !strbuf) (xml-escape-into! sb21 cid))
-           ((sb23 !strbuf) (strbuf-push-str! sb22 " ["))
-           ((sb24 !strbuf) (xml-escape-into! sb23 verdict)))
-      (strbuf-push-str! sb24 "]</text>"))))
+  ;; Appends one crop bounding rectangle and diagnostic label badge directly into sb.
+  (def svg-push-crop! ((sb !strbuf) (cid str) (cx i64) (cy i64) (cw i64) (ch i64)
+                       (status str) (is-weak bool)) -> !strbuf
+    (let* ((stroke (verdict-stroke status is-weak))
+           ((s1 !strbuf) (strbuf-push-str! sb "<rect x=\""))
+           ((s2 !strbuf) (strbuf-push-str! s1 (str cx)))
+           ((s3 !strbuf) (strbuf-push-str! s2 "\" y=\""))
+           ((s4 !strbuf) (strbuf-push-str! s3 (str cy)))
+           ((s5 !strbuf) (strbuf-push-str! s4 "\" width=\""))
+           ((s6 !strbuf) (strbuf-push-str! s5 (str cw)))
+           ((s7 !strbuf) (strbuf-push-str! s6 "\" height=\""))
+           ((s8 !strbuf) (strbuf-push-str! s7 (str ch)))
+           ((s9 !strbuf) (strbuf-push-str! s8 "\" fill=\"none\" stroke=\""))
+           ((s10 !strbuf) (strbuf-push-str! s9 stroke))
+           ((s11 !strbuf) (strbuf-push-str! s10 "\" stroke-width=\"3\"/><rect x=\""))
+           ((s12 !strbuf) (strbuf-push-str! s11 (str (fx+ cx 6))))
+           ((s13 !strbuf) (strbuf-push-str! s12 "\" y=\""))
+           ((s14 !strbuf) (strbuf-push-str! s13 (str (fx+ cy 6))))
+           ((s15 !strbuf) (strbuf-push-str! s14 "\" width=\"210\" height=\"26\" rx=\"6\" fill=\"#0F172A\" stroke=\""))
+           ((s16 !strbuf) (strbuf-push-str! s15 stroke))
+           ((s17 !strbuf) (strbuf-push-str! s16 "\" stroke-width=\"1\"/><text x=\""))
+           ((s18 !strbuf) (strbuf-push-str! s17 (str (fx+ cx 12))))
+           ((s19 !strbuf) (strbuf-push-str! s18 "\" y=\""))
+           ((s20 !strbuf) (strbuf-push-str! s19 (str (fx+ cy 23))))
+           ((s21 !strbuf) (strbuf-push-str! s20 "\" fill=\"#FFFFFF\" font-family=\"-apple-system,sans-serif\" font-size=\"13\" font-weight=\"700\">"))
+           ((s22 !strbuf) (push-xml-esc! s21 cid))
+           ((s23 !strbuf) (strbuf-push-str! s22 " ["))
+           ((s24 !strbuf) (push-xml-esc! s23 status)))
+      (strbuf-push-str! s24 "]</text>")))
+
+  ;; Finalizes the SVG document and returns the immutable string.
+  (def svg-close ((sb !strbuf)) -> str
+    (strbuf-to-str (strbuf-push-str! sb "</svg>"))))

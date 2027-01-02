@@ -1,0 +1,238 @@
+;;; lib/witcap.aln -- WASI-Inspired Capability Lattice, Policy Gate & Escalation Auditor
+;;;
+;;; Standalone zero-import pure-Alien leaf (--caps none --strict-types).
+;;; Inspired by WebAssembly WASI 0.2 / Component Model WIT (bytecodealliance/wasmtime) and Deno permissions:
+;;;   - 10 orthogonal deny-by-default capability bits (0..1023)
+;;;   - Exact lattice ops (union, intersect, subset, escalation diff, popcount, 0..100 risk score)
+;;;   - Canonical parser & formatter ("none" or "+"-joined WIT capability tokens)
+;;;   - Transitive effective-capability propagation across dependency graphs
+;;;   - Upgrade capability-escalation and ceiling-violation auditor
+
+(module witcap
+  (export CAP-NONE CAP-CLOCK CAP-RANDOM CAP-STDIO CAP-FS-READ CAP-FS-WRITE
+          CAP-NET-CLIENT CAP-NET-LISTEN CAP-ENV CAP-PROC CAP-FFI CAP-ALL
+          WIT-MAX-NODES WIT-MAX-EDGES WIT-MAX-STR-BYTES
+          UpgradeAudit make-UpgradeAudit
+          UpgradeAudit-allowed UpgradeAudit-escalation-mask
+          UpgradeAudit-ceiling-violation UpgradeAudit-risk-delta UpgradeAudit-summary
+          wit-valid-mask? wit-pure? wit-union wit-intersect wit-escalation
+          wit-subset? wit-popcount wit-risk-score
+          wit-format wit-parse wit-propagate-caps wit-audit-upgrade)
+
+  ;; 10 orthogonal capability bits (valid mask range: 0..1023).
+  (def CAP-NONE () -> i64 0)
+  (def CAP-CLOCK () -> i64 1)
+  (def CAP-RANDOM () -> i64 2)
+  (def CAP-STDIO () -> i64 4)
+  (def CAP-FS-READ () -> i64 8)
+  (def CAP-FS-WRITE () -> i64 16)
+  (def CAP-NET-CLIENT () -> i64 32)
+  (def CAP-NET-LISTEN () -> i64 64)
+  (def CAP-ENV () -> i64 128)
+  (def CAP-PROC () -> i64 256)
+  (def CAP-FFI () -> i64 512)
+  (def CAP-ALL () -> i64 1023)
+
+  (def WIT-MAX-NODES () -> i64 256)
+  (def WIT-MAX-EDGES () -> i64 4096)
+  (def WIT-MAX-STR-BYTES () -> i64 256)
+
+  ;; Structured upgrade capability audit report.
+  (struct UpgradeAudit
+    (allowed bool)
+    (escalation-mask i64)
+    (ceiling-violation i64)
+    (risk-delta i64)
+    (summary str))
+
+  ;; ---- Core Lattice Operations ----
+
+  (def wit-valid-mask? ((m i64)) -> bool
+    (and (fx>= m 0) (fx<= m (CAP-ALL))))
+
+  (def wit-pure? ((m i64)) -> bool
+    (fx= m 0))
+
+  (def wit-union ((a i64) (b i64)) -> i64
+    (if (and (wit-valid-mask? a) (wit-valid-mask? b)) (fxor a b) -1))
+
+  (def wit-intersect ((a i64) (b i64)) -> i64
+    (if (and (wit-valid-mask? a) (wit-valid-mask? b)) (fxand a b) -1))
+
+  ;; Capability escalation: bits present in next that were NOT present in prev (next & ~prev).
+  (def wit-escalation ((prev i64) (next i64)) -> i64
+    (if (and (wit-valid-mask? prev) (wit-valid-mask? next))
+      (fxand next (fxxor prev (CAP-ALL)))
+      -1))
+
+  ;; Least-privilege check: t iff both masks are valid and every requested bit is granted.
+  (def wit-subset? ((req i64) (granted i64)) -> bool
+    (and (wit-valid-mask? req)
+         (wit-valid-mask? granted)
+         (fx= (fxand req (fxxor granted (CAP-ALL))) 0)))
+
+  (def- popcount-loop ((m i64) (bit i64) (acc i64)) -> i64
+    (if (fx>= bit 10)
+      acc
+      (popcount-loop m (fx+ bit 1) (fx+ acc (fxand (fxshr m bit) 1)))))
+
+  (def wit-popcount ((m i64)) -> i64
+    (if (wit-valid-mask? m) (popcount-loop m 0 0) -1))
+
+  ;; Weighted attack-surface risk score (0..100 exact; weights sum to 100 across all 10 bits).
+  (def- risk-weight ((bit i64)) -> i64
+    (cond
+      ((fx= bit 0) 2)
+      ((fx= bit 1) 3)
+      ((fx= bit 2) 4)
+      ((fx= bit 3) 10)
+      ((fx= bit 4) 16)
+      ((fx= bit 5) 12)
+      ((fx= bit 6) 14)
+      ((fx= bit 7) 9)
+      ((fx= bit 8) 15)
+      (t 15)))
+
+  (def- risk-loop ((m i64) (bit i64) (acc i64)) -> i64
+    (cond
+      ((fx>= bit 10) acc)
+      ((fx= (fxand (fxshr m bit) 1) 1)
+       (risk-loop m (fx+ bit 1) (fx+ acc (risk-weight bit))))
+      (t (risk-loop m (fx+ bit 1) acc))))
+
+  (def wit-risk-score ((m i64)) -> i64
+    (if (wit-valid-mask? m) (risk-loop m 0 0) -1))
+
+  ;; ---- Canonical WIT-Style Capability Formatter & Parser ----
+
+  (def- bit-name ((bit i64)) -> str
+    (cond
+      ((fx= bit 0) "clock")
+      ((fx= bit 1) "random")
+      ((fx= bit 2) "stdio")
+      ((fx= bit 3) "fs-read")
+      ((fx= bit 4) "fs-write")
+      ((fx= bit 5) "net-client")
+      ((fx= bit 6) "net-listen")
+      ((fx= bit 7) "env")
+      ((fx= bit 8) "proc")
+      (t "ffi")))
+
+  (def- format-loop ((m i64) (bit i64) (sb !strbuf) (any-emitted bool)) -> str
+    (cond
+      ((fx>= bit 10) (strbuf-to-str sb))
+      ((fx= (fxand (fxshr m bit) 1) 1)
+       (let* (((sb1 !strbuf) (if any-emitted (strbuf-push-str! sb "+") sb))
+              ((sb2 !strbuf) (strbuf-push-str! sb1 (bit-name bit))))
+         (format-loop m (fx+ bit 1) sb2 t)))
+      (t (format-loop m (fx+ bit 1) sb any-emitted))))
+
+  (def wit-format ((m i64)) -> str
+    (cond
+      ((not (wit-valid-mask? m)) "invalid")
+      ((fx= m 0) "none")
+      (t (format-loop m 0 (strbuf-new 64) nil))))
+
+  (def- token-bit ((tok str)) -> i64
+    (cond
+      ((equal tok "clock") (CAP-CLOCK))
+      ((equal tok "random") (CAP-RANDOM))
+      ((equal tok "stdio") (CAP-STDIO))
+      ((equal tok "fs-read") (CAP-FS-READ))
+      ((equal tok "fs-write") (CAP-FS-WRITE))
+      ((equal tok "net-client") (CAP-NET-CLIENT))
+      ((equal tok "net-listen") (CAP-NET-LISTEN))
+      ((equal tok "env") (CAP-ENV))
+      ((equal tok "proc") (CAP-PROC))
+      ((equal tok "ffi") (CAP-FFI))
+      (t -1)))
+
+  (def- find-plus ((s str) (i i64) (n i64)) -> i64
+    (cond
+      ((fx>= i n) n)
+      ((fx= (byte s i) 43) i)
+      (t (find-plus s (fx+ i 1) n))))
+
+  ;; Parses "+"-delimited unique capability tokens; rejects empty segments, unknowns, and duplicates.
+  (def- parse-loop ((s str) (pos i64) (n i64) (mask i64)) -> i64
+    (let* ((sep (find-plus s pos n))
+           (tok (sub s pos sep))
+           (b (token-bit tok)))
+      (cond
+        ((fx< b 0) -1)
+        ((not (fx= (fxand mask b) 0)) -1)
+        ((fx>= sep n) (fxor mask b))
+        ((fx>= (fx+ sep 1) n) -1)
+        (t (parse-loop s (fx+ sep 1) n (fxor mask b))))))
+
+  (def wit-parse ((s str)) -> i64
+    (let ((n (len s)))
+      (cond
+        ((or (fx<= n 0) (fx> n (WIT-MAX-STR-BYTES))) -1)
+        ((equal s "none") 0)
+        (t (parse-loop s 0 n 0)))))
+
+  ;; ---- Transitive Dependency Capability Propagation ----
+
+  (def- masks-valid-loop? ((ms (vec i64)) (i i64) (n i64)) -> bool
+    (cond
+      ((fx>= i n) t)
+      ((wit-valid-mask? (vec-ref ms i)) (masks-valid-loop? ms (fx+ i 1) n))
+      (t nil)))
+
+  (def- edges-ok? ((n i64) (from (vec i64)) (to (vec i64)) (e i64) (m i64)) -> bool
+    (if (fx>= e m)
+      t
+      (let ((u (vec-ref from e))
+            (v (vec-ref to e)))
+        (if (or (fx< u 0) (fx>= u n) (fx< v 0) (fx>= v n))
+          nil
+          (edges-ok? n from to (fx+ e 1) m)))))
+
+  (def- copy-caps ((src (vec i64)) (dst (!vec i64)) (i i64) (n i64)) -> (!vec i64)
+    (if (fx>= i n) dst (copy-caps src (put dst i (vec-ref src i)) (fx+ i 1) n)))
+
+  ;; Propagates effective capabilities: if u depends on v, eff[u] |= eff[v].
+  (def- prop-pass ((from (vec i64)) (to (vec i64)) (e i64) (m i64)
+                   (eff (!vec i64))) -> (!vec i64)
+    (if (fx>= e m)
+      eff
+      (let* ((u (vec-ref from e))
+             (v (vec-ref to e))
+             (merged (fxor (vec-ref eff u) (vec-ref eff v))))
+        (prop-pass from to (fx+ e 1) m (put eff u merged)))))
+
+  (def- prop-fixpoint ((from (vec i64)) (to (vec i64)) (m i64) (eff (!vec i64)) (iters i64)) -> (vec i64)
+    (if (fx<= iters 0)
+      (let ((res eff)) res)
+      (prop-fixpoint from to m (prop-pass from to 0 m eff) (fx- iters 1))))
+
+  (def wit-propagate-caps ((n i64) (node-caps (vec i64)) (from (vec i64)) (to (vec i64))) -> (vec i64)
+    (let ((m (vec-len from)))
+      (if (or (fx< n 1)
+              (fx> n (WIT-MAX-NODES))
+              (not (fx= (vec-len node-caps) n))
+              (not (fx= m (vec-len to)))
+              (fx> m (WIT-MAX-EDGES))
+              (not (masks-valid-loop? node-caps 0 n))
+              (not (edges-ok? n from to 0 m)))
+        (vec)
+        (prop-fixpoint from to m (copy-caps node-caps (vec-make n 0) 0 n) (fx- n 1)))))
+
+  ;; ---- Upgrade Capability Escalation & Ceiling Audit ----
+
+  (def wit-audit-upgrade ((prev-mask i64) (next-mask i64) (ceiling-mask i64)) -> UpgradeAudit
+    (if (or (not (wit-valid-mask? prev-mask))
+            (not (wit-valid-mask? next-mask))
+            (not (wit-valid-mask? ceiling-mask)))
+      (make-UpgradeAudit nil -1 -1 0 "invalid-mask")
+      (let* ((esc (wit-escalation prev-mask next-mask))
+             (viol (wit-escalation ceiling-mask next-mask))
+             (delta (fx- (wit-risk-score next-mask) (wit-risk-score prev-mask)))
+             (ok (and (fx= esc 0) (fx= viol 0)))
+             (summary
+               (cond
+                 ((not (fx= viol 0)) (cat "ceiling-exceeded:" (wit-format viol)))
+                 ((not (fx= esc 0)) (cat "escalated:" (wit-format esc)))
+                 (t "ok"))))
+        (make-UpgradeAudit ok esc viol delta summary)))))

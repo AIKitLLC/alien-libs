@@ -1,0 +1,268 @@
+;;; tests/lockcheck_test.aln -- Comprehensive mutation-killing test suite for lockcheck.aln
+
+(import lockcheck :as lc)
+
+(def check-eq ((name str) (got i64) (want i64)) -> i64 !io
+  (if (fx= got want)
+    0
+    (progn
+      (print (cat "FAIL " name ": got=" (format-sexp got) " want=" (format-sexp want)))
+      1)))
+
+(def check-bool ((name str) (got bool) (want bool)) -> i64 !io
+  (if (if got want (not want))
+    0
+    (progn
+      (print (cat "FAIL " name ": bool mismatch"))
+      1)))
+
+(def check-str ((name str) (got str) (want str)) -> i64 !io
+  (if (equal got want)
+    0
+    (progn
+      (print (cat "FAIL " name ": got=" got " want=" want))
+      1)))
+
+(def repeat-str ((chunk str) (n i64) (sb !strbuf)) -> str
+  (if (fx<= n 0) (strbuf-to-str sb) (repeat-str chunk (fx- n 1) (strbuf-push-str! sb chunk))))
+
+(def make-many-entries ((i i64) (n i64) (sha str) (sb !strbuf)) -> str
+  (if (fx>= i n)
+    (strbuf-to-str sb)
+    (let* (((s1 !strbuf) (strbuf-push-str! sb "pkg_"))
+           ((s2 !strbuf) (strbuf-push-str! s1 (format-sexp i)))
+           ((s3 !strbuf) (strbuf-push-str! s2 "|1.0.0|"))
+           ((s4 !strbuf) (strbuf-push-str! s3 sha))
+           ((s5 !strbuf) (strbuf-push-str! s4 "|MIT|0\n")))
+      (make-many-entries (fx+ i 1) n sha s5))))
+
+(def sum-checks ((xs (list i64)) (acc i64)) -> i64
+  (if (pairp xs) (sum-checks (cdr xs) (fx+ acc (car xs))) acc))
+
+(def xa-cli-main () -> i64 !io
+  (let* ((sha-a "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+         (sha-b "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210")
+         (sha-a-diff "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdee")
+         (sha-a-diff0 "1123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+         (sha-bad0 "g123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+         (sha-colon "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde:")
+         (sha-upper "0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef")
+         (sha-short "0123456789abcdef")
+         (sha-badc "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdeg")
+         (lock-ok
+           (cat "\n# Alien lockfile v1\n\n"
+                "alien-redact|0.1.1|" sha-a "|MIT OR Apache-2.0|0\r\n"
+                "alien_net-1z9|1.2.0|" sha-b "|Apache-2.0|33"))
+         (lock-ok-same-ver-tamper
+           (cat "alien-redact|0.1.1|" sha-a-diff "|MIT OR Apache-2.0|0\n"
+                "alien_net-1z9|1.2.0|" sha-b "|Apache-2.0|33"))
+         (lock-ok-upgraded
+           (cat "alien-redact|0.2.0|" sha-a-diff "|MIT OR Apache-2.0|0\n"
+                "alien-new|0.1.0|" sha-b "|MIT|0"))
+         (lock-ok-escalated
+           (cat "alien-redact|0.2.0|" sha-a-diff "|MIT OR Apache-2.0|8\n"
+                "alien_net-1z9|1.2.0|" sha-b "|Apache-2.0|33"))
+         ;; Single-char fields & exact caps=1023 & caps=9 boundaries
+         (lock-min-fields (cat "a|1|" sha-a "|M|9\nz|2|" sha-b "|A|1023"))
+         ;; Pipe count errors (0, 1, 2, 3, 5 pipes)
+         (lock-0-pipes "nopipes")
+         (lock-1-pipe "a|1")
+         (lock-2-pipes "only|two|cols")
+         (lock-3-pipes (cat "a|1|" sha-a "|MIT"))
+         (lock-extra-cols (cat "a|1.0.0|" sha-a "|MIT|0|extra"))
+         (lock-extra-cols-end (cat "a|1.0.0|" sha-a "|MIT|0|"))
+         ;; Name char edge cases (index 0, index 1, ASCII 58 ':', ASCII 123 '{')
+         (lock-bad-name0 (cat "BadName|1.0.0|" sha-a "|MIT|0"))
+         (lock-bad-name1 (cat "aBcd|1.0.0|" sha-a "|MIT|0"))
+         (lock-bad-name-colon (cat "a:b|1.0.0|" sha-a "|MIT|0"))
+         (lock-bad-name-brace (cat "a{b|1.0.0|" sha-a "|MIT|0"))
+         (lock-empty-name (cat "|1.0.0|" sha-a "|MIT|0"))
+         (lock-empty-ver (cat "pkg||" sha-a "|MIT|0"))
+         (lock-empty-lic (cat "pkg|1.0.0|" sha-a "||0"))
+         ;; Caps parser edge cases (alpha, ':', '/', empty, 1024)
+         (lock-bad-caps-alpha (cat "pkg|1.0.0|" sha-a "|MIT|abc"))
+         (lock-bad-caps-colon (cat "pkg|1.0.0|" sha-a "|MIT|:"))
+         (lock-bad-caps-slash (cat "pkg|1.0.0|" sha-a "|MIT|/"))
+         (lock-bad-caps-empty (cat "pkg|1.0.0|" sha-a "|MIT|"))
+         (lock-bad-caps-hi (cat "pkg|1.0.0|" sha-a "|MIT|1024"))
+         (lock-bad-hash (cat "pkg|1.0.0|" sha-badc "|MIT|0"))
+         (lock-dup (cat "pkg|1.0.0|" sha-a "|MIT|0\npkg|2.0.0|" sha-b "|MIT|0"))
+         (lock-gpl (cat "pkg|1.0.0|" sha-a "|GPL-3.0|0"))
+         ;; Exact byte cap (65536 comment) vs 65537 oversize; exact 256 entries vs 257
+         (lock-exact-bytes (cat "#" (repeat-str "a" 65535 (strbuf-new 65535))))
+         (lock-oversize (repeat-str "a" 65537 (strbuf-new 65537)))
+         (lock-256 (make-many-entries 0 256 sha-a (strbuf-new 25000)))
+         (lock-257 (make-many-entries 0 257 sha-a (strbuf-new 25000)))
+         ;; Escaped SBOM test with quote (34), backslash (92), '#' (35), ']' (93), space (32), ESC (27=0x1b), tab (9)
+         ((esb0 !strbuf) (strbuf-new 4))
+         ((esb1 !strbuf) (strbuf-push-byte! esb0 27))
+         (esc-ch (strbuf-to-str esb1))
+         (lock-esc-ver (cat "pkg|1.0\"\\a#] " esc-ch "\t|" sha-a "|MIT|0"))
+         (a-ok (lc/lc-audit lock-ok 33 t))
+         (a-min (lc/lc-audit lock-min-fields 1023 nil))
+         (a-caps-fail (lc/lc-audit lock-ok 0 t))
+         (a-gpl-enf (lc/lc-audit lock-gpl 0 t))
+         (a-gpl-noenf (lc/lc-audit lock-gpl 0 nil))
+         (a-bad-mc-neg (lc/lc-audit lock-ok -1 t))
+         (a-bad-mc-hi (lc/lc-audit lock-ok 1024 t))
+         (a-exact-bytes (lc/lc-audit lock-exact-bytes 0 t))
+         (a-oversize (lc/lc-audit lock-oversize 0 t))
+         (a-256 (lc/lc-audit lock-256 0 t))
+         (a-257 (lc/lc-audit lock-257 0 t))
+         (a-0p (lc/lc-audit lock-0-pipes 0 t))
+         (a-1p (lc/lc-audit lock-1-pipe 0 t))
+         (a-2p (lc/lc-audit lock-2-pipes 0 t))
+         (a-3p (lc/lc-audit lock-3-pipes 0 t))
+         (a-5p (lc/lc-audit lock-extra-cols 0 t))
+         (a-5pe (lc/lc-audit lock-extra-cols-end 0 t))
+         (d-ok (lc/lc-diff lock-ok lock-ok-upgraded))
+         (d-tamper (lc/lc-diff lock-ok lock-ok-same-ver-tamper))
+         (d-esc (lc/lc-diff lock-ok lock-ok-escalated))
+         (d-bad-old (lc/lc-diff lock-2-pipes lock-ok))
+         (d-bad-new (lc/lc-diff lock-ok lock-2-pipes))
+         (sbom-ok (lc/lc-sbom-json (cat "pkg|1.0.0|" sha-a "|MIT|0\npkg2|2.0.0|" sha-b "|ISC|1") 1))
+         (want-sbom-ok
+           (cat "{\"schema\":\"alien-sbom-v1\",\"ok\":true,\"entryCount\":2,\"unionCaps\":1,\"fingerprint\":\"8a1bbef6d63d078f\",\"packages\":["
+                "{\"name\":\"pkg\",\"version\":\"1.0.0\",\"sha256\":\"" sha-a "\",\"license\":\"MIT\",\"caps\":0},"
+                "{\"name\":\"pkg2\",\"version\":\"2.0.0\",\"sha256\":\"" sha-b "\",\"license\":\"ISC\",\"caps\":1}]}"))
+         (sbom-esc (lc/lc-sbom-json lock-esc-ver 0))
+         (want-sbom-esc
+           (cat "{\"schema\":\"alien-sbom-v1\",\"ok\":true,\"entryCount\":1,\"unionCaps\":0,\"fingerprint\":\"25d3176ba11507e6\",\"packages\":["
+                "{\"name\":\"pkg\",\"version\":\"1.0\\\"\\\\a#] \\u001b\\u0009\",\"sha256\":\"" sha-a "\",\"license\":\"MIT\",\"caps\":0}]}"))
+         (sbom-err (lc/lc-sbom-json lock-gpl 0))
+         (fp1 (lc/lc-fingerprint lock-ok))
+         (fp2 (lc/lc-fingerprint (cat lock-ok "x")))
+         (e0 (lc/make-LockEntry "demo" "0.1.0" sha-a "MIT" 0))
+         (fails
+           (sum-checks
+             (list
+               ;; 1. Constants & struct accessors
+               (check-eq "c-max-bytes" (lc/LC-MAX-BYTES) 65536)
+               (check-eq "c-max-entries" (lc/LC-MAX-ENTRIES) 256)
+               (check-eq "c-max-caps" (lc/LC-MAX-CAPS) 1023)
+               (check-eq "c-ok" (lc/LC-OK) 0)
+               (check-eq "c-oversize" (lc/LC-ERR-OVERSIZE) 1)
+               (check-eq "c-toomany" (lc/LC-ERR-TOO-MANY) 2)
+               (check-eq "c-badfmt" (lc/LC-ERR-BAD-FORMAT) 4)
+               (check-eq "c-badhash" (lc/LC-ERR-BAD-HASH) 8)
+               (check-eq "c-dup" (lc/LC-ERR-DUPLICATE) 16)
+               (check-eq "c-lic" (lc/LC-ERR-DISALLOWED-LICENSE) 32)
+               (check-eq "c-caps" (lc/LC-ERR-CAPS-EXCEEDED) 64)
+               (check-eq "c-tamper" (lc/LC-ERR-HASH-TAMPER) 128)
+               (check-eq "c-esc" (lc/LC-ERR-CAPS-ESCALATION) 256)
+               (check-str "e-name" (lc/LockEntry-name e0) "demo")
+               (check-str "e-ver" (lc/LockEntry-version e0) "0.1.0")
+               (check-str "e-sha" (lc/LockEntry-sha256 e0) sha-a)
+               (check-str "e-lic" (lc/LockEntry-license e0) "MIT")
+               (check-eq "e-caps" (lc/LockEntry-caps e0) 0)
+
+               ;; 2. SHA-256 validation & constant-scan equality (incl. index 0 & ASCII 58 ':')
+               (check-bool "sha-valid-a" (lc/lc-valid-sha256? sha-a) t)
+               (check-bool "sha-valid-b" (lc/lc-valid-sha256? sha-b) t)
+               (check-bool "sha-bad0" (lc/lc-valid-sha256? sha-bad0) nil)
+               (check-bool "sha-colon" (lc/lc-valid-sha256? sha-colon) nil)
+               (check-bool "sha-upper" (lc/lc-valid-sha256? sha-upper) nil)
+               (check-bool "sha-short" (lc/lc-valid-sha256? sha-short) nil)
+               (check-bool "sha-badc" (lc/lc-valid-sha256? sha-badc) nil)
+               (check-bool "sha-eq-same" (lc/lc-ct-hash-eq? sha-a sha-a) t)
+               (check-bool "sha-eq-diff" (lc/lc-ct-hash-eq? sha-a sha-a-diff) nil)
+               (check-bool "sha-eq-diff0" (lc/lc-ct-hash-eq? sha-a sha-a-diff0) nil)
+               (check-bool "sha-eq-bad-a" (lc/lc-ct-hash-eq? sha-short sha-a) nil)
+               (check-bool "sha-eq-bad-b" (lc/lc-ct-hash-eq? sha-a sha-upper) nil)
+
+               ;; 3. SPDX allowlist (all 7 allowed + rejected)
+               (check-bool "lic-mit" (lc/lc-license-allowed? "MIT") t)
+               (check-bool "lic-apache" (lc/lc-license-allowed? "Apache-2.0") t)
+               (check-bool "lic-dual" (lc/lc-license-allowed? "MIT OR Apache-2.0") t)
+               (check-bool "lic-bsd3" (lc/lc-license-allowed? "BSD-3-Clause") t)
+               (check-bool "lic-bsd2" (lc/lc-license-allowed? "BSD-2-Clause") t)
+               (check-bool "lic-isc" (lc/lc-license-allowed? "ISC") t)
+               (check-bool "lic-zlib" (lc/lc-license-allowed? "Zlib") t)
+               (check-bool "lic-gpl" (lc/lc-license-allowed? "GPL-3.0") nil)
+
+               ;; 4. Fingerprint golden determinism & sensitivity
+               (check-eq "fp-len" (len fp1) 16)
+               (check-str "fp-empty" (lc/lc-fingerprint "") "811c9dc549003719")
+               (check-str "fp-a" (lc/lc-fingerprint "a") "e40c292c4e54f242")
+               (check-str "fp-ab" (lc/lc-fingerprint "ab") "4d2505ca20a7a7eb")
+               (check-str "fp-det" fp1 (lc/lc-fingerprint lock-ok))
+               (check-bool "fp-diff" (not (equal fp1 fp2)) t)
+
+               ;; 5. lc-audit paths & boundaries
+               (check-bool "a-ok" (lc/LockAudit-ok a-ok) t)
+               (check-eq "a-ok-flags" (lc/LockAudit-flags a-ok) 0)
+               (check-eq "a-ok-cnt" (lc/LockAudit-entry-count a-ok) 2)
+               (check-eq "a-ok-ucaps" (lc/LockAudit-union-caps a-ok) 33)
+               (check-str "a-ok-fp" (lc/LockAudit-fingerprint a-ok) fp1)
+               (check-bool "a-min-ok" (lc/LockAudit-ok a-min) t)
+               (check-eq "a-min-cnt" (lc/LockAudit-entry-count a-min) 2)
+               (check-eq "a-min-ucaps" (lc/LockAudit-union-caps a-min) 1023)
+               (check-bool "a-caps-fail" (lc/LockAudit-ok a-caps-fail) nil)
+               (check-eq "a-caps-flags" (lc/LockAudit-flags a-caps-fail) 64)
+               (check-eq "a-gpl-enf" (lc/LockAudit-flags a-gpl-enf) 32)
+               (check-eq "a-gpl-noenf" (lc/LockAudit-flags a-gpl-noenf) 0)
+               (check-eq "a-bad-mc-neg" (lc/LockAudit-flags a-bad-mc-neg) 4)
+               (check-eq "a-bad-mc-neg-cnt" (lc/LockAudit-entry-count a-bad-mc-neg) 0)
+               (check-eq "a-bad-mc-neg-uc" (lc/LockAudit-union-caps a-bad-mc-neg) 0)
+               (check-eq "a-bad-mc-hi" (lc/LockAudit-flags a-bad-mc-hi) 4)
+               (check-eq "a-exact-bytes" (lc/LockAudit-flags a-exact-bytes) 0)
+               (check-eq "a-oversize" (lc/LockAudit-flags a-oversize) 1)
+               (check-eq "a-oversize-cnt" (lc/LockAudit-entry-count a-oversize) 0)
+               (check-eq "a-oversize-uc" (lc/LockAudit-union-caps a-oversize) 0)
+               (check-eq "a-256" (lc/LockAudit-flags a-256) 0)
+               (check-eq "a-256-cnt" (lc/LockAudit-entry-count a-256) 256)
+               (check-eq "a-257" (lc/LockAudit-flags a-257) 2)
+               (check-eq "a-0p" (lc/LockAudit-flags a-0p) 4)
+               (check-eq "a-0p-cnt" (lc/LockAudit-entry-count a-0p) 0)
+               (check-eq "a-1p" (lc/LockAudit-flags a-1p) 4)
+               (check-eq "a-2p" (lc/LockAudit-flags a-2p) 4)
+               (check-eq "a-3p" (lc/LockAudit-flags a-3p) 4)
+               (check-eq "a-5p" (lc/LockAudit-flags a-5p) 4)
+               (check-eq "a-5p-cnt" (lc/LockAudit-entry-count a-5p) 0)
+               (check-eq "a-5pe" (lc/LockAudit-flags a-5pe) 4)
+               (check-eq "a-bad-name0" (lc/LockAudit-flags (lc/lc-audit lock-bad-name0 0 t)) 4)
+               (check-eq "a-bad-name1" (lc/LockAudit-flags (lc/lc-audit lock-bad-name1 0 t)) 4)
+               (check-eq "a-bad-name-colon" (lc/LockAudit-flags (lc/lc-audit lock-bad-name-colon 0 t)) 4)
+               (check-eq "a-bad-name-brace" (lc/LockAudit-flags (lc/lc-audit lock-bad-name-brace 0 t)) 4)
+               (check-eq "a-empty-name" (lc/LockAudit-flags (lc/lc-audit lock-empty-name 0 t)) 4)
+               (check-eq "a-empty-ver" (lc/LockAudit-flags (lc/lc-audit lock-empty-ver 0 t)) 4)
+               (check-eq "a-empty-lic" (lc/LockAudit-flags (lc/lc-audit lock-empty-lic 0 t)) 4)
+               (check-eq "a-caps-alpha" (lc/LockAudit-flags (lc/lc-audit lock-bad-caps-alpha 0 t)) 4)
+               (check-eq "a-caps-colon" (lc/LockAudit-flags (lc/lc-audit lock-bad-caps-colon 0 t)) 4)
+               (check-eq "a-caps-slash" (lc/LockAudit-flags (lc/lc-audit lock-bad-caps-slash 0 t)) 4)
+               (check-eq "a-caps-empty" (lc/LockAudit-flags (lc/lc-audit lock-bad-caps-empty 0 t)) 4)
+               (check-eq "a-caps-hi" (lc/LockAudit-flags (lc/lc-audit lock-bad-caps-hi 1023 t)) 4)
+               (check-eq "a-bad-hash" (lc/LockAudit-flags (lc/lc-audit lock-bad-hash 0 t)) 8)
+               (check-eq "a-dup" (lc/LockAudit-flags (lc/lc-audit lock-dup 0 t)) 16)
+
+               ;; 6. lc-diff tamper & escalation detection
+               (check-bool "d-ok" (lc/LockDiff-ok d-ok) t)
+               (check-eq "d-ok-flags" (lc/LockDiff-flags d-ok) 0)
+               (check-eq "d-ok-added" (lc/LockDiff-added d-ok) 1)
+               (check-eq "d-ok-removed" (lc/LockDiff-removed d-ok) 1)
+               (check-eq "d-ok-changed" (lc/LockDiff-changed d-ok) 1)
+               (check-eq "d-ok-tampered" (lc/LockDiff-tampered d-ok) 0)
+               (check-eq "d-ok-escalated" (lc/LockDiff-escalated d-ok) 0)
+               (check-bool "d-tamper-ok" (lc/LockDiff-ok d-tamper) nil)
+               (check-eq "d-tamper-flags" (lc/LockDiff-flags d-tamper) 128)
+               (check-eq "d-tamper-cnt" (lc/LockDiff-tampered d-tamper) 1)
+               (check-bool "d-esc-ok" (lc/LockDiff-ok d-esc) nil)
+               (check-eq "d-esc-flags" (lc/LockDiff-flags d-esc) 256)
+               (check-eq "d-esc-cnt" (lc/LockDiff-escalated d-esc) 1)
+               (check-eq "d-esc-chg" (lc/LockDiff-changed d-esc) 1)
+               (check-eq "d-bad-old" (lc/LockDiff-flags d-bad-old) 4)
+               (check-eq "d-bad-old-a" (lc/LockDiff-added d-bad-old) 0)
+               (check-eq "d-bad-old-r" (lc/LockDiff-removed d-bad-old) 0)
+               (check-eq "d-bad-old-c" (lc/LockDiff-changed d-bad-old) 0)
+               (check-eq "d-bad-old-t" (lc/LockDiff-tampered d-bad-old) 0)
+               (check-eq "d-bad-old-e" (lc/LockDiff-escalated d-bad-old) 0)
+               (check-eq "d-bad-new" (lc/LockDiff-flags d-bad-new) 4)
+
+               ;; 7. Exact SBOM JSON emitter golden checks
+               (check-str "sbom-err" sbom-err "{\"schema\":\"alien-sbom-v1\",\"ok\":false,\"flags\":32}")
+               (check-str "sbom-ok" sbom-ok want-sbom-ok)
+               (check-str "sbom-esc" sbom-esc want-sbom-esc))
+             0)))
+    (if (fx= fails 0)
+      (progn (print "[PASS] lockcheck") 0)
+      (progn (print (cat "[FAIL] lockcheck count=" (format-sexp fails))) 1))))

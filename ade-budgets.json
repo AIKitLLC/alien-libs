@@ -14,6 +14,11 @@
     "gc64k_limit_mb": 6,
     "max_median_ms": 250
   },
+  "depgraph": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
   "flowmatch": {
     "limit_mb": 6,
     "gc64k_limit_mb": 6,
@@ -25,6 +30,11 @@
     "max_median_ms": 250
   },
   "isodiorama": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
+  "lockcheck": {
     "limit_mb": 6,
     "gc64k_limit_mb": 6,
     "max_median_ms": 250
@@ -50,6 +60,11 @@
     "max_median_ms": 350
   },
   "regcheck": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
+  "ringbuf": {
     "limit_mb": 6,
     "gc64k_limit_mb": 6,
     "max_median_ms": 250
@@ -90,6 +105,11 @@
     "max_median_ms": 250
   },
   "weightedaxes": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
+  "witcap": {
     "limit_mb": 6,
     "gc64k_limit_mb": 6,
     "max_median_ms": 250

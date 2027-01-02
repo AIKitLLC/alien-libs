@@ -74,6 +74,20 @@
       "manifest_sha256": "99fc7e356d50c387b36cdd90737a34396ab8b79767461dd65cb52416b1b84173"
     },
     {
+      "folder": "edge_kernels_abi",
+      "name": "alien-edge_kernels_abi",
+      "version": "0.1.0",
+      "alien_abi_min": "0.1.1",
+      "alien_abi_max": "0.2.0",
+      "caps": "none",
+      "pit_gated": true,
+      "alien_pit_bps": 9657,
+      "unviable": 0,
+      "source_repo": "AIKitLLC/aikit-world-si",
+      "summary": "Single-source Edge WASM flat-ABI wire codec, DoS validators, and chained dual-lane FNV-1a receipt proof leaf",
+      "manifest_sha256": "da56942b749fde006d1a4fb00b2ebb9d40dece82b6fc73ff93bbcf91ae956621"
+    },
+    {
       "folder": "fbank",
       "name": "alien-fbank",
       "version": "0.1.0",
@@ -86,6 +100,20 @@
       "source_repo": "AIKitLLC/alien-libs",
       "summary": "Kaldi/Whisper log-mel filterbanks, real FFT/STFT, resampler and VAD DSP",
       "manifest_sha256": "97731c9cce81652498db5e745e6ab89941995a54f4d54ed034fdb8f480b872c0"
+    },
+    {
+      "folder": "fixedarena",
+      "name": "alien-fixedarena",
+      "version": "0.1.0",
+      "alien_abi_min": "0.1.1",
+      "alien_abi_max": "0.2.0",
+      "caps": "none",
+      "pit_gated": true,
+      "alien_pit_bps": 9731,
+      "unviable": 0,
+      "source_repo": "AIKitLLC/alien-libs",
+      "summary": "Zero-allocation bounded generation-tagged slab/arena and ring allocator with O(1) alloc/free/lookup and UAF/double-free rejection",
+      "manifest_sha256": "fb692c276eb75506e03556004b95ff92beba57b88132d236fb7e8f775cabc6d6"
     },
     {
       "folder": "flowmatch",
@@ -214,6 +242,20 @@
       "manifest_sha256": "610f76ffa3e822ad29661401b020adf451e43c0539348a5c8fa778df83f01c8f"
     },
     {
+      "folder": "quality_daemon",
+      "name": "alien-quality_daemon",
+      "version": "0.1.0",
+      "alien_abi_min": "0.1.1",
+      "alien_abi_max": "0.2.0",
+      "caps": "none",
+      "pit_gated": true,
+      "alien_pit_bps": 9871,
+      "unviable": 0,
+      "source_repo": "AIKitLLC/aikit-world-si-desktop",
+      "summary": "Pure-Alien quality sub-daemon router, hard DoS bounds validator, and constant-time chained SHA-256 receipt verifier leaf",
+      "manifest_sha256": "2841e8807cd3cea9a4123f151250278752f869fce10d806399e459234add2687"
+    },
+    {
       "folder": "quant",
       "name": "alien-quant",
       "version": "0.1.0",
@@ -226,6 +268,20 @@
       "source_repo": "AIKitLLC/alien-libs",
       "summary": "Weight quantization kernels (Q4_0/Q4_K, Q8_0, NF4/NF4-DQ)",
       "manifest_sha256": "ad5a0dca4612085c5b0cbab2306647aa9a7ad86ea3b1d8a5dce0b2c1c9b5fa66"
+    },
+    {
+      "folder": "receiptproof",
+      "name": "alien-receiptproof",
+      "version": "0.1.0",
+      "alien_abi_min": "0.1.1",
+      "alien_abi_max": "0.2.0",
+      "caps": "none",
+      "pit_gated": true,
+      "alien_pit_bps": 9842,
+      "unviable": 0,
+      "source_repo": "AIKitLLC/alien-libs",
+      "summary": "Tamper-evident chained SHA-256/FNV receipt verifier and Core Principles v1.0 (#8033) SKY provenance envelope",
+      "manifest_sha256": "35e878a7329f8029fa6bd9aa5b4c57cd04042f1eb54dba5e44beec29d6d88f2d"
     },
     {
       "folder": "redact",

@@ -60,6 +60,7 @@ function main() {
   const opts = parseArgs(process.argv.slice(2));
   const registryPath = join(REPO_ROOT, "registry", "registry.json");
   const abiPath = join(REPO_ROOT, "registry", "alien_abi.json");
+  const wasmPath = join(__dirname, "wasm", "aikit_ade_kernels.wasm");
   const alienBin = join(process.env.ALIEN_BIN_DIR || join(process.env.HOME || "", ".alien", "bin"), "alien-run");
 
   if (opts.verify) {
@@ -67,6 +68,8 @@ function main() {
     const abi = JSON.parse(readFileSync(abiPath, "utf8"));
     const summary = {
       ok: true,
+      wasmKernelPresent: existsSync(wasmPath),
+      zeroCompilerInstall: existsSync(wasmPath),
       alienRunPresent: existsSync(alienBin),
       ciPinVersion: abi.ciPin.version,
       registeredPackages: reg.packages.length,

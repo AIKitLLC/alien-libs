@@ -29,9 +29,19 @@
     "gc64k_limit_mb": 6,
     "max_median_ms": 250
   },
+  "edge_kernels_abi": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
   "fbank": {
     "limit_mb": 10,
     "gc64k_limit_mb": 10,
+    "max_median_ms": 250
+  },
+  "fixedarena": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
     "max_median_ms": 250
   },
   "flowmatch": {
@@ -79,10 +89,20 @@
     "gc64k_limit_mb": 6,
     "max_median_ms": 250
   },
+  "quality_daemon": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
+  },
   "quant": {
     "limit_mb": 44,
     "gc64k_limit_mb": 18,
     "max_median_ms": 350
+  },
+  "receiptproof": {
+    "limit_mb": 6,
+    "gc64k_limit_mb": 6,
+    "max_median_ms": 250
   },
   "redact": {
     "limit_mb": 6,

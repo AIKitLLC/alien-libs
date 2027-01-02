@@ -8,12 +8,13 @@ Passive docs drift and external ADE agents miss canonical invariants (`WHY First
 
 ## Contents
 
-- `ade/mcp/server.mjs` — Zero-dependency Node.js (`>=18`) stdio MCP server (JSON-RPC 2.0):
+- `ade/mcp/server.mjs` — Zero-dependency Node.js (`>=18`) stdio MCP server (JSON-RPC 2.0), **WASM-first with zero Alien compiler install required**:
   - Mandatory `instructions` referencing `AIKitLLC/lumilink-be#8033`
-  - Read-only MCP Resources: `studio://principles/core` (hash change detection) and `studio://registry/index` (live Pure-Alien `regcheck` + `registry/alien_abi.json` ABI pin)
-  - Tools: `alien_get_started`, `coreprinciples_score`, `coreprinciples_audit`, `alien_list_packages`, `alien_run_leaf`, `alien_libs.registry.list`, `alien_libs.registry.inspect`
+  - Read-only MCP Resources: `studio://principles/core` (hash change detection) and `studio://registry/index` (live Pure-Alien WASM `regcheck` + `registry/alien_abi.json` ABI pin)
+  - Tools: `alien_get_started`, `coreprinciples_score`, `coreprinciples_audit`, `receiptproof_verify`, `fixedarena_soak`, `weightedaxes_score`, `alien_list_packages`, `alien_run_leaf`, `alien_libs.registry.list`, `alien_libs.registry.inspect`
+- `ade/wasm/aikit_ade_kernels.wasm` + `ade/mcp/wasm_runtime.mjs` — Prebuilt **0-import WASM** (`~46 KiB`, `< 5 ms` cold start, `0` memory page growth over 10,000 calls) compiled from Pure-Alien (`coreprinciples`, `receiptproof`, `fixedarena`, `regcheck`, `weightedaxes`) so any ADE runs immediately with `PATH=""` / no `alien` binary installed
 - `ade/bootstrap.mjs` — 1-command Cross-ADE setup & diagnostics CLI (`node ade/bootstrap.mjs --client antigravity|claude-code|codex|gemini-cli|cursor|all`)
-- `ade/mcp/coreprinciples_cli.aln` — Thin Pure-Alien CLI adapter bridging `coreprinciples/lib/coreprinciples.aln` to JSON stdout
+- `ade/mcp/coreprinciples_cli.aln` — Optional native Pure-Alien CLI adapter (when `alien-run` is installed)
 - `ade/configs/` — Drop-in stdio + HTTP MCP v2 configs (env-var parameterized, zero hardcoded paths):
   - `antigravity.mcp.json`
   - `claude-code.mcp.json`

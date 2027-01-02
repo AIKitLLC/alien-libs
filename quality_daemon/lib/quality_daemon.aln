@@ -1,0 +1,286 @@
+;;; alien/lib/quality_daemon.aln -- Pure-Alien Quality Sub-Daemon Router, Bounds & Chained SHA-256 Receipt Leaf
+;;; Zero I/O, zero external deps, --caps none --strict-types clean.
+;;; Designed for standalone reuse (AIKitLLC/alien-libs/quality_daemon) and persistent desktop daemon (#60 / #17 / #8033).
+(module quality_daemon
+  (export protocol-version max-frame-bytes min-frame-bytes max-seq genesis-hash
+          cmd-unknown cmd-ping cmd-info cmd-metrics cmd-crop-plan
+          cmd-temporal-eval cmd-viewport-eval cmd-verify-chain cmd-check-dos cmd-quit
+          valid-frame-bytes? valid-dims? valid-frame-count? valid-grid?
+          valid-viewport-count? valid-bps? valid-seq? check-dos-bounds
+          frame-head-token frame-rest parse-command-id command-name
+          sha256-hex valid-hex64? hex-decode-bytes
+          receipt-canonical chain-receipt verify-receipt-link
+          DaemonState make-daemon-state
+          daemon-seq daemon-ok-count daemon-err-count
+          daemon-crop-count daemon-temporal-count daemon-viewport-count
+          daemon-dos-reject-count daemon-last-receipt
+          Receipt make-receipt
+          receipt-seq receipt-op receipt-status
+          receipt-prev-hash receipt-hash receipt-payload-digest
+          StepResult make-step-result step-state-next step-receipt
+          initial-state step-state
+          format-metrics-json format-receipt-json)
+
+  ;; ---- Protocol Constants & Command IDs ----
+
+  (def protocol-version () -> i64 1)
+  (def max-frame-bytes () -> i64 16777216)
+  (def min-frame-bytes () -> i64 1)
+  (def max-seq () -> i64 1000000000)
+
+  (def genesis-hash () -> str
+    "0000000000000000000000000000000000000000000000000000000000000000")
+
+  (def cmd-unknown () -> i64 0)
+  (def cmd-ping () -> i64 1)
+  (def cmd-info () -> i64 2)
+  (def cmd-metrics () -> i64 3)
+  (def cmd-crop-plan () -> i64 4)
+  (def cmd-temporal-eval () -> i64 5)
+  (def cmd-viewport-eval () -> i64 6)
+  (def cmd-verify-chain () -> i64 7)
+  (def cmd-check-dos () -> i64 8)
+  (def cmd-quit () -> i64 9)
+
+  ;; ---- Hard DoS & Parameter Bounds ----
+
+  (def valid-frame-bytes? ((n i64)) -> bool
+    (and (fx>= n 1) (fx<= n 16777216)))
+
+  (def valid-dims? ((w i64) (h i64)) -> bool
+    (and (fx>= w 16) (fx<= w 2048) (fx>= h 16) (fx<= h 2048)))
+
+  (def valid-frame-count? ((n i64)) -> bool
+    (and (fx>= n 2) (fx<= n 120)))
+
+  (def valid-grid? ((gw i64) (gh i64)) -> bool
+    (and (fx>= gw 4) (fx<= gw 64) (fx>= gh 4) (fx<= gh 64)))
+
+  (def valid-viewport-count? ((n i64)) -> bool
+    (and (fx>= n 1) (fx<= n 8)))
+
+  (def valid-bps? ((bps i64)) -> bool
+    (and (fx>= bps 0) (fx<= bps 10000)))
+
+  (def valid-seq? ((seq i64)) -> bool
+    (and (fx>= seq 1) (fx<= seq 1000000000)))
+
+  ;; Deterministic DoS error code:
+  ;;   0 = OK, 1 = payload_bytes, 2 = dimensions, 3 = frame_count
+  (def check-dos-bounds ((w i64) (h i64) (frames i64) (payload-bytes i64)) -> i64
+    (cond
+      ((not (valid-frame-bytes? payload-bytes)) 1)
+      ((not (valid-dims? w h)) 2)
+      ((not (valid-frame-count? frames)) 3)
+      (t 0)))
+
+  ;; ---- Framed Line Command Parser ----
+
+  (def- find-space ((s str) (i i64) (n i64)) -> i64
+    (cond
+      ((fx>= i n) -1)
+      ((fx= (byte s i) 32) i)
+      (t (find-space s (fx+ i 1) n))))
+
+  (def frame-head-token ((line str)) -> str
+    (let* ((n (len line))
+           (sp (find-space line 0 n)))
+      (if (fx< sp 0) line (sub line 0 sp))))
+
+  (def frame-rest ((line str)) -> str
+    (let* ((n (len line))
+           (sp (find-space line 0 n)))
+      (if (fx< sp 0) "" (sub line (fx+ sp 1) n))))
+
+  (def parse-command-id ((line str)) -> i64
+    (let ((tok (frame-head-token line)))
+      (cond
+        ((equal tok "PING") 1)
+        ((equal tok "INFO") 2)
+        ((equal tok "METRICS") 3)
+        ((equal tok "CROP_PLAN") 4)
+        ((equal tok "TEMPORAL_EVAL") 5)
+        ((equal tok "VIEWPORT_EVAL") 6)
+        ((equal tok "VERIFY_CHAIN") 7)
+        ((equal tok "CHECK_DOS") 8)
+        ((equal tok "QUIT") 9)
+        (t 0))))
+
+  (def command-name ((cid i64)) -> str
+    (cond
+      ((fx= cid 1) "PING")
+      ((fx= cid 2) "INFO")
+      ((fx= cid 3) "METRICS")
+      ((fx= cid 4) "CROP_PLAN")
+      ((fx= cid 5) "TEMPORAL_EVAL")
+      ((fx= cid 6) "VIEWPORT_EVAL")
+      ((fx= cid 7) "VERIFY_CHAIN")
+      ((fx= cid 8) "CHECK_DOS")
+      ((fx= cid 9) "QUIT")
+      (t "UNKNOWN")))
+
+  ;; ---- Cryptographic SHA-256 Hex & Hex Byte Codec ----
+
+  (def- nibble-to-hex ((v i64)) -> i64
+    (if (fx< v 10) (fx+ 48 v) (fx+ 87 v)))
+
+  (def- bytes-to-hex-loop ((raw str) (i i64) (n i64) (sb !strbuf)) -> str
+    (if (fx>= i n)
+      (strbuf-to-str sb)
+      (let* ((b (byte raw i))
+             (hi (nibble-to-hex (fxshr b 4)))
+             (lo (nibble-to-hex (fxand b 15))))
+        (bytes-to-hex-loop raw (fx+ i 1) n
+          (strbuf-push-byte! (strbuf-push-byte! sb hi) lo)))))
+
+  (def sha256-hex ((s str)) -> str
+    (let ((digest (sha256 s)))
+      (bytes-to-hex-loop digest 0 (len digest) (strbuf-new 64))))
+
+  (def- hex-nibble ((c i64)) -> i64
+    (cond
+      ((and (fx>= c 48) (fx<= c 57)) (fx- c 48))
+      ((and (fx>= c 97) (fx<= c 102)) (fx- c 87))
+      ((and (fx>= c 65) (fx<= c 70)) (fx- c 55))
+      (t -1)))
+
+  (def- all-hex-lower? ((s str) (i i64) (n i64)) -> bool
+    (if (fx>= i n)
+      t
+      (let ((c (byte s i)))
+        (if (or (and (fx>= c 48) (fx<= c 57))
+                (and (fx>= c 97) (fx<= c 102)))
+          (all-hex-lower? s (fx+ i 1) n)
+          nil))))
+
+  (def valid-hex64? ((s str)) -> bool
+    (and (fx= (len s) 64) (all-hex-lower? s 0 64)))
+
+  (def- hex-decode-loop ((s str) (i i64) (n i64) (sb !strbuf)) -> str
+    (if (fx>= i n)
+      (strbuf-to-str sb)
+      (let ((hi (hex-nibble (byte s i)))
+            (lo (hex-nibble (byte s (fx+ i 1)))))
+        (if (or (fx< hi 0) (fx< lo 0))
+          ""
+          (hex-decode-loop s (fx+ i 2) n
+            (strbuf-push-byte! sb (fxor (fxshl hi 4) lo)))))))
+
+  ;; Decodes even-length hex string into raw bytes; returns "" on odd length or invalid hex.
+  (def hex-decode-bytes ((s str)) -> str
+    (let ((n (len s)))
+      (if (or (fx<= n 0) (fx= (fxand n 1) 1))
+        ""
+        (hex-decode-loop s 0 n (strbuf-new (fxshr n 1))))))
+
+  ;; ---- Tamper-Evident Chained SHA-256 Receipts ----
+
+  (def- ct-xor ((a i64) (b i64)) -> i64
+    (fx- (fxor a b) (fxand a b)))
+
+  (def- ct-eq-loop ((a str) (b str) (i i64) (n i64) (acc i64)) -> i64
+    (if (fx>= i n)
+      acc
+      (ct-eq-loop a b (fx+ i 1) n (fxor acc (ct-xor (byte a i) (byte b i))))))
+
+  (def- ct-eq64? ((a str) (b str)) -> bool
+    (fx= (ct-eq-loop a b 0 64 0) 0))
+
+  (def receipt-canonical ((prev-hash str) (seq i64) (op str) (status str) (payload-digest str)) -> str
+    (cat "qd1|" prev-hash "|" (str seq) "|" op "|" status "|" payload-digest))
+
+  (def chain-receipt ((prev-hash str) (seq i64) (op str) (status str) (payload-digest str)) -> str
+    (sha256-hex (receipt-canonical prev-hash seq op status payload-digest)))
+
+  (def verify-receipt-link ((prev-hash str) (seq i64) (op str) (status str)
+                            (payload-digest str) (claimed-hash str)) -> bool
+    (and (valid-hex64? prev-hash)
+         (valid-hex64? claimed-hash)
+         (valid-seq? seq)
+         (fx> (len op) 0)
+         (fx> (len status) 0)
+         (ct-eq64? (chain-receipt prev-hash seq op status payload-digest) claimed-hash)))
+
+  ;; ---- Stateful Daemon Telemetry & Stepper ----
+
+  (struct DaemonState
+    (seq i64)
+    (ok-count i64)
+    (err-count i64)
+    (crop-count i64)
+    (temporal-count i64)
+    (viewport-count i64)
+    (dos-reject-count i64)
+    (last-receipt str))
+
+  (struct Receipt
+    (seq i64)
+    (op str)
+    (status str)
+    (prev-hash str)
+    (hash str)
+    (payload-digest str))
+
+  (struct StepResult
+    (state-next DaemonState)
+    (receipt Receipt))
+
+  (def daemon-seq ((st DaemonState)) -> i64 (daemonstate-seq st))
+  (def daemon-ok-count ((st DaemonState)) -> i64 (daemonstate-ok-count st))
+  (def daemon-err-count ((st DaemonState)) -> i64 (daemonstate-err-count st))
+  (def daemon-crop-count ((st DaemonState)) -> i64 (daemonstate-crop-count st))
+  (def daemon-temporal-count ((st DaemonState)) -> i64 (daemonstate-temporal-count st))
+  (def daemon-viewport-count ((st DaemonState)) -> i64 (daemonstate-viewport-count st))
+  (def daemon-dos-reject-count ((st DaemonState)) -> i64 (daemonstate-dos-reject-count st))
+  (def daemon-last-receipt ((st DaemonState)) -> str (daemonstate-last-receipt st))
+
+  (def make-daemon-state ((seq i64) (ok-c i64) (err-c i64) (crop-c i64)
+                          (temp-c i64) (vp-c i64) (dos-c i64) (last-r str)) -> DaemonState
+    (make-daemonstate seq ok-c err-c crop-c temp-c vp-c dos-c last-r))
+
+  (def step-state-next ((sr StepResult)) -> DaemonState (stepresult-state-next sr))
+  (def step-receipt ((sr StepResult)) -> Receipt (stepresult-receipt sr))
+
+  (def make-step-result ((st DaemonState) (r Receipt)) -> StepResult
+    (make-stepresult st r))
+
+  (def initial-state () -> DaemonState
+    (make-daemonstate 0 0 0 0 0 0 0 (genesis-hash)))
+
+  (def step-state ((st DaemonState) (op str) (ok bool) (dos-reject bool) (payload-digest str)) -> StepResult
+    (let* ((next-seq (fx+ (daemonstate-seq st) 1))
+           (prev (daemonstate-last-receipt st))
+           (status
+             (cond
+               (ok "ok")
+               (dos-reject "dos_reject")
+               (t "error")))
+           (next-hash (chain-receipt prev next-seq op status payload-digest))
+           (ok-c (fx+ (daemonstate-ok-count st) (if ok 1 0)))
+           (err-c (fx+ (daemonstate-err-count st) (if ok 0 1)))
+           (crop-c (fx+ (daemonstate-crop-count st) (if (equal op "CROP_PLAN") 1 0)))
+           (temp-c (fx+ (daemonstate-temporal-count st) (if (equal op "TEMPORAL_EVAL") 1 0)))
+           (vp-c (fx+ (daemonstate-viewport-count st) (if (equal op "VIEWPORT_EVAL") 1 0)))
+           (dos-c (fx+ (daemonstate-dos-reject-count st) (if dos-reject 1 0)))
+           (next-st (make-daemonstate next-seq ok-c err-c crop-c temp-c vp-c dos-c next-hash))
+           (rec (make-receipt next-seq op status prev next-hash payload-digest)))
+      (make-stepresult next-st rec)))
+
+  (def format-metrics-json ((st DaemonState)) -> str
+    (cat "{\"ok\":true,\"protocol_version\":" (str (protocol-version))
+         ",\"seq\":" (str (daemonstate-seq st))
+         ",\"ok_count\":" (str (daemonstate-ok-count st))
+         ",\"err_count\":" (str (daemonstate-err-count st))
+         ",\"crop_count\":" (str (daemonstate-crop-count st))
+         ",\"temporal_count\":" (str (daemonstate-temporal-count st))
+         ",\"viewport_count\":" (str (daemonstate-viewport-count st))
+         ",\"dos_reject_count\":" (str (daemonstate-dos-reject-count st))
+         ",\"last_receipt\":\"" (daemonstate-last-receipt st) "\"}"))
+
+  (def format-receipt-json ((r Receipt)) -> str
+    (cat "{\"seq\":" (str (receipt-seq r))
+         ",\"op\":\"" (receipt-op r)
+         "\",\"status\":\"" (receipt-status r)
+         "\",\"prev_hash\":\"" (receipt-prev-hash r)
+         "\",\"hash\":\"" (receipt-hash r)
+         "\",\"payload_digest\":\"" (receipt-payload-digest r) "\"}")))

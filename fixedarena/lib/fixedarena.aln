@@ -1,0 +1,243 @@
+;;; lib/fixedarena.aln -- Zero-Allocation Bounded Generation-Tagged Slab/Arena & Ring Allocator (--caps none)
+;;;
+;;; Standalone zero-import pure-Alien leaf (--caps none --strict-types).
+;;; Flat (!vec i64) layout with 9 header registers + 3 words/slot (state-gen, next-free, payload):
+;;;   - O(1) alloc, O(1) free, O(1) lookup, O(1) update with ZERO heap allocations post-init
+;;;   - Generation-tagged handles (gen << 16 | slot) rejecting use-after-free, double-free & OOB
+;;;   - Deterministic 100,000-op zero-heap-growth soak driver under --gc-size 65536
+;;;   - Pure bounded ring-buffer index & occupancy math
+
+(module fixedarena
+  (export FA-MAX-CAP FA-HEADER-WORDS FA-SLOT-STRIDE FA-MAX-GEN
+          FA-HDR-CAP FA-HDR-LIVE FA-HDR-FREE-HEAD FA-HDR-ALLOC-OPS
+          FA-HDR-FREE-OPS FA-HDR-UAF-REJECTS FA-HDR-LAST-HANDLE
+          FA-HDR-LAST-VALUE FA-HDR-LAST-STATUS
+          FA-OK FA-ERR-FULL FA-ERR-UAF FA-ERR-OOB FA-ERR-DOUBLE-FREE
+          fa-valid-cap? fa-buf-words fa-slot-offset
+          fa-pack-handle fa-handle-slot fa-handle-gen fa-next-gen
+          fa-make fa-alloc! fa-free! fa-get! fa-set! fa-freeze
+          fa-cap fa-live fa-free-head fa-alloc-ops fa-free-ops
+          fa-uaf-rejects fa-last-handle fa-last-value fa-last-status
+          fa-soak-cycle!
+          fa-ring-next fa-ring-count fa-ring-empty? fa-ring-full?)
+
+  ;; ---- Layout & Status Constants ----
+
+  (def FA-MAX-CAP () -> i64 4096)
+  (def FA-HEADER-WORDS () -> i64 9)
+  (def FA-SLOT-STRIDE () -> i64 3)
+  (def FA-MAX-GEN () -> i64 1073741823)
+
+  (def FA-HDR-CAP () -> i64 0)
+  (def FA-HDR-LIVE () -> i64 1)
+  (def FA-HDR-FREE-HEAD () -> i64 2)
+  (def FA-HDR-ALLOC-OPS () -> i64 3)
+  (def FA-HDR-FREE-OPS () -> i64 4)
+  (def FA-HDR-UAF-REJECTS () -> i64 5)
+  (def FA-HDR-LAST-HANDLE () -> i64 6)
+  (def FA-HDR-LAST-VALUE () -> i64 7)
+  (def FA-HDR-LAST-STATUS () -> i64 8)
+
+  (def FA-OK () -> i64 0)
+  (def FA-ERR-FULL () -> i64 1)
+  (def FA-ERR-UAF () -> i64 2)
+  (def FA-ERR-OOB () -> i64 3)
+  (def FA-ERR-DOUBLE-FREE () -> i64 4)
+
+  ;; ---- Pure Geometry & Generation-Tagged Handle Math ----
+
+  (def fa-valid-cap? ((cap i64)) -> bool
+    (and (fx>= cap 1) (fx<= cap (FA-MAX-CAP))))
+
+  (def fa-buf-words ((cap i64)) -> i64
+    (if (fa-valid-cap? cap) (fx+ (FA-HEADER-WORDS) (fx* cap (FA-SLOT-STRIDE))) (FA-HEADER-WORDS)))
+
+  (def fa-slot-offset ((slot i64)) -> i64
+    (fx+ (FA-HEADER-WORDS) (fx* slot (FA-SLOT-STRIDE))))
+
+  ;; Packs valid (gen >= 1, slot in 0..4095) into handle = (gen << 16) | slot, or -1 if invalid.
+  (def fa-pack-handle ((slot i64) (gen i64)) -> i64
+    (if (and (fx>= slot 0) (fx< slot (FA-MAX-CAP)) (fx>= gen 1) (fx<= gen (FA-MAX-GEN)))
+      (fxor (fxshl gen 16) slot)
+      -1))
+
+  (def fa-handle-slot ((h i64)) -> i64
+    (if (fx< h 0) -1 (fxand h 65535)))
+
+  (def fa-handle-gen ((h i64)) -> i64
+    (if (fx< h 0) 0 (fxshr h 16)))
+
+  ;; Wraps generation in [1..FA-MAX-GEN] (never 0, reserving 0 as invalid).
+  (def fa-next-gen ((gen i64)) -> i64
+    (if (or (fx< gen 1) (fx>= gen (FA-MAX-GEN))) 1 (fx+ gen 1)))
+
+  ;; ---- Flat Zero-Allocation Arena Initialization ----
+
+  (def- init-slots ((a (!vec i64)) (i i64) (cap i64)) -> (!vec i64)
+    (if (fx>= i cap)
+      a
+      (let* ((off (fa-slot-offset i))
+             (nxt (if (fx< (fx+ i 1) cap) (fx+ i 1) -1))
+             ((a1 (!vec i64)) (put a off 2))
+             ((a2 (!vec i64)) (put a1 (fx+ off 1) nxt))
+             ((a3 (!vec i64)) (put a2 (fx+ off 2) 0)))
+        (init-slots a3 (fx+ i 1) cap))))
+
+  ;; Allocates a bounded fixed-capacity arena of cap slots (1..4096); invalid cap yields fail-closed empty arena.
+  (def fa-make ((cap i64)) -> (!vec i64)
+    (if (not (fa-valid-cap? cap))
+      (let* (((a0 (!vec i64)) (vec-make (FA-HEADER-WORDS) 0))
+             ((a1 (!vec i64)) (put a0 (FA-HDR-FREE-HEAD) -1))
+             ((a2 (!vec i64)) (put a1 (FA-HDR-LAST-HANDLE) -1))
+             ((a3 (!vec i64)) (put a2 (FA-HDR-LAST-STATUS) (FA-ERR-OOB))))
+        a3)
+      (let* (((a0 (!vec i64)) (vec-make (fa-buf-words cap) 0))
+             ((a1 (!vec i64)) (put a0 (FA-HDR-CAP) cap))
+             ((a2 (!vec i64)) (put a1 (FA-HDR-FREE-HEAD) 0))
+             ((a3 (!vec i64)) (put a2 (FA-HDR-LAST-HANDLE) -1)))
+        (init-slots a3 0 cap))))
+
+  ;; ---- O(1) In-Place Alloc, Free, Lookup & Update ----
+
+  ;; O(1) pop from intrusive freelist; writes FA-HDR-LAST-HANDLE and FA-HDR-LAST-STATUS (FA-OK / FA-ERR-FULL).
+  (def fa-alloc! ((a (!vec i64)) (val i64)) -> (!vec i64)
+    (let ((head (vec-ref a (FA-HDR-FREE-HEAD))))
+      (if (fx< head 0)
+        (let* (((a1 (!vec i64)) (put a (FA-HDR-LAST-HANDLE) -1))
+               ((a2 (!vec i64)) (put a1 (FA-HDR-LAST-STATUS) (FA-ERR-FULL))))
+          a2)
+        (let* ((off (fa-slot-offset head))
+               (sg (vec-ref a off))
+               (gen (fxshr sg 1))
+               (nxt (vec-ref a (fx+ off 1)))
+               (h (fa-pack-handle head gen))
+               (live (vec-ref a (FA-HDR-LIVE)))
+               (ops (vec-ref a (FA-HDR-ALLOC-OPS)))
+               ((a1 (!vec i64)) (put a off (fxor (fxshl gen 1) 1)))
+               ((a2 (!vec i64)) (put a1 (fx+ off 1) -1))
+               ((a3 (!vec i64)) (put a2 (fx+ off 2) val))
+               ((a4 (!vec i64)) (put a3 (FA-HDR-FREE-HEAD) nxt))
+               ((a5 (!vec i64)) (put a4 (FA-HDR-LIVE) (fx+ live 1)))
+               ((a6 (!vec i64)) (put a5 (FA-HDR-ALLOC-OPS) (fx+ ops 1)))
+               ((a7 (!vec i64)) (put a6 (FA-HDR-LAST-HANDLE) h))
+               ((a8 (!vec i64)) (put a7 (FA-HDR-LAST-STATUS) (FA-OK))))
+          a8))))
+
+  (def- record-reject! ((a (!vec i64)) (code i64)) -> (!vec i64)
+    (let* ((rej (vec-ref a (FA-HDR-UAF-REJECTS)))
+           ((a1 (!vec i64)) (put a (FA-HDR-UAF-REJECTS) (fx+ rej 1)))
+           ((a2 (!vec i64)) (put a1 (FA-HDR-LAST-VALUE) 0))
+           ((a3 (!vec i64)) (put a2 (FA-HDR-LAST-STATUS) code)))
+      a3))
+
+  ;; O(1) push to intrusive freelist with generation bump; rejects OOB, double-free, and stale handles.
+  (def fa-free! ((a (!vec i64)) (handle i64)) -> (!vec i64)
+    (let* ((cap (vec-ref a (FA-HDR-CAP)))
+           (slot (fa-handle-slot handle))
+           (hgen (fa-handle-gen handle)))
+      (if (or (fx< slot 0) (fx>= slot cap) (fx< hgen 1))
+        (record-reject! a (FA-ERR-OOB))
+        (let* ((off (fa-slot-offset slot))
+               (sg (vec-ref a off))
+               (occ (fxand sg 1))
+               (sgen (fxshr sg 1)))
+          (cond
+            ((fx= occ 0) (record-reject! a (FA-ERR-DOUBLE-FREE)))
+            ((not (fx= sgen hgen)) (record-reject! a (FA-ERR-UAF)))
+            (t
+             (let* ((ngen (fa-next-gen sgen))
+                    (old-head (vec-ref a (FA-HDR-FREE-HEAD)))
+                    (live (vec-ref a (FA-HDR-LIVE)))
+                    (fops (vec-ref a (FA-HDR-FREE-OPS)))
+                    ((a1 (!vec i64)) (put a off (fxshl ngen 1)))
+                    ((a2 (!vec i64)) (put a1 (fx+ off 1) old-head))
+                    ((a3 (!vec i64)) (put a2 (fx+ off 2) 0))
+                    ((a4 (!vec i64)) (put a3 (FA-HDR-FREE-HEAD) slot))
+                    ((a5 (!vec i64)) (put a4 (FA-HDR-LIVE) (fx- live 1)))
+                    ((a6 (!vec i64)) (put a5 (FA-HDR-FREE-OPS) (fx+ fops 1)))
+                    ((a7 (!vec i64)) (put a6 (FA-HDR-LAST-STATUS) (FA-OK))))
+               a7)))))))
+
+  ;; O(1) generation-checked lookup; sets FA-HDR-LAST-VALUE & FA-HDR-LAST-STATUS.
+  (def fa-get! ((a (!vec i64)) (handle i64)) -> (!vec i64)
+    (let* ((cap (vec-ref a (FA-HDR-CAP)))
+           (slot (fa-handle-slot handle))
+           (hgen (fa-handle-gen handle)))
+      (if (or (fx< slot 0) (fx>= slot cap) (fx< hgen 1))
+        (record-reject! a (FA-ERR-OOB))
+        (let* ((off (fa-slot-offset slot))
+               (sg (vec-ref a off))
+               (occ (fxand sg 1))
+               (sgen (fxshr sg 1)))
+          (if (and (fx= occ 1) (fx= sgen hgen))
+            (let* ((v (vec-ref a (fx+ off 2)))
+                   ((a1 (!vec i64)) (put a (FA-HDR-LAST-VALUE) v))
+                   ((a2 (!vec i64)) (put a1 (FA-HDR-LAST-STATUS) (FA-OK))))
+              a2)
+            (record-reject! a (FA-ERR-UAF)))))))
+
+  ;; O(1) generation-checked in-place update; sets FA-HDR-LAST-STATUS.
+  (def fa-set! ((a (!vec i64)) (handle i64) (val i64)) -> (!vec i64)
+    (let* ((cap (vec-ref a (FA-HDR-CAP)))
+           (slot (fa-handle-slot handle))
+           (hgen (fa-handle-gen handle)))
+      (if (or (fx< slot 0) (fx>= slot cap) (fx< hgen 1))
+        (record-reject! a (FA-ERR-OOB))
+        (let* ((off (fa-slot-offset slot))
+               (sg (vec-ref a off))
+               (occ (fxand sg 1))
+               (sgen (fxshr sg 1)))
+          (if (and (fx= occ 1) (fx= sgen hgen))
+            (let* (((a1 (!vec i64)) (put a (fx+ off 2) val))
+                   ((a2 (!vec i64)) (put a1 (FA-HDR-LAST-STATUS) (FA-OK))))
+              a2)
+            (record-reject! a (FA-ERR-UAF)))))))
+
+  ;; Freezes unique mutable arena into an immutable snapshot for inspection.
+  (def fa-freeze ((a (!vec i64))) -> (vec i64)
+    (let ((done a)) done))
+
+  (def fa-cap ((a (vec i64))) -> i64 (vec-ref a (FA-HDR-CAP)))
+  (def fa-live ((a (vec i64))) -> i64 (vec-ref a (FA-HDR-LIVE)))
+  (def fa-free-head ((a (vec i64))) -> i64 (vec-ref a (FA-HDR-FREE-HEAD)))
+  (def fa-alloc-ops ((a (vec i64))) -> i64 (vec-ref a (FA-HDR-ALLOC-OPS)))
+  (def fa-free-ops ((a (vec i64))) -> i64 (vec-ref a (FA-HDR-FREE-OPS)))
+  (def fa-uaf-rejects ((a (vec i64))) -> i64 (vec-ref a (FA-HDR-UAF-REJECTS)))
+  (def fa-last-handle ((a (vec i64))) -> i64 (vec-ref a (FA-HDR-LAST-HANDLE)))
+  (def fa-last-value ((a (vec i64))) -> i64 (vec-ref a (FA-HDR-LAST-VALUE)))
+  (def fa-last-status ((a (vec i64))) -> i64 (vec-ref a (FA-HDR-LAST-STATUS)))
+
+  ;; ---- Deterministic Zero-Allocation Soak Loop (100,000+ Ops Under 64 KiB GC) ----
+
+  (def fa-soak-cycle! ((a (!vec i64)) (iters i64) (seed i64)) -> (!vec i64)
+    (if (fx<= iters 0)
+      a
+      (let* (((a1 (!vec i64)) (fa-alloc! a seed))
+             (h (vec-ref a1 (FA-HDR-LAST-HANDLE)))
+             ((a2 (!vec i64)) (fa-set! a1 h (fx+ seed 7)))
+             ((a3 (!vec i64)) (fa-get! a2 h))
+             (v (vec-ref a3 (FA-HDR-LAST-VALUE)))
+             ((a4 (!vec i64)) (fa-free! a3 h))
+             ((a5 (!vec i64)) (fa-get! a4 h)))
+        (fa-soak-cycle! a5 (fx- iters 1) (fxand (fx+ v 13) 1048575)))))
+
+  ;; ---- Bounded Ring-Buffer Index & Occupancy Math ----
+
+  (def fa-ring-next ((idx i64) (cap i64)) -> i64
+    (if (or (not (fa-valid-cap? cap)) (fx< idx 0) (fx>= idx cap))
+      -1
+      (let ((n (fx+ idx 1)))
+        (if (fx= n cap) 0 n))))
+
+  (def fa-ring-count ((head i64) (tail i64) (cap i64)) -> i64
+    (cond
+      ((or (not (fa-valid-cap? cap)) (fx< head 0) (fx>= head cap) (fx< tail 0) (fx>= tail cap))
+       -1)
+      ((fx>= head tail) (fx- head tail))
+      (t (fx- (fx+ cap head) tail))))
+
+  (def fa-ring-empty? ((head i64) (tail i64) (cap i64)) -> bool
+    (fx= (fa-ring-count head tail cap) 0))
+
+  (def fa-ring-full? ((head i64) (tail i64) (cap i64)) -> bool
+    (and (fa-valid-cap? cap) (fx= (fa-ring-next head cap) tail))))

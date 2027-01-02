@@ -1,0 +1,180 @@
+;;; tests/receiptproof_test.aln -- Mutation-killing boundary, tamper, chain & SKY envelope tests for receiptproof.
+(import receiptproof :as rp)
+
+(def- eqi ((what str) (got i64) (want i64)) -> i64 !io
+  (if (fx= got want)
+    0
+    (progn (print (cat "[FAIL] " what " got=" (str got) " want=" (str want))) 1)))
+
+(def- eqs ((what str) (got str) (want str)) -> i64 !io
+  (if (equal got want)
+    0
+    (progn (print (cat "[FAIL] " what " got=" got " want=" want)) 1)))
+
+(def- yes ((what str) (ok bool)) -> i64 !io
+  (if ok 0 (progn (print (cat "[FAIL] " what)) 1)))
+
+(def- sum ((xs (list i64)) (a i64)) -> i64
+  (if (null xs) a (sum (cdr xs) (fx+ a (car xs)))))
+
+(def- sha-a () -> str "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+(def- sha-b () -> str "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210")
+
+(def- repeat-a ((chunk str) (k i64)) -> str
+  (cond
+    ((fx<= k 0) "")
+    ((fx= k 1) chunk)
+    (t (cat chunk (repeat-a chunk (fx- k 1))))))
+
+(def- make-n-bytes ((n i64)) -> str
+  (let* ((b16 "aaaaaaaaaaaaaaaa")
+         (b256 (repeat-a b16 16))
+         (b4096 (repeat-a b256 16))
+         (b65536 (repeat-a b4096 16)))
+    (if (fx= n 65536) b65536 (cat b65536 "x"))))
+
+(def- make-ctrl-str () -> str
+  (let* (((sb0 !strbuf) (strbuf-new 8))
+         ((sb1 !strbuf) (strbuf-push-byte! sb0 1))
+         ((sb2 !strbuf) (strbuf-push-byte! sb1 31))
+         ((sb3 !strbuf) (strbuf-push-byte! sb2 32))
+         ((sb4 !strbuf) (strbuf-push-str! sb3 "Z")))
+    (strbuf-to-str sb4)))
+
+(def- make-chain-n ((n i64) (i i64) (prev str)) -> (list rp/ReceiptLink)
+  (if (fx>= i n)
+    nil
+    (let ((lk (rp/rp-make-signed-link i prev "coreprinciples" (sha-a) (sha-b))))
+      (cons lk (make-chain-n n (fx+ i 1) (rp/ReceiptLink-receipt-hash lk))))))
+
+(def- test-hash-and-validators () -> i64 !io
+  (let* ((h0 (rp/rp-fnv64-hex ""))
+         (ha (rp/rp-fnv64-hex "abc"))
+         (hb (rp/rp-fnv64-hex "abd"))
+         (hswap (rp/rp-fnv64-hex "acb")))
+    (sum (list
+      (eqs "genesis" (rp/RP-GENESIS-HASH) "0000000000000000")
+      (eqi "max payload" (rp/RP-MAX-PAYLOAD-BYTES) 65536)
+      (eqi "max chain" (rp/RP-MAX-CHAIN-LEN) 256)
+      ;; Known-answer FNV-1a-32 hi32 + salted lane2 lo32 (both empty/abc and full canonical link hash)
+      (eqi "hash len 16" (len ha) 16)
+      (eqs "hash empty hi32" (sub h0 0 8) "811c9dc5")
+      (eqs "hash abc hi32" (sub ha 0 8) "1a47e90b")
+      (eqs "known link hash exact 16-hex"
+           (rp/rp-compute-link-hash 0 "0000000000000000" "pose14"
+             "0000000000000000000000000000000000000000000000000000000000000000"
+             "1111111111111111111111111111111111111111111111111111111111111111")
+           "5bb59e7e6de31085")
+      (yes "hash deterministic" (equal ha (rp/rp-fnv64-hex "abc")))
+      (yes "hash empty != abc" (not (equal h0 ha)))
+      (yes "hash abc != abd" (not (equal ha hb)))
+      (yes "hash abc != acb" (not (equal ha hswap)))
+      ;; Hex len validator
+      (yes "hex valid 16" (rp/rp-valid-hex-len? ha 16))
+      (yes "hex len 0 invalid" (not (rp/rp-valid-hex-len? "" 0)))
+      (yes "hex wrong len" (not (rp/rp-valid-hex-len? ha 15)))
+      (yes "hex upper invalid" (not (rp/rp-valid-hex-len? "0123456789ABCDEF" 16)))
+      (yes "hex char / invalid" (not (rp/rp-valid-hex-len? "/123" 4)))
+      (yes "hex char : invalid" (not (rp/rp-valid-hex-len? ":123" 4)))
+      (yes "hex char ` invalid" (not (rp/rp-valid-hex-len? "`123" 4)))
+      (yes "hex char g invalid" (not (rp/rp-valid-hex-len? "g123" 4)))
+      (yes "sha256 ok" (rp/rp-valid-sha256? (sha-a)))
+      (yes "sha256 bad" (not (rp/rp-valid-sha256? ha)))
+      ;; Engine ID validator
+      (yes "eng 1 char a" (rp/rp-valid-engine-id? "a"))
+      (yes "eng 1 char z" (rp/rp-valid-engine-id? "z"))
+      (yes "eng full charset" (rp/rp-valid-engine-id? "a09_z-1.v2"))
+      (yes "eng exact 32" (rp/rp-valid-engine-id? "a1234567890123456789012345678901"))
+      (yes "eng empty fail" (not (rp/rp-valid-engine-id? "")))
+      (yes "eng 33 fail" (not (rp/rp-valid-engine-id? "a12345678901234567890123456789012")))
+      (yes "eng digit start fail" (not (rp/rp-valid-engine-id? "0abc")))
+      (yes "eng upper start fail" (not (rp/rp-valid-engine-id? "Abc")))
+      (yes "eng rest slash fail" (not (rp/rp-valid-engine-id? "a/b")))
+      (yes "eng rest upper fail" (not (rp/rp-valid-engine-id? "aBc")))
+      ;; Constant-scan hex equality
+      (yes "const eq match" (rp/rp-const-eq-hex? ha ha))
+      (yes "const eq mismatch" (not (rp/rp-const-eq-hex? ha hb)))
+      (yes "const eq diff len" (not (rp/rp-const-eq-hex? "abcd" "abcde")))
+      (yes "const eq empty fail" (not (rp/rp-const-eq-hex? "" "")))
+      (yes "const eq bad hex a" (not (rp/rp-const-eq-hex? "ZZZZ" "ZZZZ")))
+      (yes "const eq bad hex b" (not (rp/rp-const-eq-hex? "abcd" "abcZ")))) 0)))
+
+(def- test-chain-and-envelope () -> i64 !io
+  (let* ((gen (rp/RP-GENESIS-HASH))
+         (l0 (rp/rp-make-signed-link 0 gen "pose14" (sha-a) (sha-b)))
+         (l1 (rp/rp-make-signed-link 1 (rp/ReceiptLink-receipt-hash l0) "cropdiff" (sha-b) (sha-a)))
+         (l2 (rp/rp-make-signed-link 2 (rp/ReceiptLink-receipt-hash l1) "regcheck" (sha-a) (sha-a)))
+         (l1-tamper (rp/make-ReceiptLink 1 (rp/ReceiptLink-receipt-hash l0) "cropdiff" (sha-b) (sha-a) "0000000000000001"))
+         (l0-bad-eng (rp/rp-make-signed-link 0 gen "BAD" (sha-a) (sha-b)))
+         (l0-bad-in (rp/rp-make-signed-link 0 gen "pose14" "short" (sha-b)))
+         (l0-bad-out (rp/rp-make-signed-link 0 gen "pose14" (sha-a) "short"))
+         (aud-ok (rp/rp-verify-chain (list l0 l1 l2) gen))
+         (aud-bad-gen (rp/rp-verify-chain (list l0) "short"))
+         (aud-empty (rp/rp-verify-chain nil gen))
+         (aud-tamper (rp/rp-verify-chain (list l0 l1-tamper l2) gen))
+         (aud-256 (rp/rp-verify-chain (make-chain-n 256 0 gen) gen))
+         (aud-257 (rp/rp-verify-chain (make-chain-n 257 0 gen) gen))
+         (aud-bad0 (rp/rp-verify-chain (list l0-bad-eng l1) gen))
+         (aud-257-bad0 (rp/rp-verify-chain (cons l0-bad-eng (make-chain-n 256 1 gen)) gen))
+         (esc-basic (rp/rp-json-escape "a\"b\\c\nd\re\tf"))
+         (esc-ctrl (rp/rp-json-escape (make-ctrl-str)))
+         (env-ok (rp/rp-build-sky-envelope aud-ok "AIKitLLC/lumilink-be#8033"))
+         (env-fail (rp/rp-build-sky-envelope aud-tamper "ref\"x"))
+         (env-exact (rp/rp-build-sky-envelope aud-ok (make-n-bytes 65536)))
+         (env-over (rp/rp-build-sky-envelope aud-ok (make-n-bytes 65537))))
+    (sum (list
+      ;; Single-link flags isolated
+      (eqi "link0 ok" (rp/rp-verify-link l0 0 gen) (rp/RP-OK))
+      (eqi "link neg exp-seq" (rp/rp-verify-link l0 -1 gen) (rp/RP-FAIL-SEQ))
+      (eqi "link wrong seq" (rp/rp-verify-link l0 1 gen) (rp/RP-FAIL-SEQ))
+      (eqi "link bad exp-prev" (rp/rp-verify-link l0 0 "short") (rp/RP-FAIL-PREV-LINK))
+      (eqi "link wrong prev" (rp/rp-verify-link l0 0 "1111111111111111") (rp/RP-FAIL-PREV-LINK))
+      (eqi "link tampered digest" (rp/rp-verify-link l1-tamper 1 (rp/ReceiptLink-receipt-hash l0)) (rp/RP-FAIL-DIGEST))
+      (eqi "link bad eng" (rp/rp-verify-link l0-bad-eng 0 gen) (rp/RP-FAIL-PROVENANCE))
+      (eqi "link bad in-sha" (rp/rp-verify-link l0-bad-in 0 gen) (rp/RP-FAIL-PROVENANCE))
+      (eqi "link bad out-sha" (rp/rp-verify-link l0-bad-out 0 gen) (rp/RP-FAIL-PROVENANCE))
+      ;; Valid 3-link chain
+      (yes "chain ok valid" (rp/ChainAudit-valid aud-ok))
+      (eqi "chain ok flags" (rp/ChainAudit-flags aud-ok) 0)
+      (eqi "chain ok count" (rp/ChainAudit-link-count aud-ok) 3)
+      (eqi "chain ok verified" (rp/ChainAudit-verified-count aud-ok) 3)
+      (eqi "chain ok first-bad -1" (rp/ChainAudit-first-bad-seq aud-ok) -1)
+      (eqs "chain ok head" (rp/ChainAudit-head-hash aud-ok) (rp/ReceiptLink-receipt-hash l2))
+      ;; Bad genesis & empty chain
+      (yes "bad gen invalid" (not (rp/ChainAudit-valid aud-bad-gen)))
+      (eqi "bad gen flag" (rp/ChainAudit-flags aud-bad-gen) (rp/RP-FAIL-PREV-LINK))
+      (eqi "bad gen link-count 0" (rp/ChainAudit-link-count aud-bad-gen) 0)
+      (yes "empty invalid" (not (rp/ChainAudit-valid aud-empty)))
+      (eqi "empty bounds" (rp/ChainAudit-flags aud-empty) (rp/RP-FAIL-BOUNDS))
+      ;; Bad link at seq=0 keeps firstBadSeq=0 even when later links or 257 cap fail
+      (eqi "bad0 first-bad 0" (rp/ChainAudit-first-bad-seq aud-bad0) 0)
+      (eqi "257-bad0 first-bad 0" (rp/ChainAudit-first-bad-seq aud-257-bad0) 0)
+      ;; Tampered middle link cascades to l2 prev-link failure & records firstBadSeq=1
+      (yes "tamper invalid" (not (rp/ChainAudit-valid aud-tamper)))
+      (eqi "tamper flags 6 (digest|prev)" (rp/ChainAudit-flags aud-tamper) 6)
+      (eqi "tamper verified 1" (rp/ChainAudit-verified-count aud-tamper) 1)
+      (eqi "tamper first-bad 1" (rp/ChainAudit-first-bad-seq aud-tamper) 1)
+      (eqs "tamper head stays l0" (rp/ChainAudit-head-hash aud-tamper) (rp/ReceiptLink-receipt-hash l0))
+      ;; Chain cap boundary: 256 passes, 257 fails with RP-FAIL-BOUNDS
+      (yes "chain 256 ok" (rp/ChainAudit-valid aud-256))
+      (eqi "chain 256 count" (rp/ChainAudit-link-count aud-256) 256)
+      (yes "chain 257 fails" (not (rp/ChainAudit-valid aud-257)))
+      (eqi "chain 257 bounds" (rp/ChainAudit-flags aud-257) (rp/RP-FAIL-BOUNDS))
+      (eqi "chain 257 first-bad" (rp/ChainAudit-first-bad-seq aud-257) 257)
+      ;; JSON escape & SKY envelope
+      (eqs "json esc basic" esc-basic "a\\\"b\\\\c\\nd\\re\\tf")
+      (eqs "json esc ctrl" esc-ctrl "\\u0001\\u001f Z")
+      (eqs "env ok exact" env-ok
+           (cat "{\"schema\":\"aikit.sky.receipt.v1\",\"anchorRef\":\"AIKitLLC/lumilink-be#8033\",\"valid\":true,\"flags\":0,\"linkCount\":3,\"verifiedCount\":3,\"firstBadSeq\":-1,\"headHash\":\""
+                (rp/ReceiptLink-receipt-hash l2) "\"}"))
+      (eqs "env fail exact" env-fail
+           (cat "{\"schema\":\"aikit.sky.receipt.v1\",\"anchorRef\":\"ref\\\"x\",\"valid\":false,\"flags\":6,\"linkCount\":3,\"verifiedCount\":1,\"firstBadSeq\":1,\"headHash\":\""
+                (rp/ReceiptLink-receipt-hash l0) "\"}"))
+      (yes "env 65536 ok" (fx> (len env-exact) 65536))
+      (eqs "env 65537 oversize" env-over "{\"error\":\"anchor_oversize\",\"maxBytes\":65536}")) 0)))
+
+(def xa-cli-main () -> i64 !io
+  (let ((bad (fx+ (test-hash-and-validators) (test-chain-and-envelope))))
+    (if (fx= bad 0)
+      (progn (print "[PASS] receiptproof") 0)
+      (error "receiptproof: tests failed" bad))))

@@ -1,0 +1,213 @@
+;;; lib/edge_kernels_abi.aln -- [LEAF] Pure-Alien (--caps none --strict-types)
+;;; Single-Source Edge WASM Flat-ABI Wire Codec & Tamper-Evident Receipt Proof Leaf:
+;;; - Canonical kernel registry & DoS wire/dimension validators (pose14, springpolicy, hybridbridge)
+;;; - Dual-lane 64-bit FNV-1a deterministic 16-hex receipt digest & chained receipt proof (#8033)
+;;; - Strict signed i64 slice parser & delimiter-safe envelope codec (EK1|<kernel>|<ok>|<hex16>|<payload>)
+;;; Zero sibling imports, zero FFI; mirrored from AIKitLLC/aikit-world-si (#72).
+
+(module edge_kernels_abi
+  (export edge-abi-version kernel-id kernel-name
+          valid-wire-size? valid-pose-args? valid-spring-dims?
+          fnv1a-32-seed hex-u32 valid-hex16?
+          edge-receipt-hex verify-edge-receipt? chain-edge-receipt
+          valid-i64-slice? parse-i64-slice
+          field-count nth-field nth-delim-pos
+          encode-receipt-envelope verify-receipt-envelope?)
+
+  ;; Current single-source Edge WASM ABI version.
+  (def edge-abi-version () -> i64 1)
+
+  ;; Maps canonical kernel slug to numeric ID (1..3), or 0 if unknown.
+  (def kernel-id ((name str)) -> i64
+    (cond
+      ((equal name "pose14") 1)
+      ((equal name "springpolicy") 2)
+      ((equal name "hybridbridge") 3)
+      (t 0)))
+
+  ;; Maps numeric kernel ID (1..3) back to canonical slug.
+  (def kernel-name ((kid i64)) -> str
+    (cond
+      ((fx= kid 1) "pose14")
+      ((fx= kid 2) "springpolicy")
+      ((fx= kid 3) "hybridbridge")
+      (t "unknown")))
+
+  ;; DoS cap for Edge WASM flat linear-memory wire requests (1..4096 bytes).
+  (def valid-wire-size? ((n i64)) -> bool
+    (and (fx>= n 1) (fx<= n 4096)))
+
+  ;; Validates pose14 walk-cycle ABI arguments: scale_mm in [400, 2500], fps in [1, 60], frames in [4, 360].
+  (def valid-pose-args? ((scale-mm i64) (fps i64) (frame-count i64)) -> bool
+    (and (fx>= scale-mm 400)
+         (fx<= scale-mm 2500)
+         (fx>= fps 1)
+         (fx<= fps 60)
+         (fx>= frame-count 4)
+         (fx<= frame-count 360)))
+
+  ;; Validates springpolicy dimensions: keyframes in [1, 16], nodes in [1, 32], frames in [1, 600].
+  (def valid-spring-dims? ((kf-count i64) (node-count i64) (frame-count i64)) -> bool
+    (and (fx>= kf-count 1)
+         (fx<= kf-count 16)
+         (fx>= node-count 1)
+         (fx<= node-count 32)
+         (fx>= frame-count 1)
+         (fx<= frame-count 600)))
+
+  ;; Inner FNV-1a 32-bit loop over UTF-8 byte sequence.
+  (def- fnv-loop ((s str) (idx i64) (n i64) (h i64)) -> i64
+    (if (fx>= idx n)
+      h
+      (let* ((x (fxxor h (byte s idx)))
+             (m (fxand (fx* x 16777619) 4294967295)))
+        (fnv-loop s (fx+ idx 1) n m))))
+
+  ;; Seeded FNV-1a 32-bit digest masked to [0, 2^32-1].
+  (def fnv1a-32-seed ((s str) (seed i64)) -> i64
+    (fnv-loop s 0 (len s) (fxand seed 4294967295)))
+
+  ;; Formats unsigned 32-bit integer as exact 8 lowercase hexadecimal characters.
+  (def- hex-nib-loop ((v i64) (shift i64) (acc str)) -> str
+    (if (fx< shift 0)
+      acc
+      (let* ((nib (fxand (fxshr v shift) 15))
+             (ch (sub "0123456789abcdef" nib (fx+ nib 1))))
+        (hex-nib-loop v (fx- shift 4) (cat acc ch)))))
+
+  (def hex-u32 ((v i64)) -> str
+    (hex-nib-loop (fxand v 4294967295) 28 ""))
+
+  ;; True iff byte b is lowercase hex ('0'..'9' or 'a'..'f').
+  (def- lower-hex-byte? ((b i64)) -> bool
+    (or (and (fx>= b 48) (fx<= b 57))
+        (and (fx>= b 97) (fx<= b 102))))
+
+  (def- hex16-loop ((s str) (idx i64)) -> bool
+    (cond
+      ((fx>= idx 16) t)
+      ((lower-hex-byte? (byte s idx)) (hex16-loop s (fx+ idx 1)))
+      (t nil)))
+
+  ;; True iff s is an exact 16-character canonical lowercase hex digest.
+  (def valid-hex16? ((s str)) -> bool
+    (and (fx= (len s) 16) (hex16-loop s 0)))
+
+  ;; Computes deterministic dual-lane 64-bit (16-hex) Edge WASM receipt over EK1|<kernel>|v<abi>|<payload>.
+  (def edge-receipt-hex ((kid i64) (abi-ver i64) (payload str)) -> str
+    (if (or (fx< kid 1) (fx> kid 3) (fx< abi-ver 1))
+      ""
+      (let ((msg (cat "EK1|" (kernel-name kid) "|v" (str abi-ver) "|" payload)))
+        (cat (hex-u32 (fnv1a-32-seed msg 2166136261))
+             (hex-u32 (fnv1a-32-seed msg 3735928559))))))
+
+  ;; Verifies an expected 16-hex receipt against kernel ID, ABI version, and payload.
+  (def verify-edge-receipt? ((kid i64) (abi-ver i64) (payload str) (expected-hex str)) -> bool
+    (and (valid-hex16? expected-hex)
+         (equal (edge-receipt-hex kid abi-ver payload) expected-hex)))
+
+  ;; Chains a previous 16-hex receipt into a tamper-evident next receipt; returns "" if prev-hex or kid invalid.
+  (def chain-edge-receipt ((prev-hex str) (kid i64) (payload str)) -> str
+    (if (not (valid-hex16? prev-hex))
+      ""
+      (edge-receipt-hex kid (edge-abi-version) (cat prev-hex "|" payload))))
+
+  ;; Strict ASCII digit validator over [idx, end).
+  (def- digits-loop? ((s str) (idx i64) (end i64)) -> bool
+    (if (fx>= idx end)
+      t
+      (let ((b (byte s idx)))
+        (if (and (fx>= b 48) (fx<= b 57))
+          (digits-loop? s (fx+ idx 1) end)
+          nil))))
+
+  ;; True iff s[start..end) is a valid signed decimal integer with 1..12 digits.
+  (def valid-i64-slice? ((s str) (start i64) (end i64)) -> bool
+    (let ((n (len s)))
+      (if (or (fx< start 0) (fx> end n) (fx>= start end))
+        nil
+        (let* ((neg (fx= (byte s start) 45))
+               (dstart (if neg (fx+ start 1) start))
+               (dlen (fx- end dstart)))
+          (and (fx>= dlen 1) (fx<= dlen 12) (digits-loop? s dstart end))))))
+
+  ;; Parses digits in s[idx..end) into non-negative i64 accumulator.
+  (def- parse-digits ((s str) (idx i64) (end i64) (acc i64)) -> i64
+    (if (fx>= idx end)
+      acc
+      (parse-digits s (fx+ idx 1) end (fx+ (fx* acc 10) (fx- (byte s idx) 48)))))
+
+  ;; Parses validated signed decimal slice s[start..end), or returns 0 if invalid.
+  (def parse-i64-slice ((s str) (start i64) (end i64)) -> i64
+    (cond
+      ((not (valid-i64-slice? s start end)) 0)
+      ((fx= (byte s start) 45) (fx- 0 (parse-digits s (fx+ start 1) end 0)))
+      (t (parse-digits s start end 0))))
+
+  ;; Counts delimiter-separated fields in s (0 for empty string).
+  (def- count-delim-loop ((s str) (delim i64) (idx i64) (n i64) (cnt i64)) -> i64
+    (if (fx>= idx n)
+      cnt
+      (count-delim-loop s delim (fx+ idx 1) n (if (fx= (byte s idx) delim) (fx+ cnt 1) cnt))))
+
+  (def field-count ((s str) (delim i64)) -> i64
+    (let ((n (len s)))
+      (if (fx= n 0)
+        0
+        (fx+ 1 (count-delim-loop s delim 0 n 0)))))
+
+  ;; Finds byte index of the k-th (1-indexed) occurrence of delim in s, or -1 if absent.
+  (def- nth-delim-loop ((s str) (delim i64) (idx i64) (n i64) (rem i64)) -> i64
+    (cond
+      ((fx>= idx n) -1)
+      ((fx= (byte s idx) delim)
+       (if (fx= rem 1)
+         idx
+         (nth-delim-loop s delim (fx+ idx 1) n (fx- rem 1))))
+      (t (nth-delim-loop s delim (fx+ idx 1) n rem))))
+
+  (def nth-delim-pos ((s str) (delim i64) (k i64)) -> i64
+    (if (fx< k 1)
+      -1
+      (nth-delim-loop s delim 0 (len s) k)))
+
+  ;; Extracts 0-indexed field separated by delim, or "" if out of range.
+  (def nth-field ((s str) (delim i64) (target i64)) -> str
+    (let ((n (len s)))
+      (cond
+        ((or (fx= n 0) (fx< target 0)) "")
+        ((fx= target 0)
+         (let ((d1 (nth-delim-pos s delim 1)))
+           (sub s 0 (if (fx< d1 0) n d1))))
+        (t
+         (let ((prev (nth-delim-pos s delim target)))
+           (if (fx< prev 0)
+             ""
+             (let* ((start (fx+ prev 1))
+                    (nxt (nth-delim-pos s delim (fx+ target 1)))
+                    (end (if (fx< nxt 0) n nxt)))
+               (sub s start end))))))))
+
+  ;; Emits canonical wire envelope: EK1|<kernel>|<1|0>|<receipt_hex16>|<payload>
+  (def encode-receipt-envelope ((kid i64) (ok bool) (payload str)) -> str
+    (if (or (fx< kid 1) (fx> kid 3))
+      ""
+      (let* ((st (if ok "1" "0"))
+             (rcpt (edge-receipt-hex kid (edge-abi-version) (cat st "|" payload))))
+        (cat "EK1|" (kernel-name kid) "|" st "|" rcpt "|" payload))))
+
+  ;; Verifies a canonical EK1 wire envelope (payload may freely contain '|').
+  (def verify-receipt-envelope? ((env str)) -> bool
+    (let ((d4 (nth-delim-pos env 124 4)))
+      (if (fx< d4 0)
+        nil
+        (let* ((magic (nth-field env 124 0))
+               (kname (nth-field env 124 1))
+               (kid (kernel-id kname))
+               (st (nth-field env 124 2))
+               (rcpt (nth-field env 124 3))
+               (payload (sub env (fx+ d4 1) (len env))))
+          (and (equal magic "EK1")
+               (fx>= kid 1)
+               (or (equal st "1") (equal st "0"))
+               (verify-edge-receipt? kid (edge-abi-version) (cat st "|" payload) rcpt)))))))

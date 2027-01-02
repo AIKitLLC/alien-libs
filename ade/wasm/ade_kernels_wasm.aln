@@ -1,0 +1,160 @@
+;;; ade/wasm/ade_kernels_wasm.aln -- Pure-Alien 0-import wasm32 engine for Zero-Compiler-Install Cross-ADE MCP.
+;;; Compiles coreprinciples, receiptproof, fixedarena, regcheck, and weightedaxes into one standalone
+;;; 0-import WASM module matching cabi/aikit_alien_leaves.h 1:1.
+
+(import coreprinciples :as cp)
+(import receiptproof :as rp)
+(import fixedarena :as fa)
+(import regcheck :as rc)
+(import weightedaxes :as wa)
+
+(def ade-wasm-abi-version () -> i64 1)
+
+(def write-out-str ((s str) (out-ptr int) (out-cap i64)) -> i64 !ffi
+  (let ((n (len s)))
+    (if (or (ffi-ptr-null? out-ptr) (fx<= out-cap 0) (fx> n out-cap))
+      -2
+      (progn
+        (ffi-write-bytes out-ptr n s)
+        n))))
+
+(def read-in-str ((ptr int) (slen i64) (max-len i64)) -> str !ffi
+  (if (or (fx<= slen 0) (fx> slen max-len) (ffi-ptr-null? ptr))
+    ""
+    (ffi-read-str ptr slen)))
+
+;; ---- 1. coreprinciples ----
+
+(def wasm-cp-score-x100 ((impact i64) (confidence i64) (effort i64)) -> i64
+  (cp/cp-score-x100 impact confidence effort))
+
+(def wasm-cp-priority-band ((impact i64) (confidence i64) (effort i64) (is-sec i64)) -> i64
+  (cp/cp-priority-band impact confidence effort (not (fx= is-sec 0))))
+
+(def wasm-cp-audit-flags ((text-ptr int) (text-len i64) (has-inf i64)) -> i64 !ffi
+  (cond
+    ((fx< text-len 0) (cp/CP-FAIL-OVERSIZE))
+    ((fx> text-len (cp/CP-MAX-TEXT-BYTES)) (cp/CP-FAIL-OVERSIZE))
+    ((and (fx> text-len 0) (ffi-ptr-null? text-ptr)) (cp/CP-FAIL-OVERSIZE))
+    (t (let ((txt (if (fx= text-len 0) "" (ffi-read-str text-ptr text-len))))
+         (cp/cp-audit-flags txt (not (fx= has-inf 0)))))))
+
+(def wasm-cp-resource-envelope ((org-ptr int) (org-len i64) (out-ptr int) (out-cap i64)) -> i64 !ffi
+  (cond
+    ((fx< org-len 0) -1)
+    ((fx> org-len (cp/CP-MAX-TEXT-BYTES))
+     (write-out-str "{\"error\":\"org_principles_oversize\",\"maxBytes\":65536}" out-ptr out-cap))
+    ((and (fx> org-len 0) (ffi-ptr-null? org-ptr)) -1)
+    (t (let* ((org (if (fx= org-len 0) "" (ffi-read-str org-ptr org-len)))
+              (env (cp/cp-build-resource-envelope org)))
+         (write-out-str env out-ptr out-cap)))))
+
+(def wasm-cp-startup-instructions ((org-ptr int) (org-len i64) (out-ptr int) (out-cap i64)) -> i64 !ffi
+  (cond
+    ((fx< org-len 0) -1)
+    ((fx> org-len (cp/CP-MAX-TEXT-BYTES))
+     (write-out-str "{\"error\":\"org_principles_oversize\",\"maxBytes\":65536}" out-ptr out-cap))
+    ((and (fx> org-len 0) (ffi-ptr-null? org-ptr)) -1)
+    (t (let* ((org (if (fx= org-len 0) "" (ffi-read-str org-ptr org-len)))
+              (env (cp/cp-build-startup-instructions org)))
+         (write-out-str env out-ptr out-cap)))))
+
+;; ---- 2. receiptproof ----
+
+(def wasm-rp-compute-link-hash ((seq i64)
+                                (prev-ptr int) (prev-len i64)
+                                (eng-ptr int) (eng-len i64)
+                                (in-ptr int) (in-len i64)
+                                (out-sha-ptr int) (out-sha-len i64)
+                                (out-ptr int) (out-cap i64)) -> i64 !ffi
+  (let* ((prev (read-in-str prev-ptr prev-len 64))
+         (eng (read-in-str eng-ptr eng-len 64))
+         (in-sha (read-in-str in-ptr in-len 128))
+         (out-sha (read-in-str out-sha-ptr out-sha-len 128))
+         (h (rp/rp-compute-link-hash seq prev eng in-sha out-sha)))
+    (write-out-str h out-ptr out-cap)))
+
+(def wasm-rp-verify-link ((seq i64) (expected-seq i64)
+                          (prev-ptr int) (prev-len i64)
+                          (exp-prev-ptr int) (exp-prev-len i64)
+                          (eng-ptr int) (eng-len i64)
+                          (in-ptr int) (in-len i64)
+                          (out-sha-ptr int) (out-sha-len i64)
+                          (got-h-ptr int) (got-h-len i64)) -> i64 !ffi
+  (let* ((prev (read-in-str prev-ptr prev-len 64))
+         (exp-prev (read-in-str exp-prev-ptr exp-prev-len 64))
+         (eng (read-in-str eng-ptr eng-len 64))
+         (in-sha (read-in-str in-ptr in-len 128))
+         (out-sha (read-in-str out-sha-ptr out-sha-len 128))
+         (got-h (read-in-str got-h-ptr got-h-len 64))
+         (lk (rp/make-ReceiptLink seq prev eng in-sha out-sha got-h)))
+    (rp/rp-verify-link lk expected-seq exp-prev)))
+
+;; ---- 3. fixedarena ----
+
+(def wasm-fa-soak-check ((cap i64) (iters i64)) -> i64
+  (if (or (not (fa/fa-valid-cap? cap)) (fx< iters 0) (fx> iters 100000))
+    -1
+    (let* (((a0 (!vec i64)) (fa/fa-make cap))
+           ((a1 (!vec i64)) (fa/fa-soak-cycle! a0 iters 17))
+           (f (fa/fa-freeze a1)))
+      (if (and (fx= (fa/fa-live f) 0)
+               (fx= (fa/fa-alloc-ops f) iters)
+               (fx= (fa/fa-free-ops f) iters)
+               (fx= (fa/fa-uaf-rejects f) iters))
+        (fa/fa-uaf-rejects f)
+        -2))))
+
+;; ---- 4. regcheck ----
+
+(def wasm-rc-abi-compatible ((cv-ptr int) (cv-len i64)
+                             (lo-ptr int) (lo-len i64)
+                             (hi-ptr int) (hi-len i64)) -> i64 !ffi
+  (let ((cv (read-in-str cv-ptr cv-len 32))
+        (lo (read-in-str lo-ptr lo-len 32))
+        (hi (read-in-str hi-ptr hi-len 32)))
+    (if (rc/rc-abi-compatible? cv lo hi) 1 0)))
+
+;; ---- 5. weightedaxes ----
+
+(def- parse-i32-le ((buf str) (off i64)) -> i64
+  (let* ((b0 (fxand (byte buf off) 255))
+         (b1 (fxand (byte buf (fx+ off 1)) 255))
+         (b2 (fxand (byte buf (fx+ off 2)) 255))
+         (b3 (fxand (byte buf (fx+ off 3)) 255))
+         (u (fxor b0 (fxor (fxshl b1 8) (fxor (fxshl b2 16) (fxshl b3 24))))))
+    (if (fx>= u 2147483648) (fx- u 4294967296) u)))
+
+(def- load-30-scores ((buf str) (i i64) (dst (!vec i64))) -> (vec i64)
+  (if (fx>= i 30)
+    (let ((done dst)) done)
+    (load-30-scores buf (fx+ i 1) (put dst i (parse-i32-le buf (fx* i 4))))))
+
+(def wasm-wa-default-score-bps ((scores-ptr int) (count i64)) -> i64 !ffi
+  (if (or (not (fx= count 30)) (ffi-ptr-null? scores-ptr))
+    -1
+    (let* ((raw (ffi-read-str scores-ptr 120))
+           (sv (load-30-scores raw 0 (vec-make 30 0))))
+      (wa/weighted-score-bps sv (wa/default-axis-weights)))))
+
+;; ---- C-ABI Exports (matching cabi/aikit_alien_leaves.h 1:1) ----
+
+(export-c "aikit_ade_wasm_abi_version" ade-wasm-abi-version () -> i32 :on-error -1)
+(export-c "aikit_cp_score_x100" wasm-cp-score-x100 ((impact i32) (confidence i32) (effort i32)) -> i32 :on-error -1)
+(export-c "aikit_cp_priority_band" wasm-cp-priority-band ((impact i32) (confidence i32) (effort i32) (is-sec i32)) -> i32 :on-error -1)
+(export-c "aikit_cp_audit_flags" wasm-cp-audit-flags ((text-ptr c-ptr) (text-len i32) (has-inf i32)) -> i32 :on-error 32)
+(export-c "aikit_cp_resource_envelope" wasm-cp-resource-envelope ((org-ptr c-ptr) (org-len i32) (out-ptr c-ptr) (out-cap i32)) -> i32 :on-error -1)
+(export-c "aikit_cp_startup_instructions" wasm-cp-startup-instructions ((org-ptr c-ptr) (org-len i32) (out-ptr c-ptr) (out-cap i32)) -> i32 :on-error -1)
+(export-c "aikit_rp_compute_link_hash" wasm-rp-compute-link-hash
+          ((seq i32) (prev-ptr c-ptr) (prev-len i32) (eng-ptr c-ptr) (eng-len i32)
+           (in-ptr c-ptr) (in-len i32) (out-sha-ptr c-ptr) (out-sha-len i32)
+           (out-ptr c-ptr) (out-cap i32)) -> i32 :on-error -1)
+(export-c "aikit_rp_verify_link" wasm-rp-verify-link
+          ((seq i32) (expected-seq i32) (prev-ptr c-ptr) (prev-len i32)
+           (exp-prev-ptr c-ptr) (exp-prev-len i32) (eng-ptr c-ptr) (eng-len i32)
+           (in-ptr c-ptr) (in-len i32) (out-sha-ptr c-ptr) (out-sha-len i32)
+           (got-h-ptr c-ptr) (got-h-len i32)) -> i32 :on-error -1)
+(export-c "aikit_fa_soak_check" wasm-fa-soak-check ((cap i32) (iters i32)) -> i32 :on-error -1)
+(export-c "aikit_rc_abi_compatible" wasm-rc-abi-compatible
+          ((cv-ptr c-ptr) (cv-len i32) (lo-ptr c-ptr) (lo-len i32) (hi-ptr c-ptr) (hi-len i32)) -> i32 :on-error 0)
+(export-c "aikit_wa_default_score_bps" wasm-wa-default-score-bps ((scores-ptr c-ptr) (count i32)) -> i32 :on-error -1)

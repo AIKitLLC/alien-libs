@@ -30,6 +30,8 @@ Drop the matching config from `ade/configs/` into your ADE:
 | Package | Role | Isolation |
 |---|---|---|
 | `coreprinciples` | Core Principles v1.0 (`#8033`) SKY/WHY gate, `I*C/E` math, `studio://principles/core` envelope | `--caps none` |
+| `receiptproof` | Chained tamper-evident SHA-256/FNV receipt verifier & `#8033` SKY provenance envelope | `--caps none` |
+| `fixedarena` | Zero-allocation bounded generation-tagged slab/arena & ring allocator (100k-op soak, 0 heap growth) | `--caps none` |
 | `regcheck` | Pure-Alien leaf registry & compiler ABI (`v0.1.1`/`v0.1.2`) compatibility validator | `--caps none` |
 | `pose14` | Physics-constrained 14-bone procedural pose & IK solver (`aikit-world-si`) | `--caps none` |
 | `isodiorama` | Isometric 3D dollhouse / cutaway geometry & hotspot kernel (`aikit-comic-pages`) | `--caps none` |
@@ -39,7 +41,9 @@ Drop the matching config from `ade/configs/` into your ADE:
 | `tilelod` | 2-tier Draft/Final tile-LOD viewport scheduler (`aikit-comic-pages`) | `--caps none` |
 | `springpolicy` | 16-keyframe choreography & damped spring-damper secondary motion (`aikit-world-si`) | `--caps none` |
 | `hybridbridge` | Fail-closed external-asset SHA-256 / SSRF / leak verifier (`aikit-world-si`) | `--caps none` |
+| `edge_kernels_abi` | Single-source Edge WASM flat-ABI wire codec & chained FNV-1a receipt proof (`aikit-world-si`) | `--caps none` |
 | `temporalflicker` | 16-frame luma flicker, optical-flow jitter & multi-viewport stability gate (`aikit-world-si-desktop`) | `--caps none` |
+| `quality_daemon` | Persistent desktop quality sub-daemon router, DoS bounds & chained SHA-256 receipt verifier (`aikit-world-si-desktop`) | `--caps none` |
 
 ## 1-Command Bootstrap & Smoke Test
 

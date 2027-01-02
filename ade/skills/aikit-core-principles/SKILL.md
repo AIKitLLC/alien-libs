@@ -32,6 +32,15 @@ Use this skill on startup, before opening PRs, or when prioritizing tasks across
   "$HOME/.alien/bin/alien-run" -O2 --strict-types --lib-dir coreprinciples/lib ade/mcp/coreprinciples_cli.aln audit "WHY: verify SKY gate. Evidence: make test passed." false
   ```
 
+## PR Governance & Tamper-Proof Automated CI Vitals (`AGENTS.md` SSOT)
+
+- Follow [`AGENTS.md`](../../../AGENTS.md) and [`.github/pull_request_template.md`](../../../.github/pull_request_template.md) on every PR (`## 1.`..`## 6.` in order, zero placeholders, zero local home paths or secrets, truthful checkboxes only).
+- Library PRs MUST link every modified package in **Section 3** (`#<N>` or `AUTO`) so `.github/workflows/vitals-auto-comment.yml` automatically measures real CI Vitals and idempotently upserts `<!-- vitals-ci:v1 ... -->` onto each `[Vitals][<pkg>]` issue and the PR, and MUST record local K=2 `alien-pit` (`>= 9000 bps`, `0` unviable) in **Section 4** plus an independent Red-Team review in **Section 5**.
+- Pre-validate locally before opening/updating a PR:
+  ```bash
+  node tools/check_pr_governance.mjs --body-file /tmp/pr-body.md --base-ref origin/main
+  ```
+
 ## 1-Command Smoke Test
 
 ```bash

@@ -74,6 +74,12 @@ See [`cabi/README.md`](cabi/README.md) for the standalone C99 header contract (`
 
 See [`ade/README.md`](ade/README.md) for drop-in MCP server configs (**Antigravity, Claude Code, Codex, Gemini CLI, Cursor**), the **zero-compiler-install prebuilt 0-import WASM** stdio MCP bridge (`ade/mcp/server.mjs` + `ade/wasm/aikit_ade_kernels.wasm`) exposing `studio://principles/core`, `studio://registry/index`, and Pure-Alien leaves, progressive-disclosure `SKILL.md` modules, and 1-command verification (`node ade/smoke-test.mjs`).
 
+## Governance, PR Format & Automated Vitals (`#8033` SKY)
+
+- **Operating SSOT:** [`AGENTS.md`](AGENTS.md) and [`CONTRIBUTING.md`](CONTRIBUTING.md) (mirrored by `CLAUDE.md`, `GEMINI.md`, and `.github/copilot-instructions.md`).
+- **Mandatory PR Template:** Every PR MUST follow the exact 6-section SKY format in [`.github/pull_request_template.md`](.github/pull_request_template.md) — enforced fail-closed by [`tools/check_pr_governance.mjs`](tools/check_pr_governance.mjs) in [`.github/workflows/pr-governance.yml`](.github/workflows/pr-governance.yml).
+- **Automated CI Vitals Commenting:** Every PR or `main` push modifying any package's `lib/**` or `alien.sexp` automatically triggers [`.github/workflows/vitals-auto-comment.yml`](.github/workflows/vitals-auto-comment.yml) ([`tools/post_ci_vitals.mjs`](tools/post_ci_vitals.mjs)), which compiles with SHA-256 verified Alien (`-O2 --strict-types`), measures real CI Vitals (`ns/op` / native wall latency, 3-size scaling, OS Peak RSS, `--gc-size 65536`, binary size, `source_sha256`, `manifest_sha256`, `pin_spec`), and idempotently upserts a tamper-proof `<!-- vitals-ci:v1 ... -->` comment onto each target `[Vitals][<pkg>]` issue (created via [`.github/ISSUE_TEMPLATE/vitals_ledger.md`](.github/ISSUE_TEMPLATE/vitals_ledger.md)) and onto the PR.
+
 ## Test
 
 ```bash

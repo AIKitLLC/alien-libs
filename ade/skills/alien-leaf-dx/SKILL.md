@@ -49,8 +49,15 @@ Every Pure-Alien leaf library MUST pass all 5 gates:
    ```
 5. **Leak hygiene**: zero absolute local home paths, usernames, or tokens in `git diff`.
 
+## PR Format & Automated CI Vitals Commenting (`AGENTS.md` SSOT)
+
+Every PR modifying `<pkg>/lib/**` (flat or Option B `<group>/<pkg>/lib/**`) MUST:
+1. Follow the exact 6-section format in `.github/pull_request_template.md` (`## 1.`..`## 6.`), verified fail-closed by `node tools/check_pr_governance.mjs --body-file <pr-body.md> --base-ref origin/main`.
+2. Map every modified package in **Section 3** to its same-repo `[Vitals][<pkg>]` issue (`#<N>` or `AUTO`) so `.github/workflows/vitals-auto-comment.yml` (`tools/post_ci_vitals.mjs`) automatically measures CI Vitals and idempotently upserts `<!-- vitals-ci:v1 ... -->` comments onto each `[Vitals][<pkg>]` issue and the PR. If a new package has no `[Vitals][<pkg>]` issue yet, create one using `.github/ISSUE_TEMPLATE/vitals_ledger.md`.
+3. Record local K=2 `alien-pit` (`>= 9000 bps`, `0` unviable) and `source_sha256` in **Section 4**, plus an independent Red-Team audit in **Section 5**.
+
 ## 1-Command Smoke Test
 
 ```bash
-make -C regcheck test && node registry/verify_registry.mjs && node ade/smoke-test.mjs
+make -C regcheck test && node registry/verify_registry.mjs && node ade/smoke-test.mjs && node tools/check_pr_governance.test.mjs && node tools/post_ci_vitals.test.mjs
 ```

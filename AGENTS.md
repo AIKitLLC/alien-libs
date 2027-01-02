@@ -36,7 +36,7 @@ Every Pull Request opened against `AIKitLLC/alien-libs` MUST satisfy BOTH rules:
 
 ## 3. Repository Layout (Option B Physical 6-Group Subdirectories)
 
-All 41 standalone packages live under 6 physical `<infra-group>/<pkg>/` folders (SSOT: `catalog.json` / `catalog.sexp`, verified by `make check-catalog`):
+All 42 standalone packages live under 6 physical `<infra-group>/<pkg>/` folders (SSOT: `catalog.json` / `catalog.sexp`, verified by `make check-catalog`):
 - `ai-inference/`, `audio-speech/`, `graphics-media/`, `algorithms-math/`, `security-governance/`, `verification-dx/`
 - Non-package directories (`.github`, `ade`, `benchmarks`, `build`, `cabi`, `docs`, `registry`, `tools`, `vitals`) are never treated as Alien leaf packages.
 - Zero stray flat `<pkg>/alien.sexp` folders are allowed at repo root.

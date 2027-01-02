@@ -332,6 +332,25 @@
       "pin_spec": "alien-pose14@0.1.0#sha256:8d1114455df9f6c197fab509f8eba86403d8f1c04f7d6d8fc6eea20524baecb7"
     },
     {
+      "folder": "pth",
+      "infra_group": "ai-inference",
+      "path": "ai-inference/pth",
+      "name": "alien-pth",
+      "version": "0.1.0",
+      "alien_abi_min": "0.1.1",
+      "alien_abi_max": "0.2.0",
+      "caps": "none",
+      "pit_gated": true,
+      "alien_pit_bps": 9714,
+      "unviable": 0,
+      "source_repo": "AIKitLLC/alien-libs",
+      "summary": "PyTorch .pth state_dict reader for float32 tensors that runs no code from the file",
+      "manifest_sha256": "5c01946be9d0ece610c4811a14a832bccde8b1ea8844c1c7145cd4c897cdbf99",
+      "source_files": "ai-inference/pth/lib/pth.aln",
+      "source_sha256": "86e9c31ff0d45303e363d6a56cd0212a15dcb5cbe19e0f55ba0dba533b92b806",
+      "pin_spec": "alien-pth@0.1.0#sha256:86e9c31ff0d45303e363d6a56cd0212a15dcb5cbe19e0f55ba0dba533b92b806"
+    },
+    {
       "folder": "quality_daemon",
       "infra_group": "verification-dx",
       "path": "verification-dx/quality_daemon",

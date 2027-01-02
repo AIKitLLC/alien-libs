@@ -1,19 +1,19 @@
 # alien-libs
 
-Small, standalone libraries in pure [Alien](https://github.com/alienlang/alien) (`--caps none --strict-types`). All **41 packages** (106 `.aln` modules, 75 zero-import leaves) are physically organized into **6 infra-group subdirectories** (Option B, SSOT: [`catalog.json`](catalog.json) / [`catalog.sexp`](catalog.sexp), verified via `make check-catalog`). Each `<infra-group>/<pkg>/` folder works on its own with zero cross-package imports.
+Small, standalone libraries in pure [Alien](https://github.com/alienlang/alien) (`--caps none --strict-types`). All **42 packages** (107 `.aln` modules, 76 zero-import leaves) are physically organized into **6 infra-group subdirectories** (Option B, SSOT: [`catalog.json`](catalog.json) / [`catalog.sexp`](catalog.sexp), verified via `make check-catalog`). Each `<infra-group>/<pkg>/` folder works on its own with zero cross-package imports.
 
 ## Physical 6-Group Infra Layout
 
 | Infra Group | Packages | Scoped Test Target | Focus |
 |---|---:|---|---|
-| [`ai-inference/`](ai-inference/) | 7 | `make -j test-ai-inference` | AI & Model Inference |
+| [`ai-inference/`](ai-inference/) | 8 | `make -j test-ai-inference` | AI & Model Inference |
 | [`audio-speech/`](audio-speech/) | 3 | `make -j test-audio-speech` | Audio & Speech Processing |
 | [`graphics-media/`](graphics-media/) | 11 | `make -j test-graphics-media` | Graphics, Media & UI Accessibility |
 | [`algorithms-math/`](algorithms-math/) | 6 | `make -j test-algorithms-math` | Algorithms, Planning & Statistics |
 | [`security-governance/`](security-governance/) | 7 | `make -j test-security-governance` | Security & Governance |
 | [`verification-dx/`](verification-dx/) | 7 | `make -j test-verification-dx` | Verification & Developer Experience |
 
-### AI & Model Inference (`ai-inference/`, 7 packages)
+### AI & Model Inference (`ai-inference/`, 8 packages)
 
 LLM and diffusion inference primitives: quantization kernels, tokenization, RoPE tables, flow-matching schedules, SafeTensors I/O, memory budgets, and reasoning stream guards. Run scoped tests with `make -j test-ai-inference`.
 
@@ -21,6 +21,7 @@ LLM and diffusion inference primitives: quantization kernels, tokenization, RoPE
 |---|---|---:|---|---|
 | [`ai-inference/flowmatch/`](ai-inference/flowmatch/) | `alien-flowmatch` | 1 (0) | `stdlib-only` | Flow-matching timestep schedule for few-step diffusion/image models (e.g., FLUX) |
 | [`ai-inference/membudget/`](ai-inference/membudget/) | `alien-membudget` | 1 (1) | `zero-import` | Overflow-safe unified-memory budget and theoretical bandwidth roofline estimator |
+| [`ai-inference/pth/`](ai-inference/pth/) | `alien-pth` | 1 (1) | `zero-import` | PyTorch .pth state_dict reader for float32 tensors that runs no code from the file |
 | [`ai-inference/quant/`](ai-inference/quant/) | `alien-quant` | 5 (4) | `zero-import` | Weight quantization kernels (Q4_0/Q4_K, Q8_0, NF4/NF4-DQ) |
 | [`ai-inference/rope/`](ai-inference/rope/) | `alien-rope` | 1 (0) | `stdlib-only` | Rotary position embedding (RoPE) cosine/sine tables for 1D text and multi-axis vision |
 | [`ai-inference/safetensors/`](ai-inference/safetensors/) | `alien-safetensors` | 3 (2) | `zero-import` | SafeTensors header index reader, float decoder, and writer |
@@ -116,11 +117,11 @@ Each package has an `alien.sexp` in the draft format of [alien-deps](https://git
 ## Verify Everything
 
 ```bash
-make -j test                        # All 41 packages across 6 infra groups
+make -j test                        # All 42 packages across 6 infra groups
 make list-groups                    # Print physical 6-group summary
 make check-catalog                  # Verify catalog.json == catalog.sexp == Makefile == README.md == CODEOWNERS
 make check-vitals                   # Verify Pure-Alien SemVer drift & SHA-256 source pins (libvitals)
-node registry/verify_registry.mjs   # Verify 41/41 registry & ABI compatibility
+node registry/verify_registry.mjs   # Verify 42/42 registry & ABI compatibility
 node ade/smoke-test.mjs             # Verify Cross-ADE MCP & 0-import WASM runtime
 node tools/bench_perf_mem.mjs --check  # Verify -O2 speed, Peak RSS, GC-64K & 3-size scaling
 make -C cabi test && make -C cabi clean
@@ -139,7 +140,7 @@ GitHub Actions workflows run automatically on `push` to `main` and every `pull_r
 
 | Workflow | File | What it enforces |
 |---|---|---|
-| **CI** | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | Runs `make -j test` across all 41 packages under SHA-256-verified Alien `v0.1.1` |
+| **CI** | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | Runs `make -j test` across all 42 packages under SHA-256-verified Alien `v0.1.1` |
 | **Registry & ADE DX Gate** | [`.github/workflows/registry-abi.yml`](.github/workflows/registry-abi.yml) | Catalog SSOT, C99 C-ABI header contract (`cabi/`), `registry/verify_registry.mjs`, and Cross-ADE MCP + zero-import WASM smoke tests |
 | **Perf & Memory Footprint Gate** | [`.github/workflows/perf-mem-gate.yml`](.github/workflows/perf-mem-gate.yml) | Native `-O2` speed, OS peak RSS, `--gc-size 65536`, and 3-size scaling ceilings (`ade-budgets.json` + `perfguard`) |
 | **Hygiene, SKY & Static Contract Gate** | [`.github/workflows/hygiene-static-gate.yml`](.github/workflows/hygiene-static-gate.yml) | Public hygiene & secret scanner, benchmark commit SHA / package SKY integrity, `alien-fmt --check`, isolated zero-import `--caps none --strict-types`, strict new-package & `pit_gated` ratchet, and Alien `v0.1.2` forward-ABI check (`tools/check_hygiene_static.mjs`) |

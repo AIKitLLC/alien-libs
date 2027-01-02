@@ -1,0 +1,280 @@
+;;; lib/pth.aln -- Reads the float32 tensors of a PyTorch state_dict file (.pth) without running any of it. No imports, --caps none.
+;;;
+;;; A .pth is a zip with no compression: <dir>/data.pkl, a pickle of the dict, and <dir>/data/<key>, the raw bytes of
+;;; each storage. The pickle is read by a small machine that knows only the opcodes torch.save writes for a dict of
+;;; tensors, and only three globals: collections.OrderedDict, torch._utils._rebuild_tensor_v2 and torch.FloatStorage.
+;;; Anything else is refused, so no code in the file can run. Tensors must be contiguous float32 (little-endian).
+
+;;; The caller reads the file; pth-parse takes its bytes. Every error message starts with "pth:".
+(module pth
+  (export PthTensor make-PthTensor PthTensor-name PthTensor-shape PthTensor-data pth-parse pth-find pth-cap)
+
+  (struct PthTensor (name str) (shape (list i64)) (data f32-vec))
+
+  ;; ---- bytes ----
+  (def- le ((b str) (i i64) (k i64) (acc i64)) -> i64 (if (fx<= k 0) acc (le b i (fx- k 1) (fx+ (fx* acc 256) (byte b (fx+ i (fx- k 1)))))))
+  (def- u16 ((b str) (i i64)) -> i64 (le b i 2 0))
+  (def- u32 ((b str) (i i64)) -> i64 (le b i 4 0))
+  (def- need ((b str) (i i64) (n i64) (what str)) -> i64
+    (if (or (fx< i 0) (fx> (fx+ i n) (len b))) (error "pth: the file ends inside" what) i))
+
+  ;; The longest entry, tensor or storage name. Names are read again at each use, so long ones would make small files slow.
+  (def- name-max () -> i64 4096)
+  (def- short ((s str)) -> str (if (fx> (len s) (name-max)) (error "pth: a name is longer than 4096 bytes") s))
+
+  ;; ---- zip (stored entries only) ----
+  ;; name in lower case (PyTorch ignores case) -> (offset of the data, size), from the central directory named by the end record (22 bytes, no comment).
+  ;; Where the directory must end: at the end record, or where torch puts a zip64 end record (56 bytes) and its locator
+  ;; (20 bytes) just before the end record.
+  ;; A zip64 reader takes count, size and offset from the zip64 record, so they must equal the end record's.
+  (def- dir-end ((b str)) -> i64
+    (let ((e (fx- (len b) 22)))
+      ;; A locator always needs its record (zipfile refuses a locator alone, or one on several disks).
+      (cond ((not (and (fx>= e 20) (fx= (u32 b (fx- e 20)) 117853008))) e)
+            ((not (and (fx>= e 76) (fx= (u32 b (fx- e 76)) 101075792))) (error "pth: a zip64 locator without its zip64 end record"))
+            ((zip64-same b (fx- e 76) e) (fx- e 76))
+            (t (error "pth: the zip64 end record does not match the end record")))))
+  ;; The 8-byte field at i is v.
+  (def- u64-is ((b str) (i i64) (v i64)) -> bool (and (fx= (u32 b i) v) (fx= (u32 b (fx+ i 4)) 0)))
+  ;; Record at r: its size 44, entries on this disk and in all, directory size and offset; the locator points at r,
+  ;; on disk 0 of at most 1 (zipfile refuses a zip on several disks).
+  (def- zip64-same ((b str) (r i64) (e i64)) -> bool
+    (let ((n (u16 b (fx+ e 10))))
+      (and (u64-is b (fx+ r 4) 44) (u64-is b (fx+ r 24) n) (u64-is b (fx+ r 32) n) (u64-is b (fx+ r 40) (u32 b (fx+ e 12)))
+           (u64-is b (fx+ r 48) (u32 b (fx+ e 16))) (u64-is b (fx- e 12) r) (fx= (u32 b (fx- e 16)) 0) (fx<= (u32 b (fx- e 4)) 1))))
+  ;; The directory must end exactly there, no name may come twice (in any case), and an entry's own header must give the same name.
+  (def- cd-loop ((b str) (p i64) (k i64) (acc (map str (list i64)))) -> (map str (list i64))
+    (if (fx<= k 0) (if (fx= p (dir-end b)) acc (error "pth: the zip directory does not end at its end record"))
+      (let* ((_ (need b p 46 "the zip directory"))
+             (_ (if (not (fx= (u32 b p) 33639248)) (error "pth: bad zip directory entry at" p) 0))
+             (method (u16 b (fx+ p 10))) (csize (u32 b (fx+ p 20))) (usize (u32 b (fx+ p 24)))
+             (nl (u16 b (fx+ p 28))) (el (u16 b (fx+ p 30))) (cl (u16 b (fx+ p 32))) (lh (u32 b (fx+ p 42)))
+             (_ (need b (fx+ p 46) nl "a zip entry name"))
+             (name (short (sub b (fx+ p 46) (fx+ (fx+ p 46) nl))))
+             ;; Other readers cut a name at a zero byte, so two names could be one to them.
+             (_ (if (fx>= (string-find name (bytes-byte 0) 0) 0) (error "pth: a zip entry name has a zero byte") 0))
+             (_ (if (fx= (fxand (u16 b (fx+ p 8)) 1) 0) 0 (error "pth: encrypted zip entry" name)))
+             (_ (if (or (not (fx= method 0)) (not (fx= csize usize))) (error "pth: compressed zip entry" name) 0))
+             (_ (if (has acc (string-downcase name)) (error "pth: a zip entry name comes twice" name) 0))
+             (_ (need b lh 30 "a zip local header"))
+             (_ (if (not (fx= (u32 b lh) 67324752)) (error "pth: bad zip local header for" name) 0))
+             (off (fx+ (fx+ lh 30) (fx+ (u16 b (fx+ lh 26)) (u16 b (fx+ lh 28)))))
+             (_ (need b off usize name))
+             (_ (if (equal (sub b (fx+ lh 30) (fx+ (fx+ lh 30) (u16 b (fx+ lh 26)))) name) 0 (error "pth: a zip entry has another name in its own header" name))))
+        (cd-loop b (fx+ (fx+ p 46) (fx+ nl (fx+ el cl))) (fx- k 1) (put acc (string-downcase name) (list off usize))))))
+  (def- zip-index ((b str)) -> (map str (list i64))
+    (let* ((e (fx- (len b) 22))
+           (_ (need b e 22 "the zip end record")))
+      (cond
+        ((not (fx= (u32 b e) 101010256))
+         (error "pth: not a zip file (or it has a comment)"))
+        ((not (fx= (fx+ (u32 b (fx+ e 16)) (u32 b (fx+ e 12))) (dir-end b)))
+         (error "pth: the zip directory is not just before its end record"))
+        (t (cd-loop b (u32 b (fx+ e 16)) (u16 b (fx+ e 10)) (map))))))
+
+  ;; ---- pickle ----
+  (struct TRef (key str) (off i64) (size (list i64)) (stride (list i64)))
+  (data PV
+    ;; A dict keeps its pairs newest first, value before key: v_n k_n ... v_1 k_1, so adding one costs the same at any size.
+    (PInt (n i64)) (PStr (s str)) (PBool (b bool)) (PNone) (PMark) (PTuple (xs (list PV))) (PDict (kv (list PV)))
+    (PGlobal (g str)) (PStorage (key str)) (PTensor (r TRef)))
+  (struct PState (pos i64) (stack (list PV)) (memo (map i64 PV)))
+
+  (def- pop-mark ((st (list PV)) (acc (list PV))) -> (list PV)
+    (if (null st) (error "pth: pickle MARK missing")
+      (match (car st) ((PMark) (cons (PTuple acc) (cdr st))) (_ (pop-mark (cdr st) (cons (car st) acc))))))
+  (def- rev-ints ((xs (list i64)) (acc (list i64))) -> (list i64) (if (null xs) acc (rev-ints (cdr xs) (cons (car xs) acc))))
+  ;; At most 8 integers, as a tensor's size or stride.
+  (def- ints-of ((xs (list PV)) (k i64) (acc (list i64))) -> (list i64)
+    (cond ((null xs) (rev-ints acc nil))
+          ((fx>= k 8) (error "pth: a tensor has more than 8 dimensions"))
+          (t (match (car xs) ((PInt n) (ints-of (cdr xs) (fx+ k 1) (cons n acc))) (_ (error "pth: a tensor size is not an integer"))))))
+  (def- ints ((xs (list PV))) -> (list i64) (ints-of xs 0 nil))
+  (def- items ((v PV)) -> (list PV) (match v ((PTuple xs) xs) (_ (error "pth: expected a tuple"))))
+  (def- nth ((xs (list PV)) (i i64)) -> PV
+    (cond
+      ((null xs) (error "pth: tuple too short"))
+      ((fx= i 0) (car xs))
+      (t (nth (cdr xs) (fx- i 1)))))
+  ;; The items of _rebuild_tensor_v2 after the stride are requires_grad, hooks and, in newer files, metadata, which can
+  ;; change the values (a negative bit), so only an empty one is read.
+  (def- plain ((a (list PV))) -> (list PV)
+    (cond ((fx< (len a) 7) a)
+          ((and (fx= (len a) 7) (match (nth a 6) ((PDict kv) (null kv)) (_ nil))) a)
+          (t (error "pth: a tensor with metadata is not read"))))
+  ;; f(args): an empty OrderedDict, or a tensor from (storage, offset, size, stride, ...).
+  (def- call ((f PV) (args PV)) -> PV
+    (match f
+      ((PGlobal g)
+       (cond ((equal g "collections OrderedDict") (if (null (items args)) (PDict nil) (error "pth: OrderedDict with items given to it is not read")))
+             ((equal g "torch._utils _rebuild_tensor_v2")
+              (let ((a (plain (items args))))
+                (match (nth a 0)
+                  ((PStorage key) (match (nth a 1) ((PInt off) (PTensor (make-TRef key off (ints (items (nth a 2))) (ints (items (nth a 3))))))
+                                    (_ (error "pth: tensor offset is not an integer"))))
+                  (_ (error "pth: tensor without a float storage")))))
+             (t (error "pth: refused call of" g))))
+      (_ (error "pth: call of something that is not a global"))))
+  ;; ('storage', torch.FloatStorage, key, location, numel) -> the storage's key.
+  (def- persid ((v PV)) -> PV
+    (let ((a (items v)))
+      (match (nth a 1)
+        ((PGlobal g) (if (and (equal g "torch FloatStorage") (match (nth a 0) ((PStr tag) (equal tag "storage")) (_ nil)))
+                       (match (nth a 2) ((PStr k) (PStorage (short k))) (_ (error "pth: storage key is not a string")))
+                       (error "pth: only float32 storages tagged storage are read, not" g)))
+        (_ (error "pth: bad persistent id")))))
+  ;; Pairs k1 v1 k2 v2 ... added to a dict's pairs (newest first).
+  (def- add-pairs ((xs (list PV)) (kv (list PV))) -> (list PV)
+    (cond ((null xs) kv)
+          ((null (cdr xs)) (error "pth: odd dict"))
+          (t (add-pairs (cdr (cdr xs)) (cons (car (cdr xs)) (cons (car xs) kv))))))
+  (def- set-items ((st (list PV)) (acc (list PV))) -> (list PV)
+    ;; Pairs above the MARK, into the dict below it.
+    (if (null st) (error "pth: SETITEMS without MARK")
+      (match (car st)
+        ((PMark) (match (car (cdr st)) ((PDict kv) (cons (PDict (add-pairs acc kv)) (cdr (cdr st)))) (_ (error "pth: SETITEMS not on a dict"))))
+        (_ (set-items (cdr st) (cons (car st) acc))))))
+  (def- allowed-global ((g str)) -> bool
+    (or (equal g "collections OrderedDict") (equal g "torch._utils _rebuild_tensor_v2") (equal g "torch FloatStorage")))
+  (def- line-end ((b str) (i i64)) -> i64
+    (cond
+      ((fx>= i (len b)) (error "pth: unterminated GLOBAL"))
+      ((fx= (byte b i) 10) i)
+      (t (line-end b (fx+ i 1)))))
+  (def- sint32 ((x i64)) -> i64 (if (fx>= x 2147483648) (fx- x 4294967296) x))
+  (def- push ((s PState) (p i64) (v PV)) -> PState (make-PState p (cons v (PState-stack s)) (PState-memo s)))
+  (def- top ((s PState)) -> PV (if (null (PState-stack s)) (error "pth: pickle stack empty") (car (PState-stack s))))
+  ;; The memo keeps a value as it was when put; a dict is filled in later, so a dict fetched again would come back empty: refused.
+  (def- memo-get ((s PState) (k i64)) -> PV
+    (if (has (PState-memo s) k)
+      (match (get (PState-memo s) k) ((PDict _) (error "pth: a dict used twice in the pickle is not read")) (v v))
+      (error "pth: pickle memo key missing" k)))
+  (def- memo-put ((s PState) (p i64) (k i64)) -> PState (make-PState p (PState-stack s) (put (PState-memo s) k (top s))))
+  ;; Item k from the top of the pickle stack, and the stack without its top k items.
+  (def- st-at ((st (list PV)) (k i64)) -> PV
+    (cond ((null st) (error "pth: pickle stack empty")) ((fx= k 0) (car st)) (t (st-at (cdr st) (fx- k 1)))))
+  (def- st-drop ((st (list PV)) (k i64)) -> (list PV)
+    (cond ((fx= k 0) st) ((null st) (error "pth: pickle stack empty")) (t (st-drop (cdr st) (fx- k 1)))))
+  ;; Opcodes that push one value: a 1-byte argument, or none.
+  (def- op-push ((b str) (s PState) (op i64) (p i64)) -> PState
+    (cond ((fx= op 113) (memo-put s (fx+ (need b p 1 "the pickle") 1) (byte b p)))          ; q BINPUT
+          ((fx= op 104) (push s (fx+ (need b p 1 "the pickle") 1) (memo-get s (byte b p)))) ; h BINGET
+          ((fx= op 75) (push s (fx+ (need b p 1 "the pickle") 1) (PInt (byte b p))))        ; K BININT1
+          ((fx= op 125) (push s p (PDict nil)))                                              ; } EMPTY_DICT
+          ((fx= op 41) (push s p (PTuple nil)))                                              ; ) EMPTY_TUPLE
+          ((fx= op 40) (push s p (PMark)))                                                   ; ( MARK
+          ((fx= op 137) (push s p (PBool nil)))                                              ; NEWFALSE
+          ((fx= op 136) (push s p (PBool t)))                                                ; NEWTRUE
+          ((fx= op 78) (push s p (PNone)))                                                   ; N NONE
+          (t (op-stack s op p))))
+  ;; Opcodes that rebuild the top of the stack.
+  (def- op-stack ((s PState) (op i64) (p i64)) -> PState
+    (let ((st (PState-stack s)) (m (PState-memo s)))
+      (cond ((fx= op 116) (make-PState p (pop-mark st nil) m))                                          ; t TUPLE
+            ((fx= op 133) (make-PState p (cons (PTuple (list (st-at st 0))) (st-drop st 1)) m))           ; TUPLE1
+            ((fx= op 134) (make-PState p (cons (PTuple (list (st-at st 1) (st-at st 0))) (st-drop st 2)) m)) ; TUPLE2
+            ((fx= op 135) (make-PState p (cons (PTuple (list (st-at st 2) (st-at st 1) (st-at st 0))) (st-drop st 3)) m)) ; TUPLE3
+            ((fx= op 82) (make-PState p (cons (call (st-at st 1) (st-at st 0)) (st-drop st 2)) m))       ; R REDUCE
+            ((fx= op 81) (make-PState p (cons (persid (st-at st 0)) (st-drop st 1)) m))                  ; Q BINPERSID
+            ((fx= op 98) (match (st-at st 1) ((PDict _) (make-PState p (st-drop st 1) m))                ; b BUILD: a dict's attributes, dropped
+                           (_ (error "pth: BUILD on something that is not a dict"))))
+            ((fx= op 117) (make-PState p (set-items st nil) m))                                         ; u SETITEMS
+            ((fx= op 115) (match (st-at st 2)                                                           ; s SETITEM
+                            ((PDict kv) (make-PState p (cons (PDict (cons (st-at st 0) (cons (st-at st 1) kv))) (st-drop st 3)) m))
+                            (_ (error "pth: SETITEM not on a dict"))))
+            (t (error "pth: refused pickle opcode" op)))))
+  (def- op ((b str) (s PState)) -> PState
+    (let* ((p (PState-pos s)) (_ (need b p 1 "the pickle")) (o (byte b p)) (q (fx+ p 1)))
+      (cond ((fx= o 128) (make-PState (fx+ q 1) (PState-stack s) (PState-memo s)))             ; PROTO
+            ((fx= o 114) (let ((_ (need b q 4 "the pickle"))) (memo-put s (fx+ q 4) (u32 b q))))  ; r LONG_BINPUT
+            ((fx= o 106) (let ((_ (need b q 4 "the pickle"))) (push s (fx+ q 4) (memo-get s (u32 b q))))) ; j LONG_BINGET
+            ((fx= o 77) (let ((_ (need b q 2 "the pickle"))) (push s (fx+ q 2) (PInt (u16 b q)))))   ; M BININT2
+            ((fx= o 74) (let ((_ (need b q 4 "the pickle"))) (push s (fx+ q 4) (PInt (sint32 (u32 b q)))))) ; J BININT
+            ((fx= o 88) (let* ((_ (need b q 4 "the pickle")) (n (u32 b (fx+ 0 q))) (_ (need b (fx+ q 4) n "the pickle")))  ; X BINUNICODE
+                          (push s (fx+ (fx+ q 4) n) (PStr (sub b (fx+ q 4) (fx+ (fx+ q 4) n))))))
+            ((fx= o 99) (let* ((e1 (line-end b q)) (e2 (line-end b (fx+ e1 1)))                    ; c GLOBAL
+                               (g (cat (sub b q e1) " " (sub b (fx+ e1 1) e2))))
+                          (if (allowed-global g) (push s (fx+ e2 1) (PGlobal g)) (error "pth: refused global" g))))
+            (t (op-push b s o q)))))
+  (def- run ((b str) (s PState) (steps i64)) -> PV
+    (cond ((fx> steps 10000000) (error "pth: pickle too long"))
+          ((fx= (byte b (need b (PState-pos s) 1 "the pickle")) 46) (top s))                       ; . STOP
+          (t (run b (op b s) (fx+ steps 1)))))
+
+  ;; ---- tensors ----
+  ;; The number of values of a size, refused when a side is negative or the count passes the largest vector.
+  (def- count-of ((xs (list i64)) (acc i64) (name str)) -> i64
+    (cond ((null xs) acc)
+          ((fx< (car xs) 0) (error "pth: negative tensor size" name))
+          ((and (fx> (car xs) 0) (fx> acc (fx/ 134217724 (car xs)))) (error "pth: tensor too large" name))
+          (t (count-of (cdr xs) (fx* acc (car xs)) name))))
+  (def- prod ((xs (list i64))) -> i64 (if (null xs) 1 (fx* (car xs) (prod (cdr xs)))))
+  ;; Whether the strides are those of values one after another; a side of 1 may have any stride, as in PyTorch.
+  (def- packed? ((xs (list i64)) (st (list i64))) -> bool
+    (cond ((null xs) (null st)) ((null st) nil)
+          ((or (fx= (car xs) 1) (fx= (car st) (prod (cdr xs)))) (packed? (cdr xs) (cdr st)))
+          (t nil)))
+  (def- f32s ((b str) (off i64) (i i64) (n i64) (out !f32-vec)) -> !f32-vec
+    (if (fx>= i n) out (f32s b off (fx+ i 1) n (f32-vec-set out i (f32-bits->f64 (u32 b (fx+ off (fx* 4 i))))))))
+  (def- tensor ((b str) (z (map str (list i64))) (dir str) (name str) (v PV)) -> PthTensor
+    (match v
+      ((PTensor r)
+       (let* ((key (TRef-key r)) (off (TRef-off r)) (size (TRef-size r)) (stride (TRef-stride r))
+              (n (count-of size 1 name)) (path (cat dir "data/" (string-downcase key))))
+         (cond ((not (has z path)) (error "pth: storage missing for" name))
+               ((and (fx> n 1) (not (packed? size stride))) (error "pth: tensor is not contiguous" name))
+               ((fx< off 0) (error "pth: negative tensor offset" name))
+               ((fx> (fx+ off n) (fx/ (car (cdr (get z path))) 4)) (error "pth: tensor runs past its storage" name))
+               (t (make-PthTensor name size (f32s b (fx+ (car (get z path)) (fx* 4 off)) 0 n (f32-vec-make n 0.0)))))))
+      (_ (error "pth: dict value is not a tensor" name))))
+  ;; The dict's tensors, oldest first: its pairs are newest first, so consing them turns them around.
+  ;; A key set more than once keeps the value set last, as in Python: seen holds the keys already taken.
+  ;; Tensors may share a storage, so a small file could name it many times: left caps the values decoded in all (512 MB).
+  (def- pairs ((b str) (z (map str (list i64))) (dir str) (kv (list PV)) (seen (map str i64)) (left i64) (acc (list PthTensor))) -> (list PthTensor)
+    (if (null kv) acc
+      (match (car (cdr kv))
+        ((PStr k) (if (has seen (short k)) (pairs b z dir (cdr (cdr kv)) seen left acc)
+                    ;; The count is known from the sizes, so the cap is checked before the values are decoded.
+                    (let ((rest (fx- left (match (car kv) ((PTensor r) (count-of (TRef-size r) 1 k)) (_ 0)))))
+                      (if (fx< rest 0) (error "pth: the tensors hold more values in all than the cap")
+                        (pairs b z dir (cdr (cdr kv)) (put seen k 1) rest (cons (tensor b z dir k (car kv)) acc))))))
+        (_ (error "pth: dict key is not a string")))))
+  ;; The dict's value under key (the last one set, as in Python), or None.
+  (def- pick ((kv (list PV)) (key str)) -> PV
+    (if (null kv) (PNone)
+      (match (car (cdr kv)) ((PStr k) (if (equal k key) (car kv) (pick (cdr (cdr kv)) key))) (_ (pick (cdr (cdr kv)) key)))))
+  ;; data.pkl itself, or a folder's data.pkl (folder/data.pkl).
+  (def- is-pkl ((k str)) -> bool
+    (or (equal k "data.pkl") (and (fx>= (len k) 9) (equal (sub k (fx- (len k) 9) (len k)) "/data.pkl"))))
+  (def- pkls ((ks (list str)) (acc (list str))) -> (list str)
+    (cond ((null ks) acc) ((is-pkl (car ks)) (pkls (cdr ks) (cons (car ks) acc))) (t (pkls (cdr ks) acc))))
+  (def- pkl-name ((ks (list str))) -> str
+    (let ((ps (pkls ks nil)))
+      (cond ((null ps) (error "pth: no data.pkl in the zip"))
+            ((not (null (cdr ps))) (error "pth: more than one data.pkl in the zip"))
+            (t (car ps)))))
+
+  ;; The most float32 values a file may hold, a little under 512 MB: the cap callers pass to pth-parse.
+  (def pth-cap () -> i64 134217724)
+  ;; torch.save writes the byte order of the machine in an entry of its own; files without one are little-endian.
+  (def- check-order ((b str) (z (map str (list i64))) (name str)) -> i64
+    (if (has z name)
+      (let ((e (get z name)))
+        (if (equal (sub b (car e) (fx+ (car e) (car (cdr e)))) "little") 0 (error "pth: the file is not little-endian")))
+      0))
+
+  ;; Every tensor of the state_dict whose file bytes are b; under key when the dict has it (Real-ESRGAN keeps
+  ;; "params_ema"). At most cap values are decoded in all, and never more
+  ;; than pth-cap.
+  (def pth-parse ((b str) (key str) (cap0 i64)) -> (list PthTensor)
+    (let* ((cap (if (fx> cap0 (pth-cap)) (pth-cap) cap0)) (z (zip-index b)) (pk (pkl-name (map-keys z))) (dir (sub pk 0 (fx- (len pk) 8)))
+           (_ (check-order b z (cat dir "byteorder")))
+           (e (get z pk)) (pkl (sub b (car e) (fx+ (car e) (car (cdr e)))))
+           (root (run pkl (make-PState 0 nil (map)) 0)))
+      (match root
+        ((PDict kv) (match (pick kv key)
+                      ((PDict inner) (pairs b z dir inner (map) cap nil))
+                      (_ (pairs b z dir kv (map) cap nil))))
+        (_ (error "pth: the pickle is not a dict")))))
+  (def pth-find ((ts (list PthTensor)) (name str)) -> PthTensor
+    (cond ((null ts) (error "pth: missing tensor" name)) ((equal (PthTensor-name (car ts)) name) (car ts)) (t (pth-find (cdr ts) name)))))

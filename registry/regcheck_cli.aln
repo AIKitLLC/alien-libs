@@ -1,0 +1,53 @@
+;;; registry/regcheck_cli.aln -- Pure-Alien CLI bridge invoking regcheck on registry entries.
+;;; Usage: regcheck_cli.aln <compiler_ver> [name ver abi_min abi_max caps_none pit_bps unviable sha256]...
+(import regcheck :as rc)
+
+(def- parse-i64-loop ((s str) (i i64) (n i64) (acc i64)) -> i64
+  (if (fx>= i n)
+    acc
+    (let ((b (byte s i)))
+      (if (and (fx>= b 48) (fx<= b 57))
+        (parse-i64-loop s (fx+ i 1) n (fx+ (fx* acc 10) (fx- b 48)))
+        -1))))
+
+(def- parse-i64 ((s str)) -> i64
+  (if (fx= (len s) 0) -1 (parse-i64-loop s 0 (len s) 0)))
+
+(def- parse-bool ((s str)) -> bool
+  (or (equal s "true") (equal s "1") (equal s "t")))
+
+(def- parse-pkgs ((xs (list str)) (acc (list rc/PackageMeta))) -> (list rc/PackageMeta)
+  (if (null xs)
+    acc
+    (let* ((nm (car xs)) (r1 (cdr xs))
+           (ver (if (null r1) "" (car r1))) (r2 (if (null r1) nil (cdr r1)))
+           (amin (if (null r2) "" (car r2))) (r3 (if (null r2) nil (cdr r2)))
+           (amax (if (null r3) "" (car r3))) (r4 (if (null r3) nil (cdr r3)))
+           (caps (if (null r4) "" (car r4))) (r5 (if (null r4) nil (cdr r4)))
+           (pit (if (null r5) "" (car r5))) (r6 (if (null r5) nil (cdr r5)))
+           (unv (if (null r6) "" (car r6))) (r7 (if (null r6) nil (cdr r6)))
+           (sha (if (null r7) "" (car r7))) (r8 (if (null r7) nil (cdr r7))))
+      (parse-pkgs r8
+                  (cons (rc/make-PackageMeta nm ver amin amax (parse-bool caps) (parse-i64 pit) (parse-i64 unv) sha)
+                        acc)))))
+
+(def- bool-json ((v bool)) -> str (if v "true" "false"))
+
+(def xa-cli-main () -> i64 !io
+  (let* ((raw (sys-argv))
+         (args (if (null raw) nil (cdr raw))))
+    (if (null args)
+      (progn (print "{\"error\":\"missing_compiler_version\"}") 1)
+      (let* ((cver (car args))
+             (pkgs (parse-pkgs (cdr args) nil))
+             (aud (rc/rc-validate-registry pkgs cver))
+             (passed (rc/RegistryAudit-passed aud)))
+        (print (cat "{\"passed\":" (bool-json passed)
+                    ",\"flags\":" (str (rc/RegistryAudit-flags aud))
+                    ",\"packageCount\":" (str (rc/RegistryAudit-package-count aud))
+                    ",\"validCount\":" (str (rc/RegistryAudit-valid-count aud))
+                    ",\"minPitBps\":" (str (rc/RegistryAudit-min-pit-bps aud))
+                    ",\"abiCompatibleCount\":" (str (rc/RegistryAudit-abi-compatible-count aud))
+                    ",\"compilerVersion\":\"" cver
+                    "\",\"engine\":\"alien-regcheck\"}"))
+        (if passed 0 1)))))

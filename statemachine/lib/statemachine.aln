@@ -1,0 +1,380 @@
+;;; alien/lib/statemachine/statemachine.aln -- Pure-Alien (--caps none) Rive-Inspired Reactive State Machine
+;;; Zero external imports, zero FFI, 100% integer/bps deterministic.
+;;; Enforces hard DoS caps:
+;;;   max_policy_bytes <= 1024, max_states <= 64, max_transitions <= 256,
+;;;   max_inputs <= 32, max_steps_per_tick <= 8.
+
+(module statemachine
+  (export Transition
+          Action
+          TickResult
+          max-policy-bytes
+          max-states
+          max-transitions
+          max-inputs
+          max-steps-per-tick
+          op-always
+          op-eq
+          op-ne
+          op-lt
+          op-le
+          op-gt
+          op-ge
+          op-trigger
+          action-none
+          action-set-prop-mood
+          action-trigger-branch-node
+          action-toggle-cutaway
+          action-advance-beat
+          make-transition
+          tr-from
+          tr-to
+          tr-input
+          tr-op
+          tr-threshold
+          tr-action-kind
+          tr-action-arg
+          guard-holds?
+          validate-policy-header
+          validate-transition
+          validate-policy-bytes
+          encode-policy-bytes
+          decode-policy-transitions
+          eval-tick
+          eval-policy-bytes-tick
+          pack-tick-result
+          unpack-tick-state
+          unpack-tick-steps
+          unpack-tick-action-kind
+          unpack-tick-action-arg)
+
+  ;; -------------------- Types --------------------
+  ;; Transition: (from-state, to-state, input-id, guard-op, threshold-bps, action-kind, action-arg)
+  (type Transition (tuple i64 i64 i64 i64 i64 i64 i64))
+  ;; Action: (action-kind, action-arg)
+  (type Action (tuple i64 i64))
+  ;; TickResult: (new-state, steps-taken, actions, status-code)
+  (type TickResult (tuple i64 i64 (list Action) i64))
+
+  ;; -------------------- Hard DoS & Protocol Constants --------------------
+  (def max-policy-bytes () -> i64 1024)
+  (def max-states () -> i64 64)
+  (def max-transitions () -> i64 256)
+  (def max-inputs () -> i64 32)
+  (def max-steps-per-tick () -> i64 8)
+
+  ;; Guard opcodes (0..7)
+  (def op-always () -> i64 0)
+  (def op-eq () -> i64 1)
+  (def op-ne () -> i64 2)
+  (def op-lt () -> i64 3)
+  (def op-le () -> i64 4)
+  (def op-gt () -> i64 5)
+  (def op-ge () -> i64 6)
+  (def op-trigger () -> i64 7)
+
+  ;; Action opcodes (0..4)
+  (def action-none () -> i64 0)
+  (def action-set-prop-mood () -> i64 1)
+  (def action-trigger-branch-node () -> i64 2)
+  (def action-toggle-cutaway () -> i64 3)
+  (def action-advance-beat () -> i64 4)
+
+  ;; -------------------- Transition Accessors --------------------
+  (def make-transition ((from-s i64) (to-s i64) (inp i64) (op i64) (thr i64) (ak i64) (aa i64)) -> Transition
+    (vec from-s to-s inp op thr ak aa))
+
+  (def tr-from ((tr Transition)) -> i64 (at tr 0))
+  (def tr-to ((tr Transition)) -> i64 (at tr 1))
+  (def tr-input ((tr Transition)) -> i64 (at tr 2))
+  (def tr-op ((tr Transition)) -> i64 (at tr 3))
+  (def tr-threshold ((tr Transition)) -> i64 (at tr 4))
+  (def tr-action-kind ((tr Transition)) -> i64 (at tr 5))
+  (def tr-action-arg ((tr Transition)) -> i64 (at tr 6))
+
+  ;; -------------------- Guard Evaluation --------------------
+  (def guard-holds? ((op i64) (val i64) (threshold i64)) -> bool
+    (cond
+      ((fx= op 0) t)
+      ((fx= op 1) (fx= val threshold))
+      ((fx= op 2) (not (fx= val threshold)))
+      ((fx= op 3) (fx< val threshold))
+      ((fx= op 4) (fx<= val threshold))
+      ((fx= op 5) (fx> val threshold))
+      ((fx= op 6) (fx>= val threshold))
+      ((fx= op 7) (fx> val 0))
+      (t nil)))
+
+  ;; -------------------- Validation (Structured Error Codes) --------------------
+  ;; Error codes:
+  ;;   0 = OK
+  ;;  -1 = invalid num-states (must be 1..64)
+  ;;  -2 = invalid init-state (must be 0..num-states-1)
+  ;;  -3 = invalid num-inputs (must be 0..32)
+  ;;  -4 = invalid num-transitions (must be 0..256)
+  ;;  -5 = invalid transition field
+  ;;  -6 = invalid policy byte buffer (magic/version/length/>1024)
+  (def validate-policy-header ((num-states i64) (init-state i64) (num-inputs i64) (num-trans i64)) -> i64
+    (cond
+      ((or (fx< num-states 1) (fx> num-states 64)) -1)
+      ((or (fx< init-state 0) (fx>= init-state num-states)) -2)
+      ((or (fx< num-inputs 0) (fx> num-inputs 32)) -3)
+      ((or (fx< num-trans 0) (fx> num-trans 256)) -4)
+      (t 0)))
+
+  (def validate-transition ((tr Transition) (num-states i64) (num-inputs i64)) -> i64
+    (let ((fs (tr-from tr))
+          (ts (tr-to tr))
+          (inp (tr-input tr))
+          (op (tr-op tr))
+          (thr (tr-threshold tr))
+          (ak (tr-action-kind tr))
+          (aa (tr-action-arg tr)))
+      (cond
+        ((or (fx< fs 0) (fx>= fs num-states)) -5)
+        ((or (fx< ts 0) (fx>= ts num-states)) -5)
+        ((or (fx< op 0) (fx> op 7)) -5)
+        ((and (not (fx= op 0)) (or (fx< inp 0) (fx>= inp num-inputs))) -5)
+        ((or (fx< thr -32768) (fx> thr 32767)) -5)
+        ((or (fx< ak 0) (fx> ak 4)) -5)
+        ((or (fx< aa 0) (fx> aa 255)) -5)
+        (t 0))))
+
+  ;; -------------------- Compact Binary Policy Codec (<= 1,024 B) --------------------
+  ;; Layout:
+  ;;   Header (8 bytes):
+  ;;     [0]='S'(83) [1]='M'(77) [2]=ver(1) [3]=num_states [4]=init_state
+  ;;     [5]=num_inputs [6]=num_transitions [7]=reserved(0)
+  ;;   Per transition (8 bytes each, up to 127 transitions in 1024 B):
+  ;;     [0]=from [1]=to [2]=input [3]=op [4]=thr_lo [5]=thr_hi(i16 LE) [6]=action_kind [7]=action_arg
+  (def- u8-at ((s str) (i i64)) -> i64
+    (fxand (byte s i) 255))
+
+  (def- i16-le-at ((s str) (i i64)) -> i64
+    (let ((raw (fxor (u8-at s i) (fxshl (u8-at s (fx+ i 1)) 8))))
+      (if (fx>= raw 32768) (fx- raw 65536) raw)))
+
+  (def- validate-bytes-trans-loop ((buf str) (idx i64) (nt i64) (ns i64) (ni i64)) -> i64
+    (if (fx>= idx nt)
+      0
+      (let* ((off (fx+ 8 (fx* idx 8)))
+             (tr (make-transition
+                   (u8-at buf off)
+                   (u8-at buf (fx+ off 1))
+                   (u8-at buf (fx+ off 2))
+                   (u8-at buf (fx+ off 3))
+                   (i16-le-at buf (fx+ off 4))
+                   (u8-at buf (fx+ off 6))
+                   (u8-at buf (fx+ off 7))))
+             (rc (validate-transition tr ns ni)))
+        (if (fx= rc 0)
+          (validate-bytes-trans-loop buf (fx+ idx 1) nt ns ni)
+          rc))))
+
+  (def validate-policy-bytes ((buf str)) -> i64
+    (let ((blen (len buf)))
+      (cond
+        ((or (fx< blen 8) (fx> blen 1024)) -6)
+        ((or (not (fx= (u8-at buf 0) 83))
+             (not (fx= (u8-at buf 1) 77))
+             (not (fx= (u8-at buf 2) 1))
+             (not (fx= (u8-at buf 7) 0))) -6)
+        (t
+         (let* ((ns (u8-at buf 3))
+                (init-s (u8-at buf 4))
+                (ni (u8-at buf 5))
+                (nt (u8-at buf 6))
+                (hdr-rc (validate-policy-header ns init-s ni nt)))
+           (cond
+             ((not (fx= hdr-rc 0)) hdr-rc)
+             ((not (fx= blen (fx+ 8 (fx* nt 8)))) -6)
+             (t (validate-bytes-trans-loop buf 0 nt ns ni))))))))
+
+  (def- validate-trans-list ((trs (list Transition)) (ns i64) (ni i64)) -> i64
+    (if (null trs)
+      0
+      (let ((rc (validate-transition (car trs) ns ni)))
+        (if (fx= rc 0)
+          (validate-trans-list (cdr trs) ns ni)
+          rc))))
+
+  (def- encode-trans-loop ((trs (list Transition)) (sb !strbuf)) -> !strbuf
+    (if (null trs)
+      sb
+      (let* ((tr (car trs))
+             (thr (tr-threshold tr))
+             (u16 (if (fx< thr 0) (fx+ thr 65536) thr)))
+        (encode-trans-loop (cdr trs)
+          (strbuf-push-byte!
+            (strbuf-push-byte!
+              (strbuf-push-byte!
+                (strbuf-push-byte!
+                  (strbuf-push-byte!
+                    (strbuf-push-byte!
+                      (strbuf-push-byte!
+                        (strbuf-push-byte! sb (tr-from tr))
+                        (tr-to tr))
+                      (tr-input tr))
+                    (tr-op tr))
+                  (fxand u16 255))
+                (fxand (fxshr u16 8) 255))
+              (tr-action-kind tr))
+            (tr-action-arg tr))))))
+
+  (def encode-policy-bytes ((num-states i64) (init-state i64) (num-inputs i64) (transitions (list Transition))) -> str
+    (let* ((nt (len transitions))
+           (total (fx+ 8 (fx* nt 8))))
+      (if (or (not (fx= (validate-policy-header num-states init-state num-inputs nt) 0))
+              (fx> total 1024)
+              (not (fx= (validate-trans-list transitions num-states num-inputs) 0)))
+        ""
+        (strbuf-to-str
+          (encode-trans-loop transitions
+            (strbuf-push-byte!
+              (strbuf-push-byte!
+                (strbuf-push-byte!
+                  (strbuf-push-byte!
+                    (strbuf-push-byte!
+                      (strbuf-push-byte!
+                        (strbuf-push-byte!
+                          (strbuf-push-byte! (strbuf-new total) 83)
+                          77)
+                        1)
+                      num-states)
+                    init-state)
+                  num-inputs)
+                nt)
+              0))))))
+
+  (def- rev-transitions ((xs (list Transition)) (acc (list Transition))) -> (list Transition)
+    (if (null xs) acc (rev-transitions (cdr xs) (cons (car xs) acc))))
+
+  (def- decode-trans-loop ((buf str) (idx i64) (nt i64) (acc (list Transition))) -> (list Transition)
+    (if (fx>= idx nt)
+      (rev-transitions acc nil)
+      (let* ((off (fx+ 8 (fx* idx 8)))
+             (tr (make-transition
+                   (u8-at buf off)
+                   (u8-at buf (fx+ off 1))
+                   (u8-at buf (fx+ off 2))
+                   (u8-at buf (fx+ off 3))
+                   (i16-le-at buf (fx+ off 4))
+                   (u8-at buf (fx+ off 6))
+                   (u8-at buf (fx+ off 7)))))
+        (decode-trans-loop buf (fx+ idx 1) nt (cons tr acc)))))
+
+  (def decode-policy-transitions ((buf str)) -> (list Transition)
+    (if (fx= (validate-policy-bytes buf) 0)
+      (decode-trans-loop buf 0 (u8-at buf 6) nil)
+      nil))
+
+  ;; -------------------- Deterministic Reactive Evaluator --------------------
+  (def- nth-i64 ((xs (list i64)) (idx i64)) -> i64
+    (cond
+      ((null xs) 0)
+      ((fx= idx 0) (car xs))
+      (t (nth-i64 (cdr xs) (fx- idx 1)))))
+
+  (def- find-firing-transition ((cur i64) (inputs (list i64)) (trs (list Transition)) (triggers-live bool)) -> (? Transition)
+    (if (null trs)
+      nil
+      (let* ((tr (car trs))
+             (op (tr-op tr)))
+        (if (and (fx= (tr-from tr) cur)
+                 (or triggers-live (not (fx= op 7)))
+                 (guard-holds? op (nth-i64 inputs (tr-input tr)) (tr-threshold tr)))
+          tr
+          (find-firing-transition cur inputs (cdr trs) triggers-live)))))
+
+  (def- rev-actions ((xs (list Action)) (acc (list Action))) -> (list Action)
+    (if (null xs) acc (rev-actions (cdr xs) (cons (car xs) acc))))
+
+  (def- eval-tick-loop ((cur i64) (inputs (list i64)) (trs (list Transition)) (step i64) (step-cap i64) (acts (list Action))) -> TickResult
+    (if (fx>= step step-cap)
+      (vec cur step (rev-actions acts nil) 0)
+      (let ((hit (find-firing-transition cur inputs trs (fx= step 0))))
+        (if (null hit)
+          (vec cur step (rev-actions acts nil) 0)
+          (let* ((nxt (tr-to hit))
+                 (ak (tr-action-kind hit))
+                 (aa (tr-action-arg hit))
+                 (nacts (if (fx> ak 0) (cons (vec ak aa) acts) acts)))
+            (eval-tick-loop nxt inputs trs (fx+ step 1) step-cap nacts))))))
+
+  (def eval-tick ((cur-state i64) (num-states i64) (inputs (list i64)) (transitions (list Transition)) (max-steps i64)) -> TickResult
+    (let* ((ni (len inputs))
+           (nt (len transitions))
+           (hdr-rc (validate-policy-header num-states cur-state ni nt)))
+      (cond
+        ((not (fx= hdr-rc 0)) (vec 0 0 nil hdr-rc))
+        ((fx< max-steps 1) (vec cur-state 0 nil -7))
+        (t
+         (let ((cap (if (fx> max-steps 8) 8 max-steps)))
+           (eval-tick-loop cur-state inputs transitions 0 cap nil))))))
+
+  ;; -------------------- Zero-Allocation Byte-Buffer Evaluator (WASM Fast-Path) --------------------
+  ;; Packs (new-state:6b, steps:4b, last-action-kind:4b, last-action-arg:8b) into a non-negative i32.
+  (def pack-tick-result ((state i64) (steps i64) (ak i64) (aa i64)) -> i64
+    (fxor (fxand state 63)
+          (fxor (fxshl (fxand steps 15) 6)
+                (fxor (fxshl (fxand ak 15) 10)
+                      (fxshl (fxand aa 255) 14)))))
+
+  (def unpack-tick-state ((packed i64)) -> i64 (fxand packed 63))
+  (def unpack-tick-steps ((packed i64)) -> i64 (fxand (fxshr packed 6) 15))
+  (def unpack-tick-action-kind ((packed i64)) -> i64 (fxand (fxshr packed 10) 15))
+  (def unpack-tick-action-arg ((packed i64)) -> i64 (fxand (fxshr packed 14) 255))
+
+  (def- i32-le-at ((s str) (idx i64)) -> i64
+    (let* ((off (fx* idx 4))
+           (b0 (u8-at s off))
+           (b1 (u8-at s (fx+ off 1)))
+           (b2 (u8-at s (fx+ off 2)))
+           (b3 (u8-at s (fx+ off 3)))
+           (u (fxor b0 (fxor (fxshl b1 8) (fxor (fxshl b2 16) (fxshl b3 24))))))
+      (if (fx>= u 2147483648) (fx- u 4294967296) u)))
+
+  (def- find-firing-bytes ((buf str) (nt i64) (idx i64) (cur i64) (in-buf str) (ni i64) (triggers-live bool)) -> i64
+    (if (fx>= idx nt)
+      -1
+      (let* ((off (fx+ 8 (fx* idx 8)))
+             (fs (u8-at buf off))
+             (inp (u8-at buf (fx+ off 2)))
+             (op (u8-at buf (fx+ off 3))))
+        (if (and (fx= fs cur)
+                 (or triggers-live (not (fx= op 7)))
+                 (guard-holds? op (if (fx< inp ni) (i32-le-at in-buf inp) 0) (i16-le-at buf (fx+ off 4))))
+          idx
+          (find-firing-bytes buf nt (fx+ idx 1) cur in-buf ni triggers-live)))))
+
+  (def- eval-bytes-loop ((buf str) (nt i64) (cur i64) (in-buf str) (ni i64)
+                         (step i64) (step-cap i64) (last-ak i64) (last-aa i64)) -> i64
+    (if (fx>= step step-cap)
+      (pack-tick-result cur step last-ak last-aa)
+      (let ((hit-idx (find-firing-bytes buf nt 0 cur in-buf ni (fx= step 0))))
+        (if (fx< hit-idx 0)
+          (pack-tick-result cur step last-ak last-aa)
+          (let* ((off (fx+ 8 (fx* hit-idx 8)))
+                 (nxt (u8-at buf (fx+ off 1)))
+                 (ak (u8-at buf (fx+ off 6)))
+                 (aa (u8-at buf (fx+ off 7)))
+                 (nak (if (fx> ak 0) ak last-ak))
+                 (naa (if (fx> ak 0) aa last-aa)))
+            (eval-bytes-loop buf nt nxt in-buf ni (fx+ step 1) step-cap nak naa))))))
+
+  ;; Zero-allocation evaluator on compact binary policy + packed i32-LE inputs buffer.
+  (def eval-policy-bytes-tick ((buf str) (cur-state i64) (inputs-i32-le str) (max-steps i64)) -> i64
+    (let ((vrc (validate-policy-bytes buf)))
+      (if (not (fx= vrc 0))
+        vrc
+        (let* ((ns (u8-at buf 3))
+               (ni (u8-at buf 5))
+               (nt (u8-at buf 6))
+               (in-count (fx/ (len inputs-i32-le) 4)))
+          (cond
+            ((or (fx< cur-state 0) (fx>= cur-state ns)) -2)
+            ((or (fx< in-count ni) (fx> in-count 32)) -3)
+            ((fx< max-steps 1) -7)
+            (t
+             (let ((cap (if (fx> max-steps 8) 8 max-steps)))
+               (eval-bytes-loop buf nt cur-state inputs-i32-le in-count 0 cap 0 0)))))))))

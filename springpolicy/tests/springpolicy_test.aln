@@ -1,0 +1,191 @@
+;;; tests/pit_springpolicy_test.aln -- Mutation-killing test suite for wasm/ops/springpolicy.aln.
+;;; Kills boundary, condition negation, arithmetic, and DoS/energy-clamp mutants.
+
+(import springpolicy :as sp)
+
+(def- check ((label str) (ok bool) (pf (pair i64 i64))) -> (pair i64 i64) !io
+  (if ok
+    (cons (fx+ (car pf) 1) (cdr pf))
+    (progn
+      (print (cat "[FAIL] " label))
+      (cons (car pf) (fx+ (cdr pf) 1)))))
+
+(def- make-16-kfs ((idx i64) (acc (pvec sp/Keyframe))) -> (pvec sp/Keyframe)
+  (if (fx>= idx 16)
+    acc
+    (let ((kf (sp/make-keyframe (fx* idx 250) (fxmod idx 4)
+                                (fx* idx 60) (fx- 1200 (fx* idx 25))
+                                (if (fx= idx 4) 1800 0) (if (fx= idx 8) -1500 0))))
+      (make-16-kfs (fx+ idx 1) (pvec-push acc kf)))))
+
+(def- test-core-curves-and-validation ((pf (pair i64 i64))) -> (pair i64 i64) !io
+  (let* (;; clamp-i64 exact bounds
+         (pf (check "clamp-lo" (fx= (sp/clamp-i64 -5 10 20) 10) pf))
+         (pf (check "clamp-hi" (fx= (sp/clamp-i64 25 10 20) 20) pf))
+         (pf (check "clamp-mid" (fx= (sp/clamp-i64 14 10 20) 14) pf))
+         (pf (check "clamp-eq-lo" (fx= (sp/clamp-i64 10 10 20) 10) pf))
+         (pf (check "clamp-eq-hi" (fx= (sp/clamp-i64 20 10 20) 20) pf))
+         ;; ease-weight-pm: curves 0..3 at asymmetric u=300 and endpoints + invalid curves
+         (pf (check "ease-lin" (fx= (sp/ease-weight-pm 0 300) 300) pf))
+         (pf (check "ease-lin-clamp" (fx= (sp/ease-weight-pm 0 1500) 1000) pf))
+         ;; smoothstep(0.3) = 0.09 * (3 - 0.6) = 0.216 -> 216
+         (pf (check "ease-smooth" (fx= (sp/ease-weight-pm 1 300) 216) pf))
+         ;; ease-out(0.3) = 1 - 0.49 = 0.51 -> 510
+         (pf (check "ease-out" (fx= (sp/ease-weight-pm 2 300) 510) pf))
+         (pf (check "ease-snap-lo" (fx= (sp/ease-weight-pm 3 999) 0) pf))
+         (pf (check "ease-snap-hi" (fx= (sp/ease-weight-pm 3 1000) 1000) pf))
+         (pf (check "ease-bad-neg" (fx= (sp/ease-weight-pm -1 300) -1) pf))
+         (pf (check "ease-bad-4" (fx= (sp/ease-weight-pm 4 300) -1) pf))
+         ;; keyframes-valid?: empty, 1 ok, 16 ok, 17 fail, exact bounds, non-monotonic fail
+         (kfs1 (pvec-push (pvec-empty) (sp/make-keyframe 0 0 0 0 0 0)))
+         (kfs16 (make-16-kfs 0 (pvec-empty)))
+         (kfs17 (pvec-push kfs16 (sp/make-keyframe 5000 0 0 0 0 0)))
+         (pf (check "kf-valid-1" (sp/keyframes-valid? kfs1) pf))
+         (pf (check "kf-valid-16" (sp/keyframes-valid? kfs16) pf))
+         (pf (check "kf-bad-0" (not (sp/keyframes-valid? (pvec-empty))) pf))
+         (pf (check "kf-bad-17" (not (sp/keyframes-valid? kfs17)) pf))
+         ;; Exact boundary valid keyframe
+         (kf-ext-ok (pvec-push (pvec-push (pvec-empty)
+                                          (sp/make-keyframe 0 0 -50000 -50000 -12000 -12000))
+                               (sp/make-keyframe 600000 3 50000 50000 12000 12000)))
+         (pf (check "kf-exact-bounds" (sp/keyframes-valid? kf-ext-ok) pf))
+         ;; Single-field invalidation kills every and/boundary mutant
+         (pf (check "kf-bad-t-neg" (not (sp/keyframes-valid? (pvec-push (pvec-empty) (sp/make-keyframe -1 0 0 0 0 0)))) pf))
+         (pf (check "kf-bad-t-hi" (not (sp/keyframes-valid? (pvec-push (pvec-empty) (sp/make-keyframe 600001 0 0 0 0 0)))) pf))
+         (pf (check "kf-bad-mono-eq" (not (sp/keyframes-valid? (pvec-push (pvec-push (pvec-empty) (sp/make-keyframe 100 0 0 0 0 0)) (sp/make-keyframe 100 0 10 10 0 0)))) pf))
+         (pf (check "kf-bad-curve-neg" (not (sp/keyframes-valid? (pvec-push (pvec-empty) (sp/make-keyframe 0 -1 0 0 0 0)))) pf))
+         (pf (check "kf-bad-curve-hi" (not (sp/keyframes-valid? (pvec-push (pvec-empty) (sp/make-keyframe 0 4 0 0 0 0)))) pf))
+         (pf (check "kf-bad-ax-lo" (not (sp/keyframes-valid? (pvec-push (pvec-empty) (sp/make-keyframe 0 0 -50001 0 0 0)))) pf))
+         (pf (check "kf-bad-ax-hi" (not (sp/keyframes-valid? (pvec-push (pvec-empty) (sp/make-keyframe 0 0 50001 0 0 0)))) pf))
+         (pf (check "kf-bad-ay-lo" (not (sp/keyframes-valid? (pvec-push (pvec-empty) (sp/make-keyframe 0 0 0 -50001 0 0)))) pf))
+         (pf (check "kf-bad-ay-hi" (not (sp/keyframes-valid? (pvec-push (pvec-empty) (sp/make-keyframe 0 0 0 50001 0 0)))) pf))
+         (pf (check "kf-bad-ix-lo" (not (sp/keyframes-valid? (pvec-push (pvec-empty) (sp/make-keyframe 0 0 0 0 -12001 0)))) pf))
+         (pf (check "kf-bad-ix-hi" (not (sp/keyframes-valid? (pvec-push (pvec-empty) (sp/make-keyframe 0 0 0 0 12001 0)))) pf))
+         (pf (check "kf-bad-iy-lo" (not (sp/keyframes-valid? (pvec-push (pvec-empty) (sp/make-keyframe 0 0 0 0 0 -12001)))) pf))
+         (pf (check "kf-bad-iy-hi" (not (sp/keyframes-valid? (pvec-push (pvec-empty) (sp/make-keyframe 0 0 0 0 0 12001)))) pf))
+         ;; params-valid? exact bounds and one-at-a-time failures
+         (pf (check "p-ok-lo" (sp/params-valid? (sp/make-springparams 1 0 1 -30000 -30000 1)) pf))
+         (pf (check "p-ok-hi" (sp/params-valid? (sp/make-springparams 10000 10000 5000 30000 30000 100)) pf))
+         (pf (check "p-bad-k-lo" (not (sp/params-valid? (sp/make-springparams 0 50 100 -9810 0 33))) pf))
+         (pf (check "p-bad-k-hi" (not (sp/params-valid? (sp/make-springparams 10001 50 100 -9810 0 33))) pf))
+         (pf (check "p-bad-c-lo" (not (sp/params-valid? (sp/make-springparams 100 -1 100 -9810 0 33))) pf))
+         (pf (check "p-bad-c-hi" (not (sp/params-valid? (sp/make-springparams 100 10001 100 -9810 0 33))) pf))
+         (pf (check "p-bad-r-lo" (not (sp/params-valid? (sp/make-springparams 100 50 0 -9810 0 33))) pf))
+         (pf (check "p-bad-r-hi" (not (sp/params-valid? (sp/make-springparams 100 50 5001 -9810 0 33))) pf))
+         (pf (check "p-bad-g-lo" (not (sp/params-valid? (sp/make-springparams 100 50 100 -30001 0 33))) pf))
+         (pf (check "p-bad-g-hi" (not (sp/params-valid? (sp/make-springparams 100 50 100 30001 0 33))) pf))
+         (pf (check "p-bad-w-lo" (not (sp/params-valid? (sp/make-springparams 100 50 100 -9810 -30001 33))) pf))
+         (pf (check "p-bad-w-hi" (not (sp/params-valid? (sp/make-springparams 100 50 100 -9810 30001 33))) pf))
+         (pf (check "p-bad-dt-lo" (not (sp/params-valid? (sp/make-springparams 100 50 100 -9810 0 0))) pf)))
+    (check "p-bad-dt-hi" (not (sp/params-valid? (sp/make-springparams 100 50 100 -9810 0 101))) pf)))
+
+(def- test-choreo-physics-and-codec ((pf (pair i64 i64))) -> (pair i64 i64) !io
+  (let* ((kfs (pvec-push
+                (pvec-push
+                  (pvec-push (pvec-empty) (sp/make-keyframe 100 0 200 500 300 -200))
+                  (sp/make-keyframe 500 2 600 900 700 400))
+                (sp/make-keyframe 1000 1 1100 400 -500 100)))
+         ;; Choreography evaluation: empty, before, at, inside seg0 (linear), inside seg1 (ease-out), after
+         (pf (check "ch-empty" (fx= (sp/eval-choreo-x (pvec-empty) 50) 0) pf))
+         (pf (check "ch-before-x" (fx= (sp/eval-choreo-x kfs 50) 200) pf))
+         (pf (check "ch-before-y" (fx= (sp/eval-choreo-y kfs 100) 500) pf))
+         (pf (check "ch-after-x" (fx= (sp/eval-choreo-x kfs 1000) 1100) pf))
+         (pf (check "ch-after-y" (fx= (sp/eval-choreo-y kfs 1500) 400) pf))
+         ;; t=220 in [100,500]: u=300, linear w=300 -> x=200+400*300/1000=320, y=500+400*300/1000=620
+         (pf (check "ch-seg0-x" (fx= (sp/eval-choreo-x kfs 220) 320) pf))
+         (pf (check "ch-seg0-y" (fx= (sp/eval-choreo-y kfs 220) 620) pf))
+         ;; t=500 exact interior keyframe boundary
+         (pf (check "ch-at-500-x" (fx= (sp/eval-choreo-x kfs 500) 600) pf))
+         ;; t=650 in [500,1000]: u=300, ease-out w=510 -> x=600+500*510/1000=855, y=900+(-500)*510/1000=645
+         (pf (check "ch-seg1-x" (fx= (sp/eval-choreo-x kfs 650) 855) pf))
+         (pf (check "ch-seg1-y" (fx= (sp/eval-choreo-y kfs 650) 645) pf))
+         ;; Impulse window [t, t + dt)
+         (imp-hit (sp/eval-impulse-at kfs 100 33))
+         (imp-miss (sp/eval-impulse-at kfs 67 33))
+         (imp-bad (sp/eval-impulse-at kfs 100 0))
+         (pf (check "imp-hit" (and (fx= (car imp-hit) 300) (fx= (cdr imp-hit) -200)) pf))
+         (pf (check "imp-miss" (and (fx= (car imp-miss) 0) (fx= (cdr imp-miss) 0)) pf))
+         (pf (check "imp-bad-dt" (and (fx= (car imp-bad) 0) (fx= (cdr imp-bad) 0)) pf))
+         ;; step-spring-node exact fixed-point arithmetic check (asymmetric inputs!)
+         ;; node=(100, 200, 300, -400), tgt=(450, 50), k=200, c=150, rest=80, g=-9800, wind=1200, dt=50, imp=(250, -150)
+         ;; dx=350, dy=-150
+         ;; ax = (200*350)/10 + 1200 - (150*300)/100 = 7000 + 1200 - 450 = 7750
+         ;; ay = (200*-150)/10 + -9800 - (150*-400)/100 = -3000 - 9800 + 600 = -12200
+         ;; vx1 = 300 + 250 + (7750*50)/1000 = 550 + 387 = 937
+         ;; vy1 = -400 - 150 + (-12200*50)/1000 = -550 - 610 = -1160
+         ;; x1 = 100 + (937*50)/1000 = 146, y1 = 200 + (-1160*50)/1000 = 142
+         (p-asym (sp/make-springparams 200 150 80 -9800 1200 50))
+         (nd1 (sp/step-spring-node (sp/make-springnode 100 200 300 -400) 450 50 p-asym 250 -150))
+         (pf (check "node-vx" (fx= (sp/springnode-vx nd1) 937) pf))
+         (pf (check "node-vy" (fx= (sp/springnode-vy nd1) -1160) pf))
+         (pf (check "node-x" (fx= (sp/springnode-x nd1) 146) pf))
+         (pf (check "node-y" (fx= (sp/springnode-y nd1) 142) pf))
+         ;; Adversarial stiffness & impulse velocity/position clamp (zero explosion!)
+         (p-ext (sp/make-springparams 10000 0 100 -30000 30000 100))
+         (nd-hi (sp/step-spring-node (sp/make-springnode 49500 -49500 11000 -11000) 50000 -50000 p-ext 12000 -12000))
+         (pf (check "node-clamp-vel" (and (fx= (sp/springnode-vx nd-hi) 12000) (fx= (sp/springnode-vy nd-hi) -12000)) pf))
+         (pf (check "node-clamp-pos" (and (fx= (sp/springnode-x nd-hi) 50000) (fx= (sp/springnode-y nd-hi) -50000)) pf))
+         ;; Chain step links node 1 to node 0 - rest-len-mm
+         (ch0 (pvec-push (pvec-push (pvec-empty) (sp/make-springnode 0 900 0 0)) (sp/make-springnode 0 800 0 0)))
+         (ch1 (sp/step-spring-chain ch0 200 1000 p-asym 0 0))
+         (pf (check "chain-len-2" (fx= (pvec-len ch1) 2) pf))
+         (pf (check "chain-follow" (and (fx> (sp/springnode-x (pvec-ref ch1 0)) 0)
+                                        (fx< (sp/springnode-y (pvec-ref ch1 1)) (sp/springnode-y (pvec-ref ch1 0)))) pf))
+         ;; Tiny policy envelope codec (<= 1,024 B) + FNV-1a checksum verification + tamper rejection
+         (kfs16 (make-16-kfs 0 (pvec-empty)))
+         (p-std (sp/make-springparams 320 240 60 -9810 400 33))
+         (env (sp/encode-policy-envelope kfs16 16 120 p-std))
+         (pf (check "env-compact-1024" (and (fx> (len env) 80) (fx<= (len env) 1024)) pf))
+         (pf (check "env-verify-ok" (sp/verify-policy-envelope? env) pf))
+         (pf (check "env-tamper-fail" (not (sp/verify-policy-envelope? (cat env "0"))) pf))
+         (pf (check "env-bad-magic" (not (sp/verify-policy-envelope? "XX1|1,2|123")) pf))
+         (pf (check "env-short-7" (not (sp/verify-policy-envelope? "SP1|a|1")) pf))
+         (pf (check "env-sep-4" (not (sp/verify-policy-envelope? (cat "SP1||" (number-to-string (sp/fnv1a-32 "SP1|"))))) pf))
+         (pf (check "env-min-valid" (let ((b "SP1|a")) (sp/verify-policy-envelope? (cat b "|" (number-to-string (sp/fnv1a-32 b))))) pf))
+         (pf (check "env-no-sep-fail" (not (sp/verify-policy-envelope? "SP1|1234567890")) pf))
+         ;; Encode DoS rejection boundaries + exact min (1,1) and max (32,600)
+         (pf (check "enc-ok-min" (fx> (len (sp/encode-policy-envelope kfs16 1 1 p-std)) 0) pf))
+         (pf (check "enc-bad-n0" (equal (sp/encode-policy-envelope kfs16 0 120 p-std) "") pf))
+         (pf (check "enc-bad-n33" (equal (sp/encode-policy-envelope kfs16 33 120 p-std) "") pf))
+         (pf (check "enc-bad-f0" (equal (sp/encode-policy-envelope kfs16 16 0 p-std) "") pf))
+         (pf (check "enc-bad-f601" (equal (sp/encode-policy-envelope kfs16 16 601 p-std) "") pf))
+         (pf (check "enc-ok-max" (fx> (len (sp/encode-policy-envelope kfs16 32 600 p-std)) 0) pf))
+         ;; Gentle runs exercising i-abs (negative vx/vy) and chain-max-speed (|vx| > |vy| and |vy| > |vx|)
+         (kfs-gentle (pvec-push (pvec-empty) (sp/make-keyframe 0 0 0 1000 0 0)))
+         (rep-vy (sp/run-spring-policy kfs-gentle 2 3 (sp/make-springparams 10 100 50 -2000 0 50)))
+         ;; Frame 0: ay=-2000 -> vy=-100 (|vy|=100 > |vx|=0); Frame 1..2 stays negative & < 12000!
+         (pf (check "run-gentle-vy" (and (sp/policyreport-valid rep-vy)
+                                         (fx> (sp/policyreport-max-speed-mm-s rep-vy) 150)
+                                         (fx< (sp/policyreport-max-speed-mm-s rep-vy) 400)) pf))
+         (rep-vx (sp/run-spring-policy kfs-gentle 2 3 (sp/make-springparams 10 100 50 0 -2500 50)))
+         ;; Frame 0..2: negative wind -> |vx| > |vy|=0
+         (pf (check "run-gentle-vx" (and (sp/policyreport-valid rep-vx)
+                                         (fx> (sp/policyreport-max-speed-mm-s rep-vx) 200)
+                                         (fx< (sp/policyreport-max-speed-mm-s rep-vx) 500)) pf))
+         ;; Full 16-keyframe, 16-node, 120-frame run-spring-policy end-to-end
+         (rep (sp/run-spring-policy kfs16 16 120 p-std))
+         (pf (check "run-valid" (sp/policyreport-valid rep) pf))
+         (pf (check "run-bytes" (and (fx= (sp/policyreport-policy-bytes rep) (len env))
+                                     (fx<= (sp/policyreport-policy-bytes rep) 1024)) pf))
+         (pf (check "run-chk" (fx= (sp/policyreport-checksum-u32 rep) (sp/fnv1a-32 env)) pf))
+         (pf (check "run-frames" (fx= (sp/policyreport-frames-eval rep) 120) pf))
+         (pf (check "run-bounded" (and (sp/policyreport-energy-bounded rep)
+                                       (fx> (sp/policyreport-max-speed-mm-s rep) 0)
+                                       (fx<= (sp/policyreport-max-speed-mm-s rep) 12000)) pf))
+         (pf (check "run-tip-moved" (and (fx= (sp/policyreport-tip-x-mm rep) -2235)
+                                         (fx= (sp/policyreport-tip-y-mm rep) 2835)
+                                         (fx= (sp/policyreport-checksum-u32 rep) 2562280432)) pf))
+         ;; Extreme stiffness & impulse run stays strictly energy-bounded
+         (rep-ext (sp/run-spring-policy kfs16 8 60 p-ext))
+         (pf (check "run-extreme-bounded" (and (sp/policyreport-valid rep-ext)
+                                               (sp/policyreport-energy-bounded rep-ext)
+                                               (fx<= (sp/policyreport-max-speed-mm-s rep-ext) 12000)) pf)))
+    (check "run-invalid" (not (sp/policyreport-valid (sp/run-spring-policy (pvec-empty) 16 120 p-std))) pf)))
+
+(def xa-cli-main () -> i64 !io
+  (let* ((pf0 (cons 0 0))
+         (pf1 (test-core-curves-and-validation pf0))
+         (pf2 (test-choreo-physics-and-codec pf1)))
+    (print (cat "[PIT-SPRINGPOLICY-TEST] " (number-to-string (car pf2)) " passed, "
+                (number-to-string (cdr pf2)) " failed"))
+    (if (fx= (cdr pf2) 0) 0 1)))

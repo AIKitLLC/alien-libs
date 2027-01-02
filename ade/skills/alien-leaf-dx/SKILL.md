@@ -52,5 +52,5 @@ Every Pure-Alien leaf library MUST pass all 5 gates:
 ## 1-Command Smoke Test
 
 ```bash
-make -C coreprinciples test && node ade/smoke-test.mjs
+make -C regcheck test && node registry/verify_registry.mjs && node ade/smoke-test.mjs
 ```

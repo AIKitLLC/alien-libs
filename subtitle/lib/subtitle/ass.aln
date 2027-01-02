@@ -1,0 +1,114 @@
+;;; lib/subtitle/ass.aln -- ASS/SSA v4+ Dialogue formatter, header generator, and inline tag stripper.
+;;; Zero-import pure-Alien leaf (--caps none --strict-types).
+
+(module subtitle.ass
+  (export format-ts-ass
+          escape-ass-text
+          format-ass-header
+          format-ass-dialogue
+          strip-cue-tags)
+
+  (def- fx-max ((a i64) (b i64)) -> i64
+    (let ((d (fx- a b)))
+      (fx- a (fxand d (fxshr d 60)))))
+
+  ;; Converts seconds to non-negative rounded centiseconds clamped to 9:59:59.99 (3599999 cs).
+  (def- clamp-ass-cs ((sec f64)) -> i64
+    (cond
+      ((not (f64= (f64- sec sec) 0.0)) 0)
+      ((f64< sec 0.0) 0)
+      ((f64> sec 35999.99) 3599999)
+      (t (f64->int (f64+ (f64* sec 100.0) 0.5)))))
+
+  (def- push-2dig! ((out !strbuf) (v i64)) -> !strbuf
+    (strbuf-push-byte!
+      (strbuf-push-byte! out (fx+ 48 (fxmod (fx/ v 10) 10)))
+      (fx+ 48 (fxmod v 10))))
+
+  (def- push-ts-ass! ((out !strbuf) (sec f64)) -> !strbuf
+    (let* ((tot-cs (clamp-ass-cs sec))
+           (cs (fxmod tot-cs 100))
+           (tot-s (fx/ tot-cs 100))
+           (s (fxmod tot-s 60))
+           (tot-m (fx/ tot-s 60))
+           (m (fxmod tot-m 60))
+           (h (fx/ tot-m 60))
+           ((o1 !strbuf) (strbuf-push-byte! (strbuf-push-byte! out (fx+ 48 h)) 58))
+           ((o2 !strbuf) (strbuf-push-byte! (push-2dig! o1 m) 58))
+           ((o3 !strbuf) (strbuf-push-byte! (push-2dig! o2 s) 46)))
+      (push-2dig! o3 cs)))
+
+  ;; Formats seconds as ASS/SSA timestamp H:MM:SS.cc (clamped to [0:00:00.00, 9:59:59.99]).
+  (def format-ts-ass ((sec f64)) -> str
+    (strbuf-to-str (push-ts-ass! (strbuf-new 10) sec)))
+
+  ;; Escapes newlines to ASS hard break "\N" and strips CR bytes.
+  (def- escape-ass-loop ((s str) (i i64) (n i64) (out !strbuf)) -> str
+    (if (fx>= i n)
+      (strbuf-to-str out)
+      (let ((b (byte s i)))
+        (cond
+          ((fx= b 13) (escape-ass-loop s (fx+ i 1) n out))
+          ((fx= b 10) (escape-ass-loop s (fx+ i 1) n (strbuf-push-str! out "\\N")))
+          (t (escape-ass-loop s (fx+ i 1) n (strbuf-push-byte! out b)))))))
+
+  (def escape-ass-text ((s str)) -> str
+    (escape-ass-loop s 0 (len s) (strbuf-new (len s))))
+
+  ;; Emits a minimal valid ASS v4+ script header with [Script Info], [V4+ Styles], and [Events].
+  (def format-ass-header ((title str) (play-res-x i64) (play-res-y i64)) -> str
+    (let* ((rx (if (fx> play-res-x 0) play-res-x 1920))
+           (ry (if (fx> play-res-y 0) play-res-y 1080))
+           ((o0 !strbuf) (strbuf-push-str! (strbuf-new 256) "[Script Info]\nTitle: "))
+           ((o1 !strbuf) (strbuf-push-str! o0 (escape-ass-text title)))
+           ((o2 !strbuf) (strbuf-push-str! o1 "\nScriptType: v4.00+\nPlayResX: "))
+           ((o3 !strbuf) (strbuf-push-str! o2 (str rx)))
+           ((o4 !strbuf) (strbuf-push-str! o3 "\nPlayResY: "))
+           ((o5 !strbuf) (strbuf-push-str! o4 (str ry)))
+           ((o6 !strbuf) (strbuf-push-str! o5 "\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,2,1,2,10,10,20,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")))
+      (strbuf-to-str o6)))
+
+  ;; Formats a single ASS/SSA Dialogue line (clamping negative layer to 0 and empty style to "Default").
+  (def format-ass-dialogue ((layer i64) (start-s f64) (end-s f64) (style str) (text str)) -> str
+    (let* ((ly (fx-max 0 layer))
+           (st (if (fx= (len style) 0) "Default" style))
+           ((o0 !strbuf) (strbuf-push-str! (strbuf-new 64) "Dialogue: "))
+           ((o1 !strbuf) (strbuf-push-str! o0 (str ly)))
+           ((o2 !strbuf) (strbuf-push-byte! o1 44))
+           ((o3 !strbuf) (push-ts-ass! o2 start-s))
+           ((o4 !strbuf) (strbuf-push-byte! o3 44))
+           ((o5 !strbuf) (push-ts-ass! o4 end-s))
+           ((o6 !strbuf) (strbuf-push-byte! o5 44))
+           ((o7 !strbuf) (strbuf-push-str! o6 st))
+           ((o8 !strbuf) (strbuf-push-str! o7 ",,0,0,0,,"))
+           ((o9 !strbuf) (strbuf-push-str! o8 (escape-ass-text text))))
+      (strbuf-to-str o9)))
+
+  ;; Finds closing delimiter close-b from i before another open-b or EOF; returns index past close-b, or -1.
+  (def- find-close ((s str) (i i64) (n i64) (open-b i64) (close-b i64)) -> i64
+    (cond
+      ((fx>= i n) -1)
+      ((fx= (byte s i) open-b) -1)
+      ((fx= (byte s i) close-b) (fx+ i 1))
+      (t (find-close s (fx+ i 1) n open-b close-b))))
+
+  ;; Strips ASS inline override blocks "{...}" and HTML/WebVTT tags "<...>", keeping unclosed openers literal.
+  (def- strip-tags-loop ((s str) (i i64) (n i64) (out !strbuf)) -> str
+    (if (fx>= i n)
+      (strbuf-to-str out)
+      (let ((b (byte s i)))
+        (cond
+          ((fx= b 123)
+           (let ((end (find-close s (fx+ i 1) n 123 125)))
+             (if (fx= end -1)
+               (strip-tags-loop s (fx+ i 1) n (strbuf-push-byte! out 123))
+               (strip-tags-loop s end n out))))
+          ((fx= b 60)
+           (let ((end (find-close s (fx+ i 1) n 60 62)))
+             (if (fx= end -1)
+               (strip-tags-loop s (fx+ i 1) n (strbuf-push-byte! out 60))
+               (strip-tags-loop s end n out))))
+          (t (strip-tags-loop s (fx+ i 1) n (strbuf-push-byte! out b)))))))
+
+  (def strip-cue-tags ((s str)) -> str
+    (strip-tags-loop s 0 (len s) (strbuf-new (len s)))))

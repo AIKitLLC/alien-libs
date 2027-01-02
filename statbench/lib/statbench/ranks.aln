@@ -1,0 +1,178 @@
+;;; lib/statbench/ranks.aln -- Tie-aware average ranks, Mann-Whitney U, and Spearman rank correlation.
+;;; Zero-import pure-Alien leaf (--caps none --strict-types).
+
+(module statbench.ranks
+  (export MannWhitneyResult make-MannWhitneyResult
+          MannWhitneyResult-u-stat MannWhitneyResult-u-alt
+          MannWhitneyResult-z-score MannWhitneyResult-rank-biserial
+          sb-rank-data sb-mann-whitney-u sb-spearman-rho
+          rank-transform mann-whitney-u spearman-rho)
+
+  (struct MannWhitneyResult
+    (u-stat f64)
+    (u-alt f64)
+    (z-score f64)
+    (rank-biserial f64))
+
+  (def- finite? ((x f64)) -> bool
+    (u64< (u64-and (f64->bits x) 9223372036854775807) 9218868437227405312))
+
+  ;; Pure IEEE-754 Newton-Raphson sqrt for finite x > 0 (5 iterations -> 53-bit exact).
+  (def- sqrt-pos ((x f64)) -> f64
+    (let* ((y0 (bits->f64 (u64+ (u64-shr (f64->bits x) 1) (u64 2303591209400008704))))
+           (y1 (f64* 0.5 (f64+ y0 (f64/ x y0))))
+           (y2 (f64* 0.5 (f64+ y1 (f64/ x y1))))
+           (y3 (f64* 0.5 (f64+ y2 (f64/ x y2))))
+           (y4 (f64* 0.5 (f64+ y3 (f64/ x y3)))))
+      (f64* 0.5 (f64+ y4 (f64/ x y4)))))
+
+  ;; Validates finite elements of xs and initializes permutation index vector [0..n-1].
+  (def- init-idx-loop ((xs &f64-vec) (i i64) (n i64) (idx !i64-vec)) -> !i64-vec
+    (if (fx= i n)
+      idx
+      (let ((v (f64-vec-ref xs i)))
+        (if (not (finite? v))
+          (error "statbench.ranks: non-finite sample value" i v)
+          (init-idx-loop xs (fx+ i 1) n (i64-vec-set idx i i))))))
+
+  ;; Indirect Hoare quicksort on index permutation !i64-vec ordered by xs[idx[k]].
+  (def- idx-scan-l ((xs &f64-vec) (idx &i64-vec) (i i64) (piv f64)) -> i64
+    (let ((i1 (fx+ i 1)))
+      (if (f64< (f64-vec-ref xs (i64-vec-ref idx i1)) piv)
+        (idx-scan-l xs idx i1 piv)
+        i1)))
+
+  (def- idx-scan-r ((xs &f64-vec) (idx &i64-vec) (j i64) (piv f64)) -> i64
+    (let ((j1 (fx- j 1)))
+      (if (f64> (f64-vec-ref xs (i64-vec-ref idx j1)) piv)
+        (idx-scan-r xs idx j1 piv)
+        j1)))
+
+  (def- idx-qpart ((xs &f64-vec) (idx !i64-vec) (lo i64) (hi i64) (i i64) (j i64)
+                   (piv f64)) -> !i64-vec
+    (let ((i1 (idx-scan-l xs idx i piv))
+          (j1 (idx-scan-r xs idx j piv)))
+      (if (fx< i1 j1)
+        (let* ((vi (i64-vec-ref idx i1))
+               (vj (i64-vec-ref idx j1))
+               ((id1 !i64-vec) (i64-vec-set idx i1 vj))
+               ((id2 !i64-vec) (i64-vec-set id1 j1 vi)))
+          (idx-qpart xs id2 lo hi i1 j1 piv))
+        (let* (((id1 !i64-vec) (idx-qsort xs idx lo j1)))
+          (idx-qsort xs id1 (fx+ j1 1) hi)))))
+
+  (def- idx-qsort ((xs &f64-vec) (idx !i64-vec) (lo i64) (hi i64)) -> !i64-vec
+    (if (fx>= lo hi)
+      idx
+      (let ((piv (f64-vec-ref xs (i64-vec-ref idx (fxshr (fx+ lo hi) 1)))))
+        (idx-qpart xs idx lo hi (fx- lo 1) (fx+ hi 1) piv))))
+
+  (def- find-tie-end ((xs &f64-vec) (idx &i64-vec) (j i64) (n i64) (val f64)) -> i64
+    (if (and (fx< j n) (f64= (f64-vec-ref xs (i64-vec-ref idx j)) val))
+      (find-tie-end xs idx (fx+ j 1) n val)
+      j))
+
+  (def- fill-tie-ranks ((idx &i64-vec) (k i64) (hi i64) (avg-rank f64) (out !f64-vec)) -> !f64-vec
+    (if (fx= k hi)
+      out
+      (fill-tie-ranks idx (fx+ k 1) hi avg-rank (f64-vec-set out (i64-vec-ref idx k) avg-rank))))
+
+  ;; Sweeps sorted index runs assigning 1-based average ranks and accumulating sum(m^3 - m) tie correction.
+  (def- assign-ranks-loop ((xs &f64-vec) (idx &i64-vec) (lo i64) (n i64) (tie-sum f64)
+                           (out !f64-vec)) -> (tuple f64-vec f64)
+    (if (fx= lo n)
+      (vec out tie-sum)
+      (let* ((val (f64-vec-ref xs (i64-vec-ref idx lo)))
+             (hi (find-tie-end xs idx (fx+ lo 1) n val))
+             (cnt (fx- hi lo))
+             (avg-rank (f64* 0.5 (f64 (fx+ (fx+ lo hi) 1))))
+             (fcnt (f64 cnt))
+             (tie-term (f64- (f64* (f64* fcnt fcnt) fcnt) fcnt))
+             ((o1 !f64-vec) (fill-tie-ranks idx lo hi avg-rank out)))
+        (assign-ranks-loop xs idx hi n (f64+ tie-sum tie-term) o1))))
+
+  ;; Tie-aware 1-based average rank transform (matches scipy.stats.rankdata(..., method='average')).
+  (def sb-rank-data ((xs &f64-vec)) -> f64-vec
+    (let ((n (f64-vec-len xs)))
+      (if (fx< n 1)
+        (error "statbench.ranks: rank-data requires non-empty vector" n)
+        (let* (((idx0 !i64-vec) (init-idx-loop xs 0 n (i64-vec-make n 0)))
+               (sorted-idx (idx-qsort xs idx0 0 (fx- n 1)))
+               (res (assign-ranks-loop xs sorted-idx 0 n 0.0 (f64-vec-make n 0.0))))
+          (at res 0)))))
+
+  (def- copy-slice-loop ((src &f64-vec) (i i64) (n i64) (off i64) (dst !f64-vec)) -> !f64-vec
+    (if (fx= i n)
+      dst
+      (copy-slice-loop src (fx+ i 1) n off (f64-vec-set dst (fx+ off i) (f64-vec-ref src i)))))
+
+  (def- sum-range-loop ((v &f64-vec) (i i64) (end i64) (acc f64)) -> f64
+    (if (fx= i end)
+      acc
+      (sum-range-loop v (fx+ i 1) end (f64+ acc (f64-vec-ref v i)))))
+
+  ;; Tie-aware two-sample Mann-Whitney U test (matching scipy.stats.mannwhitneyu(b, a)).
+  ;; Returns U_b, U_a = na*nb - U_b, tie-corrected asymptotic z-score, and rank-biserial correlation.
+  (def sb-mann-whitney-u ((a &f64-vec) (b &f64-vec)) -> MannWhitneyResult
+    (let ((na (f64-vec-len a))
+          (nb (f64-vec-len b)))
+      (if (or (fx< na 1) (fx< nb 1))
+        (error "statbench.ranks: Mann-Whitney U requires non-empty groups" na nb)
+        (let* ((ntot (fx+ na nb))
+               ((c0 !f64-vec) (copy-slice-loop a 0 na 0 (f64-vec-make ntot 0.0)))
+               ((comb !f64-vec) (copy-slice-loop b 0 nb na c0))
+               ((idx0 !i64-vec) (init-idx-loop comb 0 ntot (i64-vec-make ntot 0)))
+               (sorted-idx (idx-qsort comb idx0 0 (fx- ntot 1)))
+               (ranked (assign-ranks-loop comb sorted-idx 0 ntot 0.0 (f64-vec-make ntot 0.0)))
+               (ranks (at ranked 0))
+               (tie-sum (at ranked 1))
+               (rb (sum-range-loop ranks na ntot 0.0))
+               (fna (f64 na))
+               (fnb (f64 nb))
+               (prod (f64* fna fnb))
+               (ub (f64- rb (f64* 0.5 (f64* fnb (f64+ fnb 1.0)))))
+               (ua (f64- prod ub))
+               (mu (f64* 0.5 prod))
+               (fntot (f64 ntot))
+               (var-u (f64* (f64/ prod 12.0)
+                            (f64- (f64+ fntot 1.0)
+                                  (f64/ tie-sum (f64* fntot (f64- fntot 1.0))))))
+               (z (f64/ (f64- ub mu) (sqrt-pos var-u)))
+               (r-rb (f64- (f64/ (f64* 2.0 ub) prod) 1.0)))
+          (make-MannWhitneyResult ub ua z r-rb)))))
+
+  ;; Pearson correlation on precomputed rank vectors (exact mean = (n + 1) / 2).
+  (def- rank-corr-loop ((rx &f64-vec) (ry &f64-vec) (i i64) (n i64) (mean-r f64)
+                        (sxy f64) (sxx f64) (syy f64)) -> f64
+    (if (fx= i n)
+      (let ((den2 (f64* sxx syy)))
+        (if (not (f64> den2 0.0))
+          (error "statbench.ranks: constant input in spearman-rho" n)
+          (let ((rho (f64/ sxy (sqrt-pos den2))))
+            (cond
+              ((f64> rho 1.0) 1.0)
+              ((f64< rho -1.0) -1.0)
+              (t rho)))))
+      (let ((dx (f64- (f64-vec-ref rx i) mean-r))
+            (dy (f64- (f64-vec-ref ry i) mean-r)))
+        (rank-corr-loop rx ry (fx+ i 1) n mean-r
+                        (f64+ sxy (f64* dx dy))
+                        (f64+ sxx (f64* dx dx))
+                        (f64+ syy (f64* dy dy))))))
+
+  ;; Tie-aware Spearman rank correlation coefficient in [-1.0, 1.0].
+  (def sb-spearman-rho ((x &f64-vec) (y &f64-vec)) -> f64
+    (let ((nx (f64-vec-len x))
+          (ny (f64-vec-len y)))
+      (cond
+        ((fx< nx 2) (error "statbench.ranks: spearman-rho requires at least 2 observations" nx))
+        ((not (fx= nx ny)) (error "statbench.ranks: spearman-rho vector lengths must match" nx ny))
+        (t
+         (let ((rx (sb-rank-data x))
+               (ry (sb-rank-data y)))
+           (rank-corr-loop rx ry 0 nx (f64* 0.5 (f64 (fx+ nx 1))) 0.0 0.0 0.0))))))
+
+  ;; Short aliases matching competitor naming conventions.
+  (def rank-transform ((xs &f64-vec)) -> f64-vec (sb-rank-data xs))
+  (def mann-whitney-u ((a &f64-vec) (b &f64-vec)) -> MannWhitneyResult (sb-mann-whitney-u a b))
+  (def spearman-rho ((x &f64-vec) (y &f64-vec)) -> f64 (sb-spearman-rho x y)))

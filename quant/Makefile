@@ -1,4 +1,4 @@
-LEAVES := q4 q8 nf4
+LEAVES := q4 q8 nf4 metrics
 STDLIB ?= $(HOME)/.alien/lib
 export PATH := $(HOME)/.alien/bin:$(PATH)
 
@@ -8,6 +8,7 @@ test: check
 	alien-run -O2 --strict-types --lib-dir lib tests/q4_test.aln
 	alien-run -O2 --strict-types --lib-dir lib tests/q8_test.aln
 	alien-run -O2 --strict-types --lib-dir lib tests/nf4_test.aln
+	alien-run -O2 --strict-types --lib-dir lib tests/metrics_test.aln
 
 # Each leaf is copied out and compiled alone: no imports, no capabilities, no library path.
 check:

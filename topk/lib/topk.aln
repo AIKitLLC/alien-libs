@@ -1,7 +1,12 @@
 ;;; Stable selection over all f64 scores (including -Inf, +Inf, and NaN).
 ;;; Non-NaN scores always outrank NaN; equal scores (and multiple NaNs) break ties by lower ID.
 (module topk
-  (export better? cutoff sorted-ids)
+  (import topk.streaming :as st)
+  (export better? cutoff sorted-ids
+          topk-stream-new topk-stream-cap topk-stream-len topk-stream-better?
+          topk-stream-push! topk-stream-merge
+          topk-stream-sorted topk-stream-sorted-scores
+          topk-stream-cutoff-id topk-stream-cutoff-score)
 
   ;; Best first, with lower IDs winning ties and any non-NaN beating NaN.
   ;; The heap keeps the worst retained ID at its root, so one comparison rejects a loser.
@@ -75,4 +80,17 @@
       ((fx> n (f64-vec-len scores)) (error "topk: n exceeds scores length" n))
       ((or (fx< k 1) (fx< n 1)) (i64-vec-make 0 0))
       (t (let (((h !i64-vec) (top-heap scores k n)))
-           (drain scores (i64-vec-len h) h))))))
+           (drain scores (i64-vec-len h) h)))))
+
+  ;; ---- Streaming Fixed-Capacity Top-K Re-Exports (delegated to pure leaf topk.streaming) ----
+
+  (def topk-stream-new ((k i64)) -> !i64-vec (st/topk-stream-new k))
+  (def topk-stream-cap ((acc &i64-vec)) -> i64 (st/topk-stream-cap acc))
+  (def topk-stream-len ((acc &i64-vec)) -> i64 (st/topk-stream-len acc))
+  (def topk-stream-better? ((sa f64) (ida i64) (sb f64) (idb i64)) -> bool (st/topk-stream-better? sa ida sb idb))
+  (def topk-stream-push! ((acc !i64-vec) (id i64) (score f64)) -> !i64-vec (st/topk-stream-push! acc id score))
+  (def topk-stream-merge ((a &i64-vec) (b &i64-vec)) -> !i64-vec (st/topk-stream-merge a b))
+  (def topk-stream-sorted ((acc &i64-vec)) -> i64-vec (st/topk-stream-sorted acc))
+  (def topk-stream-sorted-scores ((acc &i64-vec)) -> f64-vec (st/topk-stream-sorted-scores acc))
+  (def topk-stream-cutoff-id ((acc &i64-vec)) -> i64 (st/topk-stream-cutoff-id acc))
+  (def topk-stream-cutoff-score ((acc &i64-vec)) -> f64 (st/topk-stream-cutoff-score acc)))

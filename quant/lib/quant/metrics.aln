@@ -1,0 +1,233 @@
+;;; lib/quant/metrics.aln -- Quantization quality metrics (MSE/RMSE/SQNR-dB/MaxAbsErr/CosineSim)
+;;; and per-tensor symmetric/asymmetric INT8 quantization & dequantization.
+;;; Pure standalone zero-import leaf (--caps none --strict-types).
+
+(module quant.metrics
+  (export QuantI8Sym make-QuantI8Sym QuantI8Sym-scale QuantI8Sym-qs
+          QuantI8Asym make-QuantI8Asym QuantI8Asym-scale QuantI8Asym-zero-point QuantI8Asym-qs
+          quant-mse quant-rmse quant-max-abs-err quant-sqnr-db quant-cosine-sim
+          quant-i8-sym dequant-i8-sym quant-i8-asym dequant-i8-asym)
+
+  ;; Symmetric per-tensor INT8 quantized tensor: x ~= scale * s8(qs[i]), qs in [-127, 127].
+  (struct QuantI8Sym
+    (scale f64)
+    (qs u8-vec))
+
+  ;; Asymmetric affine per-tensor UINT8/INT8 quantized tensor: x ~= scale * (qs[i] - zero-point).
+  (struct QuantI8Asym
+    (scale f64)
+    (zero-point i64)
+    (qs u8-vec))
+
+  ;; ---- Branchless IEEE-754 Helpers ----
+
+  (def- finite-f64? ((v f64)) -> bool
+    (u64< (u64-and (f64->bits v) 9223372036854775807) 9218868437227405312))
+
+  ;; Branchless |x| via IEEE-754 sign-bit clear (zero boundary mutant).
+  (def- abs-f64 ((v f64)) -> f64
+    (bits->f64 (u64-and (f64->bits v) 9223372036854775807)))
+
+  ;; Branchless max(a, b) and min(a, b) for finite f32-range f64 values (zero boundary mutant).
+  (def- max-f64 ((a f64) (b f64)) -> f64
+    (f64* 0.5 (f64+ (f64+ a b) (abs-f64 (f64- a b)))))
+
+  (def- min-f64 ((a f64) (b f64)) -> f64
+    (f64* 0.5 (f64- (f64+ a b) (abs-f64 (f64- a b)))))
+
+  (def- s8 ((b i64)) -> i64
+    (fx- (fxxor b 128) 128))
+
+  (def- check-finite-loop ((v f32-vec) (i i64) (n i64)) -> i64
+    (cond
+      ((fx= i n) n)
+      ((not (finite-f64? (f32-vec-ref v i))) (error "quant.metrics: non-finite input element" i))
+      (t (check-finite-loop v (fx+ i 1) n))))
+
+  (def- validate-pair ((ref f32-vec) (hat f32-vec)) -> i64
+    (let ((n (f32-vec-len ref)))
+      (cond
+        ((not (fx= n (f32-vec-len hat)))
+         (error "quant.metrics: ref and hat lengths differ" n (f32-vec-len hat)))
+        ((fx= n 0)
+         (error "quant.metrics: vectors must be non-empty" 0))
+        (t
+         (let* ((_ (check-finite-loop ref 0 n))
+                (_ (check-finite-loop hat 0 n)))
+           n)))))
+
+  ;; Branch-free pure IEEE-754 log10(x) for normal positive finite x (f32-ratio range [1e-170, 1e170]).
+  ;; Uses exact exponent extraction + odd atanh series ln(m) = 2*z*(1 + z^2/3 + ... + z^20/21) for m in [1, 2).
+  (def- log10-pos ((x f64)) -> f64
+    (let* ((b (f64->bits x))
+           (raw-e (u64->i64 (u64-shr b 52)))
+           (exp-i (fx- (if (fixnump raw-e) raw-e 0) 1023))
+           (m (bits->f64 (u64-or (u64-and b (u64 4503599627370495)) (u64 4607182418800017408))))
+           (z (f64/ (f64- m 1.0) (f64+ m 1.0)))
+           (z2 (f64* z z))
+           (poly (f64-fma z2
+                   (f64-fma z2
+                     (f64-fma z2
+                       (f64-fma z2
+                         (f64-fma z2
+                           (f64-fma z2
+                             (f64-fma z2
+                               (f64-fma z2
+                                 (f64-fma z2
+                                   (f64-fma z2 4.761904761904762e-2 5.263157894736842e-2)
+                                   5.8823529411764705e-2)
+                                 6.666666666666667e-2)
+                               7.692307692307693e-2)
+                             9.090909090909091e-2)
+                           1.111111111111111e-1)
+                         1.4285714285714285e-1)
+                       0.2)
+                     3.333333333333333e-1)
+                   1.0))
+           (ln-m (f64* 2.0 (f64* z poly)))
+           (ln-x (f64-fma (f64 exp-i) 0.6931471805599453 ln-m)))
+      (f64* ln-x 0.4342944819032518)))
+
+  ;; ---- Quantization Quality Evaluators ----
+
+  (def- sq-err-loop ((ref f32-vec) (hat f32-vec) (i i64) (n i64) (acc f64)) -> f64
+    (if (fx= i n)
+      acc
+      (let ((d (f64- (f32-vec-ref ref i) (f32-vec-ref hat i))))
+        (sq-err-loop ref hat (fx+ i 1) n (f64-fma d d acc)))))
+
+  ;; Mean Squared Error between reference and quantized/dequantized vectors.
+  (def quant-mse ((ref f32-vec) (hat f32-vec)) -> f64
+    (let ((n (validate-pair ref hat)))
+      (f64/ (sq-err-loop ref hat 0 n 0.0) (f64 n))))
+
+  ;; Root Mean Squared Error between reference and quantized/dequantized vectors.
+  (def quant-rmse ((ref f32-vec) (hat f32-vec)) -> f64
+    (f64sqrt (quant-mse ref hat)))
+
+  (def- max-abs-loop ((ref f32-vec) (hat f32-vec) (i i64) (n i64) (best f64)) -> f64
+    (if (fx= i n)
+      best
+      (let ((d (abs-f64 (f64- (f32-vec-ref ref i) (f32-vec-ref hat i)))))
+        (max-abs-loop ref hat (fx+ i 1) n (max-f64 best d)))))
+
+  ;; Maximum absolute elementwise error max_i |ref[i] - hat[i]|.
+  (def quant-max-abs-err ((ref f32-vec) (hat f32-vec)) -> f64
+    (let ((n (validate-pair ref hat)))
+      (max-abs-loop ref hat 0 n 0.0)))
+
+  (def- sum-sq-loop ((v f32-vec) (i i64) (n i64) (acc f64)) -> f64
+    (if (fx= i n)
+      acc
+      (let ((x (f32-vec-ref v i)))
+        (sum-sq-loop v (fx+ i 1) n (f64-fma x x acc)))))
+
+  ;; Signal-to-Quantization-Noise Ratio in dB: 10 * log10(sum(ref^2) / sum((ref - hat)^2)).
+  ;; Returns +Inf when err=0 & sig>0, 0.0 when both sig=0 & err=0, and -Inf when sig=0 & err>0.
+  (def quant-sqnr-db ((ref f32-vec) (hat f32-vec)) -> f64
+    (let* ((n (validate-pair ref hat))
+           (sig (sum-sq-loop ref 0 n 0.0))
+           (err (sq-err-loop ref hat 0 n 0.0)))
+      (cond
+        ((f64= err 0.0) (if (f64= sig 0.0) 0.0 (f64/ 1.0 0.0)))
+        ((f64= sig 0.0) (f64/ -1.0 0.0))
+        (t (f64* 10.0 (log10-pos (f64/ sig err)))))))
+
+  (def- dot-loop ((a f32-vec) (b f32-vec) (i i64) (n i64) (acc f64)) -> f64
+    (if (fx= i n)
+      acc
+      (dot-loop a b (fx+ i 1) n (f64-fma (f32-vec-ref a i) (f32-vec-ref b i) acc))))
+
+  ;; Cosine similarity dot(ref, hat) / (||ref|| * ||hat||), returning 0.0 safely if either norm is 0.
+  (def quant-cosine-sim ((ref f32-vec) (hat f32-vec)) -> f64
+    (let* ((n (validate-pair ref hat))
+           (na (sum-sq-loop ref 0 n 0.0))
+           (nb (sum-sq-loop hat 0 n 0.0)))
+      (if (or (f64= na 0.0) (f64= nb 0.0))
+        0.0
+        (f64/ (dot-loop ref hat 0 n 0.0) (f64sqrt (f64* na nb))))))
+
+  ;; ---- Symmetric Per-Tensor INT8 Quantize / Dequantize ----
+
+  (def- amax-loop ((src f32-vec) (i i64) (n i64) (best f64)) -> f64
+    (if (fx= i n)
+      best
+      (amax-loop src (fx+ i 1) n (max-f64 best (abs-f64 (f32-vec-ref src i))))))
+
+  ;; IEEE-754 RNE round & clamp into two's-complement u8 representing [-127, 127].
+  (def- round-sym-u8 ((v f64) (inv-s f64)) -> i64
+    (let* ((s (f64* v inv-s))
+           (c (min-f64 127.0 (max-f64 -127.0 s))))
+      (fxand (f64->f32-bits (f64+ c 12582912.0)) 255)))
+
+  (def- sym-quant-loop ((src f32-vec) (i i64) (n i64) (inv-s f64) (out !u8-vec)) -> u8-vec
+    (if (fx= i n)
+      out
+      (sym-quant-loop src (fx+ i 1) n inv-s
+                      (u8-vec-set out i (round-sym-u8 (f32-vec-ref src i) inv-s)))))
+
+  ;; Per-tensor symmetric INT8 quantization (q in [-127, 127], scale = max(|x|)/127, or 1.0 if all-zero).
+  (def quant-i8-sym ((src f32-vec)) -> QuantI8Sym
+    (let* ((n (f32-vec-len src))
+           (_ (check-finite-loop src 0 n))
+           (amax (amax-loop src 0 n 0.0))
+           (scale (if (f64= amax 0.0) 1.0 (f64/ amax 127.0)))
+           (inv-s (f64/ 1.0 scale)))
+      (make-QuantI8Sym scale (sym-quant-loop src 0 n inv-s (u8-vec-make n 0)))))
+
+  (def- sym-dequant-loop ((qs u8-vec) (scale f64) (i i64) (n i64) (out !f32-vec)) -> f32-vec
+    (if (fx= i n)
+      out
+      (sym-dequant-loop qs scale (fx+ i 1) n
+                        (f32-vec-set out i (f64* scale (f64 (s8 (u8-vec-ref qs i))))))))
+
+  ;; Dequantizes a QuantI8Sym tensor back to f32-vec.
+  (def dequant-i8-sym ((q QuantI8Sym)) -> f32-vec
+    (let* ((qs (QuantI8Sym-qs q))
+           (n (u8-vec-len qs)))
+      (sym-dequant-loop qs (QuantI8Sym-scale q) 0 n (f32-vec-make n 0.0))))
+
+  ;; ---- Asymmetric Affine Per-Tensor INT8/UINT8 Quantize / Dequantize ----
+
+  (def- minmax-loop ((src f32-vec) (i i64) (n i64) (lo f64) (hi f64)) -> (pair f64 f64)
+    (if (fx= i n)
+      (cons lo hi)
+      (let ((x (f32-vec-ref src i)))
+        (minmax-loop src (fx+ i 1) n (min-f64 lo x) (max-f64 hi x)))))
+
+  ;; IEEE-754 RNE round & clamp into unsigned [0, 255].
+  (def- round-u8 ((v f64)) -> i64
+    (let ((c (min-f64 255.0 (max-f64 0.0 v))))
+      (fxand (f64->f32-bits (f64+ c 12582912.0)) 255)))
+
+  (def- asym-quant-loop ((src f32-vec) (i i64) (n i64) (inv-s f64) (zp-f f64) (out !u8-vec)) -> u8-vec
+    (if (fx= i n)
+      out
+      (let ((q (round-u8 (f64-fma (f32-vec-ref src i) inv-s zp-f))))
+        (asym-quant-loop src (fx+ i 1) n inv-s zp-f (u8-vec-set out i q)))))
+
+  ;; Per-tensor asymmetric affine quantization over [0, 255] with exact zero-point inclusion (TFLite/ONNX rule).
+  ;; Scale defaults to 1.0 for empty or all-zero tensors so scale is always strictly positive and finite.
+  (def quant-i8-asym ((src f32-vec)) -> QuantI8Asym
+    (let* ((n (f32-vec-len src))
+           (_ (check-finite-loop src 0 n))
+           (mm (minmax-loop src 0 n 0.0 0.0))
+           (rmin (car mm))
+           (rmax (cdr mm))
+           (span (f64- rmax rmin))
+           (scale (if (f64= span 0.0) 1.0 (f64/ span 255.0)))
+           (inv-s (f64/ 1.0 scale))
+           (zp (round-u8 (f64* (f64- 0.0 rmin) inv-s))))
+      (make-QuantI8Asym scale zp (asym-quant-loop src 0 n inv-s (f64 zp) (u8-vec-make n 0)))))
+
+  (def- asym-dequant-loop ((qs u8-vec) (scale f64) (zp i64) (i i64) (n i64) (out !f32-vec)) -> f32-vec
+    (if (fx= i n)
+      out
+      (asym-dequant-loop qs scale zp (fx+ i 1) n
+                         (f32-vec-set out i (f64* scale (f64 (fx- (u8-vec-ref qs i) zp)))))))
+
+  ;; Dequantizes a QuantI8Asym tensor back to f32-vec.
+  (def dequant-i8-asym ((q QuantI8Asym)) -> f32-vec
+    (let* ((qs (QuantI8Asym-qs q))
+           (n (u8-vec-len qs)))
+      (asym-dequant-loop qs (QuantI8Asym-scale q) (QuantI8Asym-zero-point q) 0 n (f32-vec-make n 0.0)))))

@@ -1,0 +1,97 @@
+;;; lib/wcag/autofix.aln -- Deterministic minimum-delta WCAG 2.1 foreground adjuster.
+;;; Zero-import pure-Alien leaf (--caps none --strict-types).
+;;; Uses 8-step binary search toward black and white to reach target contrast
+;;; (e.g. 300 AA-large, 450 AA-normal, 700 AAA-normal) with minimal sRGB Euclidean delta.
+
+(module wcag.autofix
+  (export wcag-suggest-fg
+          wcag-max-contrast-fg)
+
+  ;; Exact 256-entry WCAG 2.1 sRGB linearization LUT: round(lin(c/255) * 1000000) as 5 hex digits each.
+  (def- srgb-lut-hex () -> str
+    "00000001300025f0038f004be005ee0071d0084d0097c00aac00bdb00d1300e5d00fb901127012a90143e015e5017a10197001b5301d4b01f5702178023ae025f90285a02ad002d5c02ffe032b7035860386c03b6903e7c041a7044ea0484404bb604f41052e30569e05a7105e5e062630668106ab906f0a07375077f907c98081510862408b11090190953c09a7a09fd30a5470aad70b0820b6490bc2c0c22b0c8450ce7d0d4d00db400e1cd0e8770ef3e0f6220fd231044210b7e112d811a50121e6129991316b1395c1416b14998151e415a50162da16b831744b17d331863b18f62198a81a20f1ab961b53c1bf031c8eb1d2f21dd1b1e7641f1ce1fc5820704211d121cc0227cf2330023e53249c82555e2611626cf1278ed2850c2914d29db12aa372b6e02c3ac2d09b2ddad2eae22f83a305b5313543211732efd33d0734b3535986367fc3769638554394373a33e3b2693c1b93d12e3e0c83f0874006b41074420a2430f54416e4520d462d1473bb484ca496004a75b4b8dd4ca854dc534ee4750062512a45250c5379a54a5055d2d570305835b596ad5aa265bdc65d18e5e57d5f99460dd36223a636c864b7f6605d6756468a9269fea6b5696cb116e0e26f6db70cfd72348739bb750587671e77e0d795257ac667c3d17db667f32480b0b8231c83b57853bc86c4b8850489de88b6f58d02c8e98e9031b91cd2936b3950c096af79855899fe59ba9d9d5809f08ea0bc7a272ba42bba5e76a7a5da9670ab2aeacf18aebaeb086fb255db4276b5fbcb7d2eb9acdbb897bd68ebf4b2c1302c317fc5028c6effc8e02cad32ccc8fcec19d0bd1d2bb5d4bc7d6c06d8c73dad0ddcdd5deecbe0feee313fe52bee746be9645eb84eeda85efcebf1f7ef4240")
+
+  (def- hex-digit ((b i64)) -> i64
+    (if (fx<= b 57) (fx- b 48) (fx- b 87)))
+
+  (def- srgb-chan-u ((c i64)) -> i64
+    (let* ((lut (srgb-lut-hex))
+           (off (fx* c 5))
+           (d0 (hex-digit (byte lut off)))
+           (d1 (hex-digit (byte lut (fx+ off 1))))
+           (d2 (hex-digit (byte lut (fx+ off 2))))
+           (d3 (hex-digit (byte lut (fx+ off 3))))
+           (d4 (hex-digit (byte lut (fx+ off 4)))))
+      (fx+ (fxshl d0 16)
+           (fx+ (fxshl d1 12)
+                (fx+ (fxshl d2 8)
+                     (fx+ (fxshl d3 4) d4))))))
+
+  (def- lum-u ((rgb24 i64)) -> i64
+    (let ((lr (srgb-chan-u (fxand (fxshr rgb24 16) 255)))
+          (lg (srgb-chan-u (fxand (fxshr rgb24 8) 255)))
+          (lb (srgb-chan-u (fxand rgb24 255))))
+      (fx/ (fx+ (fx+ (fx* 2126 lr) (fx* 7152 lg)) (fx+ (fx* 722 lb) 5000)) 10000)))
+
+  (def- ratio-x100 ((l1 i64) (l2 i64)) -> i64
+    (let* ((diff (fx- l1 l2))
+           (adj (fxand diff (fxshr diff 60)))
+           (hi (fx- l1 adj))
+           (lo (fx+ l2 adj)))
+      (fx/ (fx* (fx+ hi 50000) 100) (fx+ lo 50000))))
+
+  ;; Interpolates rgb24 toward black (dir=0) or white (dir=1) by step k in [0..255].
+  (def- step-rgb ((r i64) (g i64) (b i64) (k i64) (lighten bool)) -> i64
+    (let* ((inv (fx- 255 k))
+           (nr (if lighten (fx/ (fx+ (fx+ (fx* r inv) (fx* 255 k)) 127) 255) (fx/ (fx+ (fx* r inv) 127) 255)))
+           (ng (if lighten (fx/ (fx+ (fx+ (fx* g inv) (fx* 255 k)) 127) 255) (fx/ (fx+ (fx* g inv) 127) 255)))
+           (nb (if lighten (fx/ (fx+ (fx+ (fx* b inv) (fx* 255 k)) 127) 255) (fx/ (fx+ (fx* b inv) 127) 255))))
+      (fx+ (fxshl nr 16) (fx+ (fxshl ng 8) nb))))
+
+  ;; Binary search for minimum k in [lo..hi] reaching target-x100 against bg-lum, or -1 if unreachable.
+  (def- bsearch-k ((r i64) (g i64) (b i64) (bg-lum i64) (target i64)
+                   (lighten bool) (lo i64) (hi i64) (best i64)) -> i64
+    (if (fx> lo hi)
+      best
+      (let* ((mid (fxshr (fx+ lo hi) 1))
+             (cand (step-rgb r g b mid lighten))
+             (cr (ratio-x100 (lum-u cand) bg-lum)))
+        (if (fx>= cr target)
+          (bsearch-k r g b bg-lum target lighten lo (fx- mid 1) cand)
+          (bsearch-k r g b bg-lum target lighten (fx+ mid 1) hi best)))))
+
+  (def- rgb-dist2 ((c1 i64) (c2 i64)) -> i64
+    (let ((dr (fx- (fxand (fxshr c1 16) 255) (fxand (fxshr c2 16) 255)))
+          (dg (fx- (fxand (fxshr c1 8) 255) (fxand (fxshr c2 8) 255)))
+          (db (fx- (fxand c1 255) (fxand c2 255))))
+      (fx+ (fx+ (fx* dr dr) (fx* dg dg)) (fx* db db))))
+
+  ;; Returns #000000 or #ffffff — whichever gives higher WCAG 2.1 contrast against bg-rgb24, or -1 if invalid.
+  (def wcag-max-contrast-fg ((bg-rgb24 i64)) -> i64
+    (if (or (fx< bg-rgb24 0) (fx> bg-rgb24 16777215))
+      -1
+      (let ((bl (lum-u bg-rgb24)))
+        (if (fx>= (ratio-x100 0 bl) (ratio-x100 1000000 bl)) 0 16777215))))
+
+  ;; Adjusts fg-rgb24 deterministically toward black or white (minimum sRGB Euclidean delta)
+  ;; until WCAG 2.1 contrast against bg-rgb24 reaches target-x100 (in [100..2100]).
+  ;; Returns fg-rgb24 unchanged if already compliant, or -1 if invalid or mathematically unreachable.
+  (def wcag-suggest-fg ((fg-rgb24 i64) (bg-rgb24 i64) (target-x100 i64)) -> i64
+    (if (or (fx< fg-rgb24 0) (fx> fg-rgb24 16777215)
+            (fx< bg-rgb24 0) (fx> bg-rgb24 16777215)
+            (fx< target-x100 100) (fx> target-x100 2100))
+      -1
+      (let* ((bg-lum (lum-u bg-rgb24))
+             (cur (ratio-x100 (lum-u fg-rgb24) bg-lum)))
+        (if (fx>= cur target-x100)
+          fg-rgb24
+          (let* ((r (fxand (fxshr fg-rgb24 16) 255))
+                 (g (fxand (fxshr fg-rgb24 8) 255))
+                 (b (fxand fg-rgb24 255))
+                 (dark-c (bsearch-k r g b bg-lum target-x100 nil 1 255 -1))
+                 (light-c (bsearch-k r g b bg-lum target-x100 t 1 255 -1)))
+            (cond
+              ((fx= dark-c -1) light-c)
+              ((fx= light-c -1) dark-c)
+              ((fx<= (rgb-dist2 fg-rgb24 dark-c) (rgb-dist2 fg-rgb24 light-c)) dark-c)
+              (t light-c))))))))

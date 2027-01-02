@@ -1,0 +1,73 @@
+;;; lib/fbank/windows.aln -- Standard DSP window generators (Hann, Hamming, Blackman) with periodic/symmetric modes.
+;;; Pure standalone zero-import leaf (--caps none --strict-types).
+;;; Matches scipy.signal.windows / librosa periodic (fftbins=True) and symmetric (fftbins=False) conventions.
+
+(module fbank.windows
+  (export hann-window hamming-window blackman-window apply-window)
+
+  ;; Branch-free f64 cos(2*pi*u) for u in [0, 1] using exact half-angle symmetry:
+  ;;   x = pi * (u - 0.5) in [-pi/2, pi/2], ch = cos(x), cos(2*pi*u) = 1 - 2*ch^2.
+  ;; Degree-16 even Taylor polynomial on [0, pi/2] has max error < 1e-14 (bit-exact in binary32).
+  (def- cos-unit-turn ((u f64)) -> f64
+    (let* ((x (f64* 3.141592653589793 (f64- u 0.5)))
+           (x2 (f64* x x))
+           (ch (f64-fma x2
+                 (f64-fma x2
+                   (f64-fma x2
+                     (f64-fma x2
+                       (f64-fma x2
+                         (f64-fma x2
+                           (f64-fma x2
+                             (f64-fma x2 4.779477332387385e-14 -1.1470745597729725e-11)
+                             2.08767569878681e-9)
+                           -2.7557319223985893e-7)
+                         2.48015873015873e-5)
+                       -1.388888888888889e-3)
+                     4.1666666666666664e-2)
+                   -0.5)
+                 1.0)))
+      (f64- 1.0 (f64* 2.0 (f64* ch ch)))))
+
+  (def- fill-cos-win ((out !f32-vec) (i i64) (n i64) (inv-denom f64)
+                      (a0 f64) (a1 f64) (a2 f64)) -> f32-vec
+    (if (fx= i n)
+      out
+      (let* ((c (cos-unit-turn (f64* (f64 i) inv-denom)))
+             (c2 (f64- (f64* 2.0 (f64* c c)) 1.0))
+             (w (f64+ (f64- a0 (f64* a1 c)) (f64* a2 c2))))
+        (fill-cos-win (f32-vec-set out i w) (fx+ i 1) n inv-denom a0 a1 a2))))
+
+  (def- build-cos-window ((n i64) (periodic bool) (a0 f64) (a1 f64) (a2 f64)) -> f32-vec
+    (cond
+      ((fx< n 0) (error "fbank.windows: window length must be >= 0" n))
+      ((fx= n 0) (f32-vec-make 0 0.0))
+      ((fx= n 1) (f32-vec-make 1 1.0))
+      (t
+       (let ((denom (f64 (if periodic n (fx- n 1)))))
+         (fill-cos-win (f32-vec-make n 0.0) 0 n (f64/ 1.0 denom) a0 a1 a2)))))
+
+  ;; Generates an n-point Hann window: 0.5 - 0.5*cos(2*pi*i/denom).
+  ;; periodic=true (DFT-even, librosa default) uses denom=n; periodic=false (symmetric) uses denom=n-1.
+  (def hann-window ((n i64) (periodic bool)) -> f32-vec
+    (build-cos-window n periodic 0.5 0.5 0.0))
+
+  ;; Generates an n-point Hamming window: 0.54 - 0.46*cos(2*pi*i/denom).
+  (def hamming-window ((n i64) (periodic bool)) -> f32-vec
+    (build-cos-window n periodic 0.54 0.46 0.0))
+
+  ;; Generates an n-point Blackman window: 0.42 - 0.5*cos(2*pi*i/denom) + 0.08*cos(4*pi*i/denom).
+  (def blackman-window ((n i64) (periodic bool)) -> f32-vec
+    (build-cos-window n periodic 0.42 0.5 0.08))
+
+  (def- mul-loop ((samples f32-vec) (win f32-vec) (i i64) (n i64) (out !f32-vec)) -> f32-vec
+    (if (fx= i n)
+      out
+      (mul-loop samples win (fx+ i 1) n
+                (f32-vec-set out i (f64* (f32-vec-ref samples i) (f32-vec-ref win i))))))
+
+  ;; Multiplies `samples` elementwise by `win`; fails closed if lengths differ.
+  (def apply-window ((samples f32-vec) (win f32-vec)) -> f32-vec
+    (let ((n (f32-vec-len samples)))
+      (if (not (fx= n (f32-vec-len win)))
+        (error "fbank.windows: sample and window lengths differ" n (f32-vec-len win))
+        (mul-loop samples win 0 n (f32-vec-make n 0.0))))))

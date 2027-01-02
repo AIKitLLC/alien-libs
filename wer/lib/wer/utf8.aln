@@ -1,0 +1,133 @@
+;;; lib/wer/utf8.aln -- Pure zero-import RFC 3629 UTF-8 validation, codepoint decoding, and word/char tokenization.
+;;; Standalone leaf (--caps none --strict-types, zero imports).
+
+(module wer.utf8
+  (export utf8-valid-p tokenize-words tokenize-utf8-chars-raw tokenize-utf8-cps-raw)
+
+  (def- utf8-cont-p ((b i64)) -> bool
+    (fx= (fxand b 192) 128))
+
+  ;; Validates RFC 3629 UTF-8 and returns exact scalar count, or -1 if invalid.
+  (def- utf8-valid-count ((s str) (i i64) (n i64) (cnt i64)) -> i64
+    (if (fx>= i n)
+      cnt
+      (let ((b0 (byte s i)))
+        (cond
+          ((fx< b0 128) (utf8-valid-count s (fx+ i 1) n (fx+ cnt 1)))
+          ((and (fx>= b0 194) (fx<= b0 223))
+           (if (and (fx<= (fx+ i 2) n) (utf8-cont-p (byte s (fx+ i 1))))
+             (utf8-valid-count s (fx+ i 2) n (fx+ cnt 1))
+             -1))
+          ((and (fx>= b0 224) (fx<= b0 239))
+           (if (fx> (fx+ i 3) n)
+             -1
+             (let* ((b1 (byte s (fx+ i 1)))
+                    (b2 (byte s (fx+ i 2)))
+                    (lo (if (fx= b0 224) 160 128))
+                    (hi (if (fx= b0 237) 159 191)))
+               (if (and (fx>= b1 lo) (fx<= b1 hi) (utf8-cont-p b2))
+                 (utf8-valid-count s (fx+ i 3) n (fx+ cnt 1))
+                 -1))))
+          ((and (fx>= b0 240) (fx<= b0 244))
+           (if (fx> (fx+ i 4) n)
+             -1
+             (let* ((b1 (byte s (fx+ i 1)))
+                    (b2 (byte s (fx+ i 2)))
+                    (b3 (byte s (fx+ i 3)))
+                    (lo (if (fx= b0 240) 144 128))
+                    (hi (if (fx= b0 244) 143 191)))
+               (if (and (fx>= b1 lo) (fx<= b1 hi) (utf8-cont-p b2) (utf8-cont-p b3))
+                 (utf8-valid-count s (fx+ i 4) n (fx+ cnt 1))
+                 -1))))
+          (t -1)))))
+
+  ;; Returns t iff s is strictly valid RFC 3629 UTF-8.
+  (def utf8-valid-p ((s str)) -> bool
+    (fx>= (utf8-valid-count s 0 (len s) 0) 0))
+
+  (def- (fill-vec-loop a) ((xs (list a)) (dst (!vec a)) (i i64)) -> (vec a)
+    (if (null xs) dst (fill-vec-loop (cdr xs) (put dst i (car xs)) (fx+ i 1))))
+
+  (def- (list-to-vec a) ((xs (list a))) -> (vec a)
+    (if (null xs) #() (fill-vec-loop xs (vec-make (len xs) (car xs)) 0)))
+
+  (def- ws-byte-p ((c i64)) -> bool
+    (or (fx= c 32) (fx= c 9) (fx= c 10) (fx= c 13)))
+
+  (def- rev-strs ((xs (list str)) (acc (list str))) -> (list str)
+    (if (null xs) acc (rev-strs (cdr xs) (cons (car xs) acc))))
+
+  (def- skip-ws ((s str) (i i64) (n i64)) -> i64
+    (requires (and (>= i 0) (<= n (len s))))
+    (decreases (- n i))
+    (if (and (fx< i n) (ws-byte-p (byte s i)))
+      (skip-ws s (fx+ i 1) n)
+      i))
+
+  (def- scan-word ((s str) (i i64) (n i64)) -> i64
+    (requires (and (>= i 0) (<= n (len s))))
+    (decreases (- n i))
+    (if (and (fx< i n) (not (ws-byte-p (byte s i))))
+      (scan-word s (fx+ i 1) n)
+      i))
+
+  (def- tok-words-loop ((s str) (i i64) (n i64) (acc (list str))) -> (vec str)
+    (let ((st (skip-ws s i n)))
+      (if (fx>= st n)
+        (list-to-vec (rev-strs acc nil))
+        (let ((ed (scan-word s st n)))
+          (tok-words-loop s ed n (cons (sub s st ed) acc))))))
+
+  ;; Splits text into non-empty tokens separated by ASCII whitespace.
+  (def tokenize-words ((s str)) -> (vec str)
+    (tok-words-loop s 0 (len s) nil))
+
+  (def- fill-chars-loop ((s str) (i i64) (n i64) (k i64) (dst (!vec str))) -> (vec str)
+    (if (fx>= i n)
+      dst
+      (let* ((b0 (byte s i))
+             (w (cond
+                  ((fx< b0 194) 1)
+                  ((fx< b0 224) 2)
+                  ((fx< b0 240) 3)
+                  (t 4))))
+        (fill-chars-loop s (fx+ i w) n (fx+ k 1) (put dst k (sub s i (fx+ i w)))))))
+
+  ;; Returns (t . chars) on valid RFC 3629 UTF-8, or (nil . #()) on invalid UTF-8.
+  (def tokenize-utf8-chars-raw ((s str)) -> (pair bool (vec str))
+    (let* ((n (len s))
+           (cnt (utf8-valid-count s 0 n 0)))
+      (if (fx< cnt 0)
+        (cons nil #())
+        (cons t (fill-chars-loop s 0 n 0 (vec-make cnt ""))))))
+
+  ;; Zero-alloc unboxed UTF-8 scalar packer (bijective on valid RFC 3629 UTF-8) into !i64-vec.
+  (def- fill-cps-loop ((s str) (i i64) (n i64) (k i64) (dst !i64-vec)) -> i64-vec
+    (if (fx>= i n)
+      dst
+      (let ((b0 (byte s i)))
+        (cond
+          ((fx< b0 194)
+           (fill-cps-loop s (fx+ i 1) n (fx+ k 1) (i64-vec-set dst k b0)))
+          ((fx< b0 224)
+           (let ((cp (fxor (fxshl b0 8) (byte s (fx+ i 1)))))
+             (fill-cps-loop s (fx+ i 2) n (fx+ k 1) (i64-vec-set dst k cp))))
+          ((fx< b0 240)
+           (let ((cp (fxor (fxshl b0 16)
+                           (fxor (fxshl (byte s (fx+ i 1)) 8)
+                                 (byte s (fx+ i 2))))))
+             (fill-cps-loop s (fx+ i 3) n (fx+ k 1) (i64-vec-set dst k cp))))
+          (t
+           (let ((cp (fxor (fxshl b0 24)
+                           (fxor (fxshl (byte s (fx+ i 1)) 16)
+                                 (fxor (fxshl (byte s (fx+ i 2)) 8)
+                                       (byte s (fx+ i 3)))))))
+             (fill-cps-loop s (fx+ i 4) n (fx+ k 1) (i64-vec-set dst k cp))))))))
+
+  ;; Returns (t . codepoints) on valid RFC 3629 UTF-8, or (nil . empty) on invalid UTF-8.
+  (def tokenize-utf8-cps-raw ((s str)) -> (pair bool i64-vec)
+    (let* ((n (len s))
+           (cnt (utf8-valid-count s 0 n 0)))
+      (if (fx< cnt 0)
+        (cons nil (i64-vec-make 0 0))
+        (cons t (fill-cps-loop s 0 n 0 (i64-vec-make cnt 0)))))))

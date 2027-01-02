@@ -1,0 +1,111 @@
+;;; lib/wcag/alpha.aln -- W3C sRGB Porter-Duff source-over alpha compositing & RGBA hex parser.
+;;; Zero-import pure-Alien leaf (--caps none --strict-types).
+;;; Exact integer channel compositing over an opaque background:
+;;;   c_out = floor((fg_c * alpha + bg_c * (255 - alpha) + 127) / 255)
+
+(module wcag.alpha
+  (export parse-hex-rgba
+          rgba32-rgb24
+          rgba32-alpha
+          wcag-alpha-f64->u8
+          wcag-composite-rgba
+          wcag-composite-rgba32)
+
+  (def- hex-nibble ((b i64)) -> i64
+    (cond
+      ((and (fx>= b 48) (fx<= b 57)) (fx- b 48))
+      ((and (fx>= b 65) (fx<= b 70)) (fx- b 55))
+      ((and (fx>= b 97) (fx<= b 102)) (fx- b 87))
+      (t -1)))
+
+  (def- byte-pair ((h0 i64) (h1 i64)) -> i64
+    (fx+ (fxshl h0 4) h1))
+
+  (def- pack-rgba32 ((r i64) (g i64) (b i64) (a i64)) -> i64
+    (fx+ (fxshl r 24) (fx+ (fxshl g 16) (fx+ (fxshl b 8) a))))
+
+  ;; Strictly parses #RRGGBBAA, RRGGBBAA, #RGBA, RGBA, #RRGGBB, RRGGBB, #RGB, or RGB
+  ;; into packed rgba32 (r<<24 | g<<16 | b<<8 | a) in [0..4294967295], or -1 on invalid input.
+  (def parse-hex-rgba ((s str)) -> i64
+    (let* ((n (len s))
+           (start (if (and (fx> n 0) (fx= (byte s 0) 35)) 1 0))
+           (dlen (fx- n start)))
+      (cond
+        ((fx= dlen 8)
+         (let ((h0 (hex-nibble (byte s start)))
+               (h1 (hex-nibble (byte s (fx+ start 1))))
+               (h2 (hex-nibble (byte s (fx+ start 2))))
+               (h3 (hex-nibble (byte s (fx+ start 3))))
+               (h4 (hex-nibble (byte s (fx+ start 4))))
+               (h5 (hex-nibble (byte s (fx+ start 5))))
+               (h6 (hex-nibble (byte s (fx+ start 6))))
+               (h7 (hex-nibble (byte s (fx+ start 7)))))
+           (if (or (fx< h0 0) (fx< h1 0) (fx< h2 0) (fx< h3 0)
+                   (fx< h4 0) (fx< h5 0) (fx< h6 0) (fx< h7 0))
+             -1
+             (pack-rgba32 (byte-pair h0 h1) (byte-pair h2 h3) (byte-pair h4 h5) (byte-pair h6 h7)))))
+        ((fx= dlen 6)
+         (let ((h0 (hex-nibble (byte s start)))
+               (h1 (hex-nibble (byte s (fx+ start 1))))
+               (h2 (hex-nibble (byte s (fx+ start 2))))
+               (h3 (hex-nibble (byte s (fx+ start 3))))
+               (h4 (hex-nibble (byte s (fx+ start 4))))
+               (h5 (hex-nibble (byte s (fx+ start 5)))))
+           (if (or (fx< h0 0) (fx< h1 0) (fx< h2 0) (fx< h3 0) (fx< h4 0) (fx< h5 0))
+             -1
+             (pack-rgba32 (byte-pair h0 h1) (byte-pair h2 h3) (byte-pair h4 h5) 255))))
+        ((fx= dlen 4)
+         (let ((h0 (hex-nibble (byte s start)))
+               (h1 (hex-nibble (byte s (fx+ start 1))))
+               (h2 (hex-nibble (byte s (fx+ start 2))))
+               (h3 (hex-nibble (byte s (fx+ start 3)))))
+           (if (or (fx< h0 0) (fx< h1 0) (fx< h2 0) (fx< h3 0))
+             -1
+             (pack-rgba32 (fx* h0 17) (fx* h1 17) (fx* h2 17) (fx* h3 17)))))
+        ((fx= dlen 3)
+         (let ((h0 (hex-nibble (byte s start)))
+               (h1 (hex-nibble (byte s (fx+ start 1))))
+               (h2 (hex-nibble (byte s (fx+ start 2)))))
+           (if (or (fx< h0 0) (fx< h1 0) (fx< h2 0))
+             -1
+             (pack-rgba32 (fx* h0 17) (fx* h1 17) (fx* h2 17) 255))))
+        (t -1))))
+
+  ;; Extracts rgb24 [0..16777215] from packed rgba32, or -1 if invalid.
+  (def rgba32-rgb24 ((rgba32 i64)) -> i64
+    (if (or (fx< rgba32 0) (fx> rgba32 4294967295))
+      -1
+      (fxshr rgba32 8)))
+
+  ;; Extracts alpha byte [0..255] from packed rgba32, or -1 if invalid.
+  (def rgba32-alpha ((rgba32 i64)) -> i64
+    (if (or (fx< rgba32 0) (fx> rgba32 4294967295))
+      -1
+      (fxand rgba32 255)))
+
+  ;; Converts finite alpha in [0.0, 1.0] to rounded integer [0..255], or -1 on NaN/Inf/out-of-range.
+  (def wcag-alpha-f64->u8 ((alpha f64)) -> i64
+    (cond
+      ((not (f64= (f64- alpha alpha) 0.0)) -1)
+      ((or (f64< alpha 0.0) (f64> alpha 1.0)) -1)
+      (t (f64->int (f64+ (f64* alpha 255.0) 0.5)))))
+
+  (def- blend-chan ((fg-c i64) (bg-c i64) (a i64) (inv-a i64)) -> i64
+    (fx/ (fx+ (fx+ (fx* fg-c a) (fx* bg-c inv-a)) 127) 255))
+
+  ;; Exact sRGB Porter-Duff source-over compositing of (fg-rgb24, alpha-u8) over opaque bg-rgb24.
+  ;; Returns composited rgb24 in [0..16777215], or -1 if any input is out of range.
+  (def wcag-composite-rgba ((fg-rgb24 i64) (alpha-u8 i64) (bg-rgb24 i64)) -> i64
+    (if (or (fx< fg-rgb24 0) (fx> fg-rgb24 16777215)
+            (fx< bg-rgb24 0) (fx> bg-rgb24 16777215)
+            (fx< alpha-u8 0) (fx> alpha-u8 255))
+      -1
+      (let* ((inv-a (fx- 255 alpha-u8))
+             (r (blend-chan (fxand (fxshr fg-rgb24 16) 255) (fxand (fxshr bg-rgb24 16) 255) alpha-u8 inv-a))
+             (g (blend-chan (fxand (fxshr fg-rgb24 8) 255) (fxand (fxshr bg-rgb24 8) 255) alpha-u8 inv-a))
+             (b (blend-chan (fxand fg-rgb24 255) (fxand bg-rgb24 255) alpha-u8 inv-a)))
+        (fx+ (fxshl r 16) (fx+ (fxshl g 8) b)))))
+
+  ;; Composites packed fg-rgba32 over opaque bg-rgb24, returning rgb24 or -1 if invalid.
+  (def wcag-composite-rgba32 ((fg-rgba32 i64) (bg-rgb24 i64)) -> i64
+    (wcag-composite-rgba (fxshr fg-rgba32 8) (fxand fg-rgba32 255) bg-rgb24)))

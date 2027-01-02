@@ -1,0 +1,237 @@
+;;; lib/pitcore/schemata.aln -- Exact byte-span mutant patcher, kill-first ordering, and multi-wave Full-Call Mutant Schemata emitter.
+;;; Strictly --caps none --strict-types (zero stdlib or external package imports).
+
+(module pitcore.schemata
+  (import pitcore.types :as ty)
+  (export
+    pit-apply-mutant pit-order-mutants-kill-first pit-emit-schemata-wave-ex pit-emit-schemata-wave
+    pit-emit-schemata)
+
+  ;; ------------------------------------------------------------------
+  ;; Phase 6: Single-Mutant Patcher & Full-Call Multi-Wave Mutant Schemata
+  ;; ------------------------------------------------------------------
+  ;; Applies one MutantSite to `src` by splicing `[start, end)` -> `repl`.
+  ;; Returns "" if span is out of bounds or orig does not match source verbatim.
+  (def pit-apply-mutant ((src str) (site ty/MutantSite)) -> str
+    (let* ((n (len src))
+           (st (ty/mutantsite-start site))
+           (en (ty/mutantsite-end site)))
+      (cond
+        ((or (fx< st 0) (fx< en st) (fx> en n)) "")
+        ((not (ty/eq-slice-lit? src st en (ty/mutantsite-orig site))) "")
+        (t (cat (sub src 0 st) (ty/mutantsite-repl site) (sub src en n))))))
+
+  (def- collect-same-expr-sites ((sites (pvec ty/MutantSite)) (j i64) (n i64)
+                                 (est i64) (een i64) (acc (pvec ty/MutantSite)))
+    -> (pair i64 (pvec ty/MutantSite))
+    (if (fx= j n)
+      (cons j acc)
+      (let ((ms (pvec-ref sites j)))
+        (if (and (ty/mutantsite-schemata-safe ms)
+                 (fx= (ty/mutantsite-expr-start ms) est)
+                 (fx= (ty/mutantsite-expr-end ms) een))
+          (collect-same-expr-sites sites (fx+ j 1) n est een (pvec-push acc ms))
+          (cons j acc)))))
+
+  (def- append-sites-loop ((dst (pvec ty/MutantSite)) (src (pvec ty/MutantSite))
+                           (i i64) (n i64)) -> (pvec ty/MutantSite)
+    (if (fx= i n)
+      dst
+      (append-sites-loop (pvec-push dst (pvec-ref src i)) src (fx+ i 1) n)))
+
+  (def- kill-first-tier ((k i64)) -> i64
+    (cond
+      ((fx= k (ty/PIT-KIND-COND-NEG)) 1)
+      ((fx= k (ty/PIT-KIND-BOUNDARY)) 2)
+      ((fx= k (ty/PIT-KIND-EQ-NEG)) 3)
+      ((fx= k (ty/PIT-KIND-BRANCH)) 4)
+      ((fx= k (ty/PIT-KIND-COND-DROP)) 5)
+      ((fx= k (ty/PIT-KIND-ARITH)) 6)
+      ((fx= k (ty/PIT-KIND-BITWISE)) 7)
+      ((fx= k (ty/PIT-KIND-BOOL-CONST)) 8)
+      ((fx= k (ty/PIT-KIND-CONST-NUM)) 9)
+      ((fx= k (ty/PIT-KIND-INCR-DECR)) 10)
+      ((fx= k (ty/PIT-KIND-ARG-SWAP)) 11)
+      ((fx= k (ty/PIT-KIND-FLOAT-CONST)) 12)
+      ((fx= k (ty/PIT-KIND-STR-CONST)) 13)
+      ((fx= k (ty/PIT-KIND-NEGATE-ARITH)) 14)
+      ((fx= k (ty/PIT-KIND-RETURN-VAL)) 15)
+      (t 99)))
+
+  ;; mode: 0 = by id asc (for BST schemata), 1 = kill-first tier asc then line asc then id asc.
+  (def- site-before-mode? ((a ty/MutantSite) (b ty/MutantSite) (mode i64)) -> bool
+    (if (fx= mode 0)
+      (fx<= (ty/mutantsite-id a) (ty/mutantsite-id b))
+      (let ((ta (kill-first-tier (ty/mutantsite-kind a)))
+            (tb (kill-first-tier (ty/mutantsite-kind b))))
+        (cond
+          ((fx< ta tb) t)
+          ((fx> ta tb) nil)
+          ((fx< (ty/mutantsite-line a) (ty/mutantsite-line b)) t)
+          ((fx> (ty/mutantsite-line a) (ty/mutantsite-line b)) nil)
+          (t (fx<= (ty/mutantsite-id a) (ty/mutantsite-id b)))))))
+
+  (def- merge-sites-loop ((a (pvec ty/MutantSite)) (b (pvec ty/MutantSite))
+                          (ia i64) (ib i64) (na i64) (nb i64) (mode i64)
+                          (acc (pvec ty/MutantSite))) -> (pvec ty/MutantSite)
+    (cond
+      ((fx= ia na)
+       (if (fx= ib nb)
+         acc
+         (merge-sites-loop a b ia (fx+ ib 1) na nb mode (pvec-push acc (pvec-ref b ib)))))
+      ((fx= ib nb)
+       (merge-sites-loop a b (fx+ ia 1) ib na nb mode (pvec-push acc (pvec-ref a ia))))
+      ((site-before-mode? (pvec-ref a ia) (pvec-ref b ib) mode)
+       (merge-sites-loop a b (fx+ ia 1) ib na nb mode (pvec-push acc (pvec-ref a ia))))
+      (t
+       (merge-sites-loop a b ia (fx+ ib 1) na nb mode (pvec-push acc (pvec-ref b ib))))))
+
+  (def- msort-sites ((xs (pvec ty/MutantSite)) (lo i64) (hi i64) (mode i64)) -> (pvec ty/MutantSite)
+    (let ((seg (fx- hi lo)))
+      (cond
+        ((fx= seg 0) (pvec-empty))
+        ((fx= seg 1) (pvec-push (pvec-empty) (pvec-ref xs lo)))
+        (t
+         (let* ((mid (fx+ lo (fxshr seg 1)))
+                (l (msort-sites xs lo mid mode))
+                (r (msort-sites xs mid hi mode)))
+           (merge-sites-loop l r 0 0 (pvec-len l) (pvec-len r) mode (pvec-empty)))))))
+
+  ;; Orders high-kill-rate, low-cost mutator families first while keeping line/id order deterministic.
+  (def pit-order-mutants-kill-first ((sites (pvec ty/MutantSite))) -> (pvec ty/MutantSite)
+    (msort-sites sites 0 (pvec-len sites) 1))
+
+  (def- ids-strictly-inc? ((grp (pvec ty/MutantSite)) (i i64) (n i64)) -> bool
+    (cond
+      ((fx>= (fx+ i 1) n) t)
+      ((fx< (ty/mutantsite-id (pvec-ref grp i)) (ty/mutantsite-id (pvec-ref grp (fx+ i 1))))
+       (ids-strictly-inc? grp (fx+ i 1) n))
+      (t nil)))
+
+  (def- push-cond-clauses! ((sb !strbuf) (grp (pvec ty/MutantSite)) (i i64) (hi-excl i64)
+                            (id-expr str)) -> !strbuf
+    (if (fx= i hi-excl)
+      sb
+      (let* ((ms (pvec-ref grp i))
+             (id-s (number-to-string (ty/mutantsite-id ms)))
+             (er (ty/mutantsite-expr-repl ms))
+             ((sb1 !strbuf) (strbuf-push-str! sb "((fx= "))
+             ((sb2 !strbuf) (strbuf-push-str! sb1 id-expr))
+             ((sb3 !strbuf) (strbuf-push-byte! sb2 32))
+             ((sb4 !strbuf) (strbuf-push-str! sb3 id-s))
+             ((sb5 !strbuf) (strbuf-push-str! sb4 ") "))
+             ((sb6 !strbuf) (strbuf-push-str! sb5 er))
+             ((sb7 !strbuf) (strbuf-push-str! sb6 ") ")))
+        (push-cond-clauses! sb7 grp (fx+ i 1) hi-excl id-expr))))
+
+  ;; Balanced O(log K) binary-search dispatch tree streamed directly into `!strbuf` (zero `cat` allocs).
+  ;; Always called with `span >= 3`; recursive splits always preserve `span >= 1`.
+  (def- push-bst-dispatch! ((sb !strbuf) (grp (pvec ty/MutantSite)) (lo i64) (hi i64)
+                            (id-expr str) (src str) (est i64) (een i64)) -> !strbuf
+    (let ((span (fx- hi lo)))
+      (if (fx<= span 2)
+        (let* (((sb1 !strbuf) (strbuf-push-str! sb "(cond "))
+               ((sb2 !strbuf) (push-cond-clauses! sb1 grp lo (fx+ hi 1) id-expr))
+               ((sb3 !strbuf) (strbuf-push-str! sb2 "(t "))
+               ((sb4 !strbuf) (strbuf-push-slice! sb3 src est een)))
+          (strbuf-push-str! sb4 "))"))
+        (let* ((mid (fx+ lo (fxshr span 1)))
+               (mid-s (number-to-string (ty/mutantsite-id (pvec-ref grp mid))))
+               ((sb1 !strbuf) (strbuf-push-str! sb "(if (fx<= "))
+               ((sb2 !strbuf) (strbuf-push-str! sb1 id-expr))
+               ((sb3 !strbuf) (strbuf-push-byte! sb2 32))
+               ((sb4 !strbuf) (strbuf-push-str! sb3 mid-s))
+               ((sb5 !strbuf) (strbuf-push-str! sb4 ") "))
+               ((sb6 !strbuf) (push-bst-dispatch! sb5 grp lo mid id-expr src est een))
+               ((sb7 !strbuf) (strbuf-push-byte! sb6 32))
+               ((sb8 !strbuf) (push-bst-dispatch! sb7 grp (fx+ mid 1) hi id-expr src est een)))
+          (strbuf-push-byte! sb8 41)))))
+
+  (def- push-span-dispatch! ((sb !strbuf) (grp (pvec ty/MutantSite)) (cnt i64)
+                             (id-expr str) (src str) (est i64) (een i64)) -> !strbuf
+    (cond
+      ((fx= cnt 1)
+       (let* ((ms (pvec-ref grp 0))
+              (id-s (number-to-string (ty/mutantsite-id ms)))
+              (er (ty/mutantsite-expr-repl ms))
+              ((sb1 !strbuf) (strbuf-push-str! sb "(if (fx= "))
+              ((sb2 !strbuf) (strbuf-push-str! sb1 id-expr))
+              ((sb3 !strbuf) (strbuf-push-byte! sb2 32))
+              ((sb4 !strbuf) (strbuf-push-str! sb3 id-s))
+              ((sb5 !strbuf) (strbuf-push-str! sb4 ") "))
+              ((sb6 !strbuf) (strbuf-push-str! sb5 er))
+              ((sb7 !strbuf) (strbuf-push-byte! sb6 32))
+              ((sb8 !strbuf) (strbuf-push-slice! sb7 src est een)))
+         (strbuf-push-byte! sb8 41)))
+      ((fx<= cnt 3)
+       (let* (((sb1 !strbuf) (strbuf-push-str! sb "(cond "))
+              ((sb2 !strbuf) (push-cond-clauses! sb1 grp 0 cnt id-expr))
+              ((sb3 !strbuf) (strbuf-push-str! sb2 "(t "))
+              ((sb4 !strbuf) (strbuf-push-slice! sb3 src est een)))
+         (strbuf-push-str! sb4 "))")))
+      (t
+       (let ((sorted (msort-sites grp 0 cnt 0)))
+         (if (ids-strictly-inc? sorted 0 cnt)
+           (push-bst-dispatch! sb sorted 0 (fx- cnt 1) id-expr src est een)
+           (let* (((sb1 !strbuf) (strbuf-push-str! sb "(cond "))
+                  ((sb2 !strbuf) (push-cond-clauses! sb1 sorted 0 cnt id-expr))
+                  ((sb3 !strbuf) (strbuf-push-str! sb2 "(t "))
+                  ((sb4 !strbuf) (strbuf-push-slice! sb3 src est een)))
+             (strbuf-push-str! sb4 "))")))))))
+
+  (def- emit-schemata-wave-ex-loop ((src str) (slen i64) (sites (pvec ty/MutantSite)) (id-expr str)
+                                    (i i64) (n i64) (cursor i64)
+                                    (emitted (pvec ty/MutantSite)) (deferred (pvec ty/MutantSite))
+                                    (unschematable (pvec ty/MutantSite)) (sb !strbuf))
+    -> (tuple str (pvec ty/MutantSite) (pvec ty/MutantSite) (pvec ty/MutantSite))
+    (if (fx= i n)
+      (let (((sb-end !strbuf) (strbuf-push-slice! sb src cursor slen)))
+        (vec (strbuf-to-str sb-end) emitted deferred unschematable))
+      (let* ((ms (pvec-ref sites i))
+             (est (ty/mutantsite-expr-start ms))
+             (een (ty/mutantsite-expr-end ms))
+             (span-valid (and (ty/mutantsite-schemata-safe ms)
+                              (fx>= est 0) (fx<= een slen) (fx< est een))))
+        (cond
+          ((not span-valid)
+           ;; Non-schemata-safe or OOB site: never put in `deferred` (prevents infinite wave loops!)
+           (emit-schemata-wave-ex-loop src slen sites id-expr (fx+ i 1) n cursor
+                                       emitted deferred (pvec-push unschematable ms) sb))
+          ((fx>= est cursor)
+           (let* ((pr (collect-same-expr-sites sites i n est een (pvec-empty)))
+                  (next-i (car pr))
+                  (grp (cdr pr))
+                  (cnt (pvec-len grp))
+                  (em2 (append-sites-loop emitted grp 0 cnt))
+                  ((sb1 !strbuf) (strbuf-push-slice! sb src cursor est))
+                  ((sb2 !strbuf) (push-span-dispatch! sb1 grp cnt id-expr src est een)))
+             (emit-schemata-wave-ex-loop src slen sites id-expr next-i n een em2 deferred unschematable sb2)))
+          (t
+           ;; Overlapping schemata-safe site: defer to next wave (guaranteed strict progress!)
+           (emit-schemata-wave-ex-loop src slen sites id-expr (fx+ i 1) n cursor
+                                       emitted (pvec-push deferred ms) unschematable sb))))))
+
+  ;; Emits one conflict-free wave of Full-Call Mutant Schemata, separating `unschematable`
+  ;; sites so callers can run them via single-mutant patch without infinite deferral.
+  ;; Returns `(vec schemata-src emitted-sites deferred-sites unschematable-sites)`.
+  (def pit-emit-schemata-wave-ex ((src str) (sites (pvec ty/MutantSite)) (id-expr str))
+    -> (tuple str (pvec ty/MutantSite) (pvec ty/MutantSite) (pvec ty/MutantSite))
+    (let* ((slen (len src))
+           (sn (pvec-len sites))
+           ((sb !strbuf) (strbuf-new slen)))
+      (emit-schemata-wave-ex-loop src slen sites id-expr 0 sn 0
+                                  (pvec-empty) (pvec-empty) (pvec-empty) sb)))
+
+  ;; Emits one conflict-free wave of Full-Call Mutant Schemata covering schemata-safe sites.
+  ;; Returns `(vec schemata-src emitted-sites deferred-sites)` where `deferred` only holds
+  ;; overlapping schemata-safe sites (strict wave progress guaranteed).
+  (def pit-emit-schemata-wave ((src str) (sites (pvec ty/MutantSite)) (id-expr str))
+    -> (tuple str (pvec ty/MutantSite) (pvec ty/MutantSite))
+    (let ((w (pit-emit-schemata-wave-ex src sites id-expr)))
+      (vec (at w 0) (at w 1) (at w 2))))
+
+  ;; Emits a 1-compile Mutant Schemata source string for all non-overlapping schemata-safe sites.
+  ;; Returns `(schemata-src . emitted-count)`.
+  (def pit-emit-schemata ((src str) (sites (pvec ty/MutantSite)) (id-expr str)) -> (pair str i64)
+    (let ((w (pit-emit-schemata-wave-ex src sites id-expr)))
+      (cons (at w 0) (pvec-len (at w 1))))))

@@ -1,7 +1,11 @@
 ;;; lib/bitwriter.aln -- Big-endian bit writer with Exp-Golomb codes over a caller-owned vector.
 ;;; Cells: 0 pending bits, 1 pending count, 2 next word, 3 word limit, 4 overflow, 5 byte length.
 (module bitwriter
-  (export S-OVER S-NBYTES bits-reset put-bits put-ue put-se bits-finish)
+  (import bitwriter.bitreader :as br)
+  (export S-OVER S-NBYTES bits-reset put-bits put-ue put-se bits-finish
+          bitreader-new bitreader-from-bytes
+          bits-remaining bits-read bits-read-ue bits-read-se bits-read-align
+          bitread-val bitread-reader bitreader-pos bitreader-len bitreader-overflow?)
 
   (def S-OVER () -> i64 4)
 
@@ -62,4 +66,42 @@
            (at (i32-vec-ref b 2))
            (size (fx+ (fx* 4 (fx- at first)) (fxshr nb 3)))
            ((c !i32-vec) (i32-vec-set b (S-NBYTES) size)))
-      (if (fx= nb 0) c (put-bits c (fx- 32 nb) 0)))))
+      (if (fx= nb 0) c (put-bits c (fx- 32 nb) 0))))
+
+  ;; ---- Symmetric BitReader Re-Exports (delegated to pure leaf bitwriter.bitreader) ----
+
+  (def bitreader-new ((words i32-vec) (first i64) (nbytes i64)) -> br/BitReader
+    (br/bitreader-new words first nbytes))
+
+  (def bitreader-from-bytes ((raw u8-vec)) -> br/BitReader
+    (br/bitreader-from-bytes raw))
+
+  (def bits-remaining ((r br/BitReader)) -> i64
+    (br/bits-remaining r))
+
+  (def bits-read ((r br/BitReader) (n i64)) -> br/BitRead
+    (br/bits-read r n))
+
+  (def bits-read-ue ((r br/BitReader)) -> br/BitRead
+    (br/bits-read-ue r))
+
+  (def bits-read-se ((r br/BitReader)) -> br/BitRead
+    (br/bits-read-se r))
+
+  (def bits-read-align ((r br/BitReader)) -> br/BitReader
+    (br/bits-read-align r))
+
+  (def bitread-val ((res br/BitRead)) -> i64
+    (br/BitRead-val res))
+
+  (def bitread-reader ((res br/BitRead)) -> br/BitReader
+    (br/BitRead-reader res))
+
+  (def bitreader-pos ((r br/BitReader)) -> i64
+    (br/BitReader-bit-pos r))
+
+  (def bitreader-len ((r br/BitReader)) -> i64
+    (br/BitReader-bit-len r))
+
+  (def bitreader-overflow? ((r br/BitReader)) -> bool
+    (br/BitReader-overflow r)))

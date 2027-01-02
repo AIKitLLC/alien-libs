@@ -1,0 +1,214 @@
+;;; tests/windows_deltas_test.aln -- Exact oracle & boundary tests for fbank.windows and fbank.deltas (deltas + CMVN).
+(import ml.math_pure :as mp)
+(import fbank :as fb)
+(import fbank.windows :as fw)
+(import fbank.deltas :as fd)
+
+(def- absf ((x f64)) -> f64 (if (f64< x 0.0) (f64- 0.0 x) x))
+
+(def- near ((what str) (got f64) (want f64) (tol f64)) -> i64 !io
+  (let ((d (absf (f64- got want))))
+    (if (and (f64= got got) (not (f64> d tol)))
+      0
+      (progn (print (cat "[FAIL] " what " got=" (str got) " want=" (str want))) 1))))
+
+(def- eqi ((what str) (got i64) (want i64)) -> i64 !io
+  (if (fx= got want) 0 (progn (print (cat "[FAIL] " what " got=" (str got) " want=" (str want))) 1)))
+
+(def- yes ((what str) (ok bool)) -> i64 !io
+  (if ok 0 (progn (print (cat "[FAIL] " what)) 1)))
+
+(def- sum ((xs (list i64)) (a i64)) -> i64
+  (if (null xs) a (sum (cdr xs) (fx+ a (car xs)))))
+
+(def- fails-prefix? ((pfx str) (f (fn () i64))) -> bool !try
+  (let ((r (xa-try f)))
+    (and (eq (at r 0) 'err) (string-eq-at (str (at r 1)) 0 pfx))))
+
+;; Independent ml.math_pure cosine-sum oracle for Hann/Hamming/Blackman windows.
+(def- check-win-oracle ((got f32-vec) (n i64) (periodic bool) (a0 f64) (a1 f64) (a2 f64) (i i64)) -> i64
+  (if (fx= i n)
+    0
+    (let* ((denom (f64 (if periodic n (fx- n 1))))
+           (theta (f64/ (f64* 6.283185307179586 (f64 i)) denom))
+           (want (f32-round (f64+ (f64- a0 (f64* a1 (mp/cos theta))) (f64* a2 (mp/cos (f64* 2.0 theta))))))
+           (gv (f32-vec-ref got i))
+           (d (absf (f64- gv want))))
+      (if (f64> d 1.0e-6) 1 (check-win-oracle got n periodic a0 a1 a2 (fx+ i 1))))))
+
+(def- t-windows () -> i64 (!io !try)
+  (let* ((h-per (fb/hann-window 16 t))
+         (h-sym (fb/hann-window 16 nil))
+         (hm-per (fb/hamming-window 17 t))
+         (hm-sym (fb/hamming-window 17 nil))
+         (bl-per (fb/blackman-window 15 t))
+         (bl-sym (fb/blackman-window 15 nil))
+         ;; Edge sizes 0, 1, 2
+         (h0 (fb/hann-window 0 t))
+         (h1 (fb/hann-window 1 nil))
+         (hm1 (fb/hamming-window 1 t))
+         (bl1 (fb/blackman-window 1 nil))
+         (h2-sym (fb/hann-window 2 nil))
+         (h2-per (fb/hann-window 2 t))
+         ;; apply-window check
+         ((s0 !f32-vec) (f32-vec-make 4 0.0))
+         ((s1 !f32-vec) (f32-vec-set s0 0 2.0))
+         ((s2 !f32-vec) (f32-vec-set s1 1 -3.0))
+         ((s3 !f32-vec) (f32-vec-set s2 2 4.0))
+         (s4 (f32-vec-set s3 3 5.0))
+         (w4 (fb/hamming-window 4 nil))
+         (aw (fb/apply-window s4 w4))
+         (aw0 (fb/apply-window (f32-vec-make 0 0.0) (f32-vec-make 0 0.0))))
+    (sum (list
+      (eqi "hann periodic 16 oracle" (check-win-oracle h-per 16 t 0.5 0.5 0.0 0) 0)
+      (eqi "hann symmetric 16 oracle" (check-win-oracle h-sym 16 nil 0.5 0.5 0.0 0) 0)
+      (eqi "hamming periodic 17 oracle" (check-win-oracle hm-per 17 t 0.54 0.46 0.0 0) 0)
+      (eqi "hamming symmetric 17 oracle" (check-win-oracle hm-sym 17 nil 0.54 0.46 0.0 0) 0)
+      (eqi "blackman periodic 15 oracle" (check-win-oracle bl-per 15 t 0.42 0.5 0.08 0) 0)
+      (eqi "blackman symmetric 15 oracle" (check-win-oracle bl-sym 15 nil 0.42 0.5 0.08 0) 0)
+      ;; Symmetry exactness on symmetric windows: w[i] == w[n-1-i]
+      (near "hann sym endpoint 0" (f32-vec-ref h-sym 0) 0.0 1.0e-7)
+      (near "hann sym endpoint 15" (f32-vec-ref h-sym 15) 0.0 1.0e-7)
+      (near "hann periodic center" (f32-vec-ref h-per 8) 1.0 1.0e-7)
+      (near "hamming sym endpoints" (f32-vec-ref hm-sym 0) 0.08 1.0e-6)
+      (near "hamming sym peak" (f32-vec-ref hm-sym 8) 1.0 1.0e-6)
+      (near "blackman sym peak" (f32-vec-ref bl-sym 7) 1.0 1.0e-6)
+      (near "blackman sym endpoint" (f32-vec-ref bl-sym 0) 0.0 1.0e-6)
+      (eqi "len 0" (f32-vec-len h0) 0)
+      (eqi "len 1 hann" (f32-vec-len h1) 1)
+      (near "hann(1)=1" (f32-vec-ref h1 0) 1.0 0.0)
+      (near "hamming(1)=1" (f32-vec-ref hm1 0) 1.0 0.0)
+      (near "blackman(1)=1" (f32-vec-ref bl1 0) 1.0 0.0)
+      (near "hann(2,sym)[1]=0" (f32-vec-ref h2-sym 1) 0.0 1.0e-7)
+      (near "hann(2,per)[1]=1" (f32-vec-ref h2-per 1) 1.0 1.0e-7)
+      (near "apply-window[0]" (f32-vec-ref aw 0) (f64* 2.0 (f32-vec-ref w4 0)) 1.0e-6)
+      (near "apply-window[1]" (f32-vec-ref aw 1) (f64* -3.0 (f32-vec-ref w4 1)) 1.0e-6)
+      (near "apply-window[2]" (f32-vec-ref aw 2) (f64* 4.0 (f32-vec-ref w4 2)) 1.0e-6)
+      (near "apply-window[3]" (f32-vec-ref aw 3) (f64* 5.0 (f32-vec-ref w4 3)) 1.0e-6)
+      (eqi "apply-window empty" (f32-vec-len aw0) 0)
+      ;; Error guards
+      (yes "neg hann" (fails-prefix? "fbank.windows:" (lambda () -> i64 (f32-vec-len (fb/hann-window -1 t)))))
+      (yes "neg hamming" (fails-prefix? "fbank.windows:" (lambda () -> i64 (f32-vec-len (fb/hamming-window -2 nil)))))
+      (yes "neg blackman" (fails-prefix? "fbank.windows:" (lambda () -> i64 (f32-vec-len (fb/blackman-window -3 t)))))
+      (yes "apply mismatch" (fails-prefix? "fbank.windows:" (lambda () -> i64 (f32-vec-len (fb/apply-window s4 (fb/hann-window 3 t))))))) 0)))
+
+;; Fill [n-frames, 2] where dim 0 = 10 + 3*fi (linear slope 3, accel 0) and dim 1 = fi*fi (quad: delta=2*fi, accel=2).
+(def- fill-poly ((fi i64) (n i64) (out !f32-vec)) -> f32-vec
+  (if (fx= fi n)
+    out
+    (let* ((f (f64 fi))
+           ((o1 !f32-vec) (f32-vec-set out (fx* fi 2) (f64+ 10.0 (f64* 3.0 f)))))
+      (fill-poly (fx+ fi 1) n (f32-vec-set o1 (fx+ (fx* fi 2) 1) (f64* f f))))))
+
+(def- t-deltas-cmvn () -> i64 (!io !try)
+  (let* ((nf 9)
+         (feats (fill-poly 0 nf (f32-vec-make (fx* nf 2) 0.0)))
+         ;; Kaldi win=2 (denom=10):
+         ;; Interior linear dim 0 (fi=2..6): delta = 3.0 exact!
+         ;; Boundary fi=0 dim 0: (1*(13-10) + 2*(16-10)) / 10 = (3 + 12)/10 = 1.5!
+         ;; Boundary fi=1 dim 0: (1*(16-10) + 2*(19-10)) / 10 = (6 + 18)/10 = 2.4!
+         ;; Boundary fi=8 dim 0: (1*(34-31) + 2*(34-28)) / 10 = (3 + 12)/10 = 1.5!
+         ;; Interior quad dim 1 (fi=4): (1*(25-9) + 2*(36-4)) / 10 = (16 + 64)/10 = 8.0 (= 2*4)!
+         (d1 (fb/fbank-delta feats nf 2 2))
+         ;; Delta-delta of quadratic dim 1 at center fi=4:
+         ;; d1[2..6, 1] = [4, 6, 8, 10, 12] -> delta-delta[4, 1] = 2.0 exact!
+         ;; Delta-delta of linear dim 0 at center fi=4: d1[2..6, 0] = [3,3,3,3,3] -> 0.0!
+         (d2 (fb/fbank-delta-delta feats nf 2 2))
+         ;; Also test win=1 (denom=2): at fi=4, dim 1: (25-9)/2 = 8.0, boundary fi=0 dim 0: (13-10)/2 = 1.5
+         (d1-w1 (fb/fbank-delta feats nf 2 1))
+         ;; Stack [static, delta, delta-delta] -> [9, 6]
+         (stk (fb/fbank-stack-deltas feats nf 2 2))
+         ;; Empty [0, 2] and [3, 0]
+         (d-emp0 (fb/fbank-delta (f32-vec-make 0 0.0) 0 2 2))
+         (d-emp1 (fb/fbank-delta (f32-vec-make 0 0.0) 3 0 2))
+         (s-emp (fb/fbank-stack-deltas (f32-vec-make 0 0.0) 0 2 2))
+         ;; Single-frame delta is 0.0
+         (f1 (f32-vec-set (f32-vec-make 2 5.0) 1 -7.0))
+         (d-one (fb/fbank-delta f1 1 2 2))
+         ;; CMVN test on [4, 3]:
+         ;; col 0 = [2, 4, 6, 8] -> mean=5, var=5.0, with eps=4.0 -> sqrt(9)=3.0 -> [-1, -1/3, +1/3, +1]
+         ;; col 1 = [10, 20, 30, 40] -> mean=25, diffs=[-15,-5,5,15], var=125.0, with eps=4.0 -> sqrt(129)
+         ;; col 2 = [7, 7, 7, 7] -> mean=7, constant -> var=0 -> 0.0 finite!
+         ((c0 !f32-vec) (f32-vec-make 12 0.0))
+         ((c1 !f32-vec) (f32-vec-set c0 0 2.0))
+         ((c2 !f32-vec) (f32-vec-set c1 1 10.0))
+         ((c3 !f32-vec) (f32-vec-set c2 2 7.0))
+         ((c4 !f32-vec) (f32-vec-set c3 3 4.0))
+         ((c5 !f32-vec) (f32-vec-set c4 4 20.0))
+         ((c6 !f32-vec) (f32-vec-set c5 5 7.0))
+         ((c7 !f32-vec) (f32-vec-set c6 6 6.0))
+         ((c8 !f32-vec) (f32-vec-set c7 7 30.0))
+         ((c9 !f32-vec) (f32-vec-set c8 8 7.0))
+         ((c10 !f32-vec) (f32-vec-set c9 9 8.0))
+         ((c11 !f32-vec) (f32-vec-set c10 10 40.0))
+         (cf (f32-vec-set c11 11 7.0))
+         (cmn (fb/apply-cmvn cf 4 3 nil 1.0e-6))
+         (cmvn (fb/fbank-cmvn cf 4 3 t 4.0))
+         (cmvn-emp (fb/fbank-cmvn (f32-vec-make 0 0.0) 0 2 t 1.0e-6))
+         (d1-al (fb/compute-deltas feats nf 2 2))
+         (d2-al (fb/compute-delta-deltas feats nf 2 2))
+         (nan (f64/ 0.0 0.0))
+         (pinf (f64/ 1.0 0.0)))
+    (sum (list
+      (near "d1[0,0] edge" (f32-vec-ref d1 0) 1.5 1.0e-5)
+      (near "d1[1,0] edge" (f32-vec-ref d1 2) 2.4 1.0e-5)
+      (near "d1[2,0] interior" (f32-vec-ref d1 4) 3.0 1.0e-5)
+      (near "d1[4,0] interior" (f32-vec-ref d1 8) 3.0 1.0e-5)
+      (near "d1[8,0] edge" (f32-vec-ref d1 16) 1.5 1.0e-5)
+      (near "d1[4,1] quad" (f32-vec-ref d1 9) 8.0 1.0e-5)
+      (near "d2[4,0] linear->0" (f32-vec-ref d2 8) 0.0 1.0e-5)
+      (near "d2[4,1] quad->2" (f32-vec-ref d2 9) 2.0 1.0e-5)
+      (near "d1-w1[0,0]" (f32-vec-ref d1-w1 0) 1.5 1.0e-5)
+      (near "d1-w1[4,1]" (f32-vec-ref d1-w1 9) 8.0 1.0e-5)
+      ;; Stack checks at frame 4 (row off = 4*6 = 24): static=[22, 16], d1=[3, 8], d2=[0, 2]
+      (eqi "stack len" (f32-vec-len stk) 54)
+      (near "stk[4,0] static0" (f32-vec-ref stk 24) 22.0 1.0e-5)
+      (near "stk[4,1] static1" (f32-vec-ref stk 25) 16.0 1.0e-5)
+      (near "stk[4,2] d1_0" (f32-vec-ref stk 26) 3.0 1.0e-5)
+      (near "stk[4,3] d1_1" (f32-vec-ref stk 27) 8.0 1.0e-5)
+      (near "stk[4,4] d2_0" (f32-vec-ref stk 28) 0.0 1.0e-5)
+      (near "stk[4,5] d2_1" (f32-vec-ref stk 29) 2.0 1.0e-5)
+      (eqi "d-emp0 len" (f32-vec-len d-emp0) 0)
+      (eqi "d-emp1 len" (f32-vec-len d-emp1) 0)
+      (eqi "s-emp len" (f32-vec-len s-emp) 0)
+      (near "d-one[0]" (f32-vec-ref d-one 0) 0.0 0.0)
+      (near "d-one[1]" (f32-vec-ref d-one 1) 0.0 0.0)
+      ;; CMN (norm-var=nil) on [4, 3]
+      (near "cmn[0,0]" (f32-vec-ref cmn 0) -3.0 1.0e-5)
+      (near "cmn[1,0]" (f32-vec-ref cmn 3) -1.0 1.0e-5)
+      (near "cmn[2,0]" (f32-vec-ref cmn 6) 1.0 1.0e-5)
+      (near "cmn[3,0]" (f32-vec-ref cmn 9) 3.0 1.0e-5)
+      (near "cmn[0,1]" (f32-vec-ref cmn 1) -15.0 1.0e-5)
+      (near "cmn[1,1]" (f32-vec-ref cmn 4) -5.0 1.0e-5)
+      (near "cmn[2,1]" (f32-vec-ref cmn 7) 5.0 1.0e-5)
+      (near "cmn[3,1]" (f32-vec-ref cmn 10) 15.0 1.0e-5)
+      (near "cmn[0,2]" (f32-vec-ref cmn 2) 0.0 1.0e-5)
+      ;; CMVN (norm-var=t, eps=4.0 -> col0 sqrt(5+4)=3.0, col1 sqrt(125+4)=sqrt(129))
+      (near "cmvn[0,0]" (f32-vec-ref cmvn 0) -1.0 1.0e-5)
+      (near "cmvn[1,0]" (f32-vec-ref cmvn 3) -0.33333334 1.0e-5)
+      (near "cmvn[2,0]" (f32-vec-ref cmvn 6) 0.33333334 1.0e-5)
+      (near "cmvn[3,0]" (f32-vec-ref cmvn 9) 1.0 1.0e-5)
+      (near "cmvn[0,1]" (f32-vec-ref cmvn 1) (f64/ -15.0 (f64sqrt 129.0)) 1.0e-5)
+      (near "cmvn[3,1]" (f32-vec-ref cmvn 10) (f64/ 15.0 (f64sqrt 129.0)) 1.0e-5)
+      (near "cmvn[0,2] const col" (f32-vec-ref cmvn 2) 0.0 1.0e-5)
+      (near "alias compute-deltas" (f32-vec-ref d1-al 8) 3.0 1.0e-5)
+      (near "alias compute-delta-deltas" (f32-vec-ref d2-al 9) 2.0 1.0e-5)
+      (eqi "cmvn-emp len" (f32-vec-len cmvn-emp) 0)
+      ;; Validation error guards
+      (yes "delta neg nf" (fails-prefix? "fbank.deltas:" (lambda () -> i64 (f32-vec-len (fd/fbank-delta (f32-vec-make 0 0.0) -1 0 2)))))
+      (yes "delta neg dim" (fails-prefix? "fbank.deltas:" (lambda () -> i64 (f32-vec-len (fd/fbank-delta (f32-vec-make 0 0.0) 0 -1 2)))))
+      (yes "delta feat-dim 0 non-empty" (fails-prefix? "fbank.deltas:" (lambda () -> i64 (f32-vec-len (fd/fbank-delta f1 1 0 2)))))
+      (yes "delta mod mismatch" (fails-prefix? "fbank.deltas:" (lambda () -> i64 (f32-vec-len (fd/fbank-delta feats 4 4 2)))))
+      (yes "delta shape ovf" (fails-prefix? "fbank.deltas:" (lambda () -> i64 (f32-vec-len (fd/fbank-delta feats 1152921504606846975 2 2)))))
+      (yes "delta len mismatch" (fails-prefix? "fbank.deltas:" (lambda () -> i64 (f32-vec-len (fd/fbank-delta feats 8 2 2)))))
+      (yes "delta win 0" (fails-prefix? "fbank.deltas:" (lambda () -> i64 (f32-vec-len (fd/fbank-delta feats 9 2 0)))))
+      (yes "cmvn eps 0" (fails-prefix? "fbank.deltas:" (lambda () -> i64 (f32-vec-len (fd/fbank-cmvn cf 4 3 t 0.0)))))
+      (yes "cmvn eps neg" (fails-prefix? "fbank.deltas:" (lambda () -> i64 (f32-vec-len (fd/fbank-cmvn cf 4 3 t -1.0)))))
+      (yes "cmvn eps nan" (fails-prefix? "fbank.deltas:" (lambda () -> i64 (f32-vec-len (fd/fbank-cmvn cf 4 3 t nan)))))
+      (yes "cmvn eps inf" (fails-prefix? "fbank.deltas:" (lambda () -> i64 (f32-vec-len (fd/fbank-cmvn cf 4 3 t pinf)))))) 0)))
+
+(def xa-cli-main () -> i64 (!io !try)
+  (let ((bad (fx+ (t-windows) (t-deltas-cmvn))))
+    (progn
+      (print (if (fx= bad 0) "[PASS] fbank.windows+deltas" (cat "[FAIL] fbank.windows+deltas: " (str bad))))
+      (if (fx= bad 0) 0 (error "fbank: windows+deltas tests failed" bad)))))

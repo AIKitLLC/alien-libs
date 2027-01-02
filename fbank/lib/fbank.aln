@@ -12,12 +12,17 @@
     fbankplan-mel-off fbankplan-mel-w fbankplan-fft
     make-fbank-plan fbank-num-frames fbank-num-ready
     fbank-frame fbank-frames fbank-compute
-    whisper-mel-compute)
+    whisper-mel-compute
+    hann-window hamming-window blackman-window apply-window
+    fbank-delta fbank-delta-delta fbank-stack-deltas fbank-cmvn
+    compute-deltas compute-delta-deltas apply-cmvn)
 
   (import result :as res)
   (import ml.math_pure :as mp)
   (import fbank.math :as am)
   (import fbank.fft :as af)
+  (import fbank.windows :as aw)
+  (import fbank.deltas :as ad)
 
   ;; Configuration parameters for Kaldi-compatible log-mel filterbank extraction.
   (struct FbankCfg
@@ -341,4 +346,25 @@
                ((raw !f32-vec) (whisper-mel-frames fft mel-filters pcm n n-mels frames 0 (f32-vec-make total 0.0)))
                (mx (vec-max-f32 raw 1 total (f32-vec-ref raw 0)))
                (floor-v (f64- mx 8.0)))
-          (whisper-mel-norm raw floor-v 0 total))))))
+          (whisper-mel-norm raw floor-v 0 total)))))
+
+  ;; ---- DSP Windows & Kaldi Deltas/CMVN Re-Exports (zero-import leaves fbank.windows & fbank.deltas) ----
+
+  (def hann-window ((n i64) (periodic bool)) -> f32-vec (aw/hann-window n periodic))
+  (def hamming-window ((n i64) (periodic bool)) -> f32-vec (aw/hamming-window n periodic))
+  (def blackman-window ((n i64) (periodic bool)) -> f32-vec (aw/blackman-window n periodic))
+  (def apply-window ((samples f32-vec) (win f32-vec)) -> f32-vec (aw/apply-window samples win))
+  (def fbank-delta ((feats f32-vec) (n-frames i64) (feat-dim i64) (win i64)) -> f32-vec
+    (ad/fbank-delta feats n-frames feat-dim win))
+  (def fbank-delta-delta ((feats f32-vec) (n-frames i64) (feat-dim i64) (win i64)) -> f32-vec
+    (ad/fbank-delta-delta feats n-frames feat-dim win))
+  (def fbank-stack-deltas ((feats f32-vec) (n-frames i64) (feat-dim i64) (win i64)) -> f32-vec
+    (ad/fbank-stack-deltas feats n-frames feat-dim win))
+  (def fbank-cmvn ((feats f32-vec) (n-frames i64) (feat-dim i64) (norm-var bool) (eps f64)) -> f32-vec
+    (ad/fbank-cmvn feats n-frames feat-dim norm-var eps))
+  (def compute-deltas ((feats f32-vec) (n-frames i64) (feat-dim i64) (win i64)) -> f32-vec
+    (ad/compute-deltas feats n-frames feat-dim win))
+  (def compute-delta-deltas ((feats f32-vec) (n-frames i64) (feat-dim i64) (win i64)) -> f32-vec
+    (ad/compute-delta-deltas feats n-frames feat-dim win))
+  (def apply-cmvn ((feats f32-vec) (n-frames i64) (feat-dim i64) (norm-var bool) (eps f64)) -> f32-vec
+    (ad/apply-cmvn feats n-frames feat-dim norm-var eps)))

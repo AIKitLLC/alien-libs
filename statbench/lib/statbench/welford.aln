@@ -1,0 +1,190 @@
+;;; lib/statbench/welford.aln -- Single-pass numerically stable Welford streaming stats + MAD outlier detector.
+;;; Zero-import pure-Alien leaf (--caps none --strict-types).
+
+(module statbench.welford
+  (export WelfordState make-WelfordState
+          WelfordState-n WelfordState-mean WelfordState-m2 WelfordState-min-val WelfordState-max-val
+          MadResult make-MadResult MadResult-median MadResult-mad MadResult-scale-sigma
+          welford-new welford-push welford-merge welford-from-vec
+          welford-variance welford-stddev
+          sb-mad sb-mad-outliers)
+
+  (struct WelfordState
+    (n i64)
+    (mean f64)
+    (m2 f64)
+    (min-val f64)
+    (max-val f64))
+
+  (struct MadResult
+    (median f64)
+    (mad f64)
+    (scale-sigma f64))
+
+  (def- finite? ((x f64)) -> bool
+    (u64< (u64-and (f64->bits x) 9223372036854775807) 9218868437227405312))
+
+  (def- abs-f64 ((x f64)) -> f64
+    (if (f64< x 0.0) (f64- 0.0 x) x))
+
+  ;; Pure IEEE-754 Newton-Raphson sqrt for finite x >= 0 (5 iterations from bit-shift guess -> 53-bit exact).
+  (def- sqrt-pos ((x f64)) -> f64
+    (if (not (f64> x 0.0))
+      0.0
+      (let* ((y0 (bits->f64 (u64+ (u64-shr (f64->bits x) 1) (u64 2303591209400008704))))
+             (y1 (f64* 0.5 (f64+ y0 (f64/ x y0))))
+             (y2 (f64* 0.5 (f64+ y1 (f64/ x y1))))
+             (y3 (f64* 0.5 (f64+ y2 (f64/ x y2))))
+             (y4 (f64* 0.5 (f64+ y3 (f64/ x y3)))))
+        (f64* 0.5 (f64+ y4 (f64/ x y4))))))
+
+  ;; Creates an empty Welford accumulator.
+  (def welford-new () -> WelfordState
+    (make-WelfordState 0 0.0 0.0 0.0 0.0))
+
+  ;; Single-pass numerically stable Welford update; fail-closed on non-finite x.
+  (def welford-push ((st WelfordState) (x f64)) -> WelfordState
+    (if (not (finite? x))
+      (error "statbench.welford: non-finite sample" x)
+      (let ((n (WelfordState-n st)))
+        (if (fx= n 0)
+          (make-WelfordState 1 x 0.0 x x)
+          (let* ((n1 (fx+ n 1))
+                 (m0 (WelfordState-mean st))
+                 (d1 (f64- x m0))
+                 (m1 (f64+ m0 (f64/ d1 (f64 n1))))
+                 (d2 (f64- x m1))
+                 (m2 (f64+ (WelfordState-m2 st) (f64* d1 d2)))
+                 (mn (WelfordState-min-val st))
+                 (mx (WelfordState-max-val st)))
+            (make-WelfordState n1 m1 m2 (if (f64< x mn) x mn) (if (f64> x mx) x mx)))))))
+
+  ;; Chan's parallel merge of two Welford accumulators.
+  (def welford-merge ((a WelfordState) (b WelfordState)) -> WelfordState
+    (let ((na (WelfordState-n a))
+          (nb (WelfordState-n b)))
+      (cond
+        ((fx= na 0) b)
+        ((fx= nb 0) a)
+        (t
+         (let* ((n (fx+ na nb))
+                (ma (WelfordState-mean a))
+                (mb (WelfordState-mean b))
+                (delta (f64- mb ma))
+                (fn (f64 n))
+                (fnb (f64 nb))
+                (m (f64+ ma (f64* delta (f64/ fnb fn))))
+                (m2 (f64+ (f64+ (WelfordState-m2 a) (WelfordState-m2 b))
+                          (f64* (f64* delta delta) (f64/ (f64* (f64 na) fnb) fn))))
+                (mn-a (WelfordState-min-val a))
+                (mn-b (WelfordState-min-val b))
+                (mx-a (WelfordState-max-val a))
+                (mx-b (WelfordState-max-val b)))
+           (make-WelfordState n m m2
+                              (if (f64< mn-a mn-b) mn-a mn-b)
+                              (if (f64> mx-a mx-b) mx-a mx-b)))))))
+
+  (def- vec-welford-loop ((xs &f64-vec) (i i64) (n i64) (st WelfordState)) -> WelfordState
+    (if (fx= i n)
+      st
+      (vec-welford-loop xs (fx+ i 1) n (welford-push st (f64-vec-ref xs i)))))
+
+  ;; Computes WelfordState in a single pass over xs; fail-closed on non-finite values.
+  (def welford-from-vec ((xs &f64-vec)) -> WelfordState
+    (vec-welford-loop xs 0 (f64-vec-len xs) (welford-new)))
+
+  ;; Computes variance with delta degrees of freedom ddof (0=population, 1=sample); fail-closed if n <= ddof or ddof < 0.
+  (def welford-variance ((st WelfordState) (ddof i64)) -> f64
+    (let ((n (WelfordState-n st)))
+      (if (or (fx< ddof 0) (fx<= n ddof))
+        (error "statbench.welford: insufficient samples for ddof" n ddof)
+        (f64/ (WelfordState-m2 st) (f64 (fx- n ddof))))))
+
+  ;; Computes standard deviation sqrt(welford-variance st ddof).
+  (def welford-stddev ((st WelfordState) (ddof i64)) -> f64
+    (sqrt-pos (welford-variance st ddof)))
+
+  ;; ---- In-place Hoare Quicksort for MAD ----
+
+  (def- copy-valid-loop ((src &f64-vec) (i i64) (n i64) (dst !f64-vec)) -> !f64-vec
+    (if (fx= i n)
+      dst
+      (let ((v (f64-vec-ref src i)))
+        (if (not (finite? v))
+          (error "statbench.welford: non-finite sample value" i v)
+          (copy-valid-loop src (fx+ i 1) n (f64-vec-set dst i v))))))
+
+  (def- scan-l ((a &f64-vec) (i i64) (piv f64)) -> i64
+    (let ((i1 (fx+ i 1)))
+      (if (f64< (f64-vec-ref a i1) piv) (scan-l a i1 piv) i1)))
+
+  (def- scan-r ((a &f64-vec) (j i64) (piv f64)) -> i64
+    (let ((j1 (fx- j 1)))
+      (if (f64> (f64-vec-ref a j1) piv) (scan-r a j1 piv) j1)))
+
+  (def- qpart ((a !f64-vec) (lo i64) (hi i64) (i i64) (j i64) (piv f64)) -> !f64-vec
+    (let ((i1 (scan-l a i piv))
+          (j1 (scan-r a j piv)))
+      (if (fx< i1 j1)
+        (let* ((vi (f64-vec-ref a i1))
+               (vj (f64-vec-ref a j1))
+               ((a1 !f64-vec) (f64-vec-set a i1 vj))
+               ((a2 !f64-vec) (f64-vec-set a1 j1 vi)))
+          (qpart a2 lo hi i1 j1 piv))
+        (let* (((a1 !f64-vec) (qsort a lo j1)))
+          (qsort a1 (fx+ j1 1) hi)))))
+
+  (def- qsort ((a !f64-vec) (lo i64) (hi i64)) -> !f64-vec
+    (if (fx>= lo hi)
+      a
+      (let ((piv (f64-vec-ref a (fxshr (fx+ lo hi) 1))))
+        (qpart a lo hi (fx- lo 1) (fx+ hi 1) piv))))
+
+  (def- sorted-median ((s &f64-vec) (n i64)) -> f64
+    (let ((mid (fxshr n 1)))
+      (if (fx= (fxand n 1) 1)
+        (f64-vec-ref s mid)
+        (f64* 0.5 (f64+ (f64-vec-ref s (fx- mid 1)) (f64-vec-ref s mid))))))
+
+  (def- abs-dev-loop ((src &f64-vec) (i i64) (n i64) (med f64) (dst !f64-vec)) -> !f64-vec
+    (if (fx= i n)
+      dst
+      (abs-dev-loop src (fx+ i 1) n med
+                    (f64-vec-set dst i (abs-f64 (f64- (f64-vec-ref src i) med))))))
+
+  ;; Computes median, raw MAD = median(|x - median(x)|), and Gaussian-consistent sigma = 1.482602218505602 * MAD.
+  (def sb-mad ((xs &f64-vec)) -> MadResult
+    (let ((n (f64-vec-len xs)))
+      (if (fx< n 1)
+        (error "statbench.welford: MAD requires non-empty vector" n)
+        (let* (((a0 !f64-vec) (copy-valid-loop xs 0 n (f64-vec-make n 0.0)))
+               (sorted (qsort a0 0 (fx- n 1)))
+               (med (sorted-median sorted n))
+               ((d0 !f64-vec) (abs-dev-loop sorted 0 n med (f64-vec-make n 0.0)))
+               (dsorted (qsort d0 0 (fx- n 1)))
+               (mad (sorted-median dsorted n)))
+          (make-MadResult med mad (f64* 1.482602218505602 mad))))))
+
+  (def- outlier-loop ((xs &f64-vec) (i i64) (n i64) (med f64) (cut f64) (zero-mad bool)
+                      (out !i64-vec)) -> i64-vec
+    (if (fx= i n)
+      out
+      (let* ((dev (abs-f64 (f64- (f64-vec-ref xs i) med)))
+             (flag
+               (cond
+                 (zero-mad (if (f64> dev 0.0) 1 0))
+                 ((f64> dev cut) 1)
+                 (t 0))))
+        (outlier-loop xs (fx+ i 1) n med cut zero-mad (i64-vec-set out i flag)))))
+
+  ;; Flags robust MAD outliers in xs: returns i64-vec (1=outlier, 0=inlier) where |x - med| > z-thresh * scale-sigma.
+  ;; When MAD == 0, any point differing from the median is flagged as an outlier.
+  (def sb-mad-outliers ((xs &f64-vec) (z-thresh f64)) -> i64-vec
+    (if (or (not (finite? z-thresh)) (not (f64> z-thresh 0.0)))
+      (error "statbench.welford: z-thresh must be finite and > 0" z-thresh)
+      (let* ((res (sb-mad xs))
+             (n (f64-vec-len xs))
+             (med (MadResult-median res))
+             (sig (MadResult-scale-sigma res))
+             (cut (f64* z-thresh sig)))
+        (outlier-loop xs 0 n med cut (f64= sig 0.0) (i64-vec-make n 0))))))

@@ -1,0 +1,145 @@
+;;; lib/wcag/apca.aln -- APCA-W3 (0.0.98G-4g) polarity-aware perceptual contrast (Lc).
+;;; Zero-import pure-Alien leaf (--caps none --strict-types).
+;;; Uses exact precomputed 256-entry (c/255)^2.4 LUT (6 hex digits, scaled 10,000,000)
+;;; and branchless pure IEEE-754 exp/ln for APCA power exponents (0.56, 0.57, 0.65, 0.62, 1.414).
+
+(module wcag.apca
+  (export apca-luminance
+          apca-soft-clamp
+          apca-raw-sapc
+          apca-from-y
+          apca-contrast-lc
+          apca-contrast
+          apca-contrast-x10
+          apca-passes?)
+
+  ;; 256-entry LUT: round((c/255)^2.4 * 10000000) encoded as 6 lowercase hex digits each (1536 B).
+  (def- apca-trc-lut () -> str
+    "0000000000110000580000ea0001d300031e0004d40006fd0009a0000cc60010720014ac001979001edf0024e1002b850032cf003ac5004369004cc00056ce006196006d1d00796600867400944b00a2ee00b26000c2a500d3bf00e5b200f881010c2e0120bc01362e014c870163c9017bf801951501af2401ca2601e61f0203110220fd023fe7025fd10280be02a2ae02c5a602e9a6030eb10334ca035bf203842c03ad7a03d7dd040357042fec045d9c048c6b04bc5904ed68051f9b0552f405877405bd1d05f3f2062bf3066523069f8406db170717de0755da07950f07d57d081725085a0b089e2f08e393092a3809722109bb4f0a05c40a51810a9e870aecd90b3c780b8d660bdfa40c33330c88150cde4c0d35da0d8ebf0de8fd0e44960ea18b0effdd0f5f8f0fc0a11023141086ec10ec281152ca11bad4122446128f2312fb6c13692213d8461448da14bae0152e5715a3431619a416917b170aca1785921801d4187f9218fecd197f861a01bf1a85781b0ab41b91721c19b61ca37f1d2ecf1dbba71e4a081ed9f51f6b6d1ffe7220930621292921c0dc225a2222f4fa239167242f6924cf022570322612fb26b75e275d5c2804f728ae2f2959052a057c2ab3922b634b2c14a72cc7a72d7c4c2e32982eea8b2fa426305f6c311c5b31daf7329b3f335d363420db34e63035ad363675ef37405b380c7b38da5039a9dc3a7b1f3b4e1a3c22cf3cf93e3dd1683eab503f86f440645741437a42245d43070243eb6944d19445b98346a338478eb3487bf6496b014a5bd64b4e754c42df4d39164e31194f2aec50268d5123fe52234153245554273d552bf9563289573aef58452c5951415a5f2e5b6ef55c80965d94125ea96b5fc0a160d9b561f4a963117c6430306550c566733e67979a68bdda69e5ff6b100b6c3bfe6d69d96e999d6fcb4a70fee2723466736bd674a53375e07e771db8785ce2799dfd7ae1097c26087d6cfa7eb5e08000bb814d8c829c5483ed13853fca86947b87eb258943cb8a9e6c8bfb0a8d59a58eba3e901cd691816e92e8079450a195bb3d9727dd989680")
+
+  (def- hex-digit ((b i64)) -> i64
+    (if (fx<= b 57) (fx- b 48) (fx- b 87)))
+
+  (def- trc-chan ((c i64)) -> i64
+    (let* ((lut (apca-trc-lut))
+           (off (fx* c 6))
+           (d0 (hex-digit (byte lut off)))
+           (d1 (hex-digit (byte lut (fx+ off 1))))
+           (d2 (hex-digit (byte lut (fx+ off 2))))
+           (d3 (hex-digit (byte lut (fx+ off 3))))
+           (d4 (hex-digit (byte lut (fx+ off 4))))
+           (d5 (hex-digit (byte lut (fx+ off 5)))))
+      (fx+ (fxshl d0 20)
+           (fx+ (fxshl d1 16)
+                (fx+ (fxshl d2 12)
+                     (fx+ (fxshl d3 8)
+                          (fx+ (fxshl d4 4) d5)))))))
+
+  ;; Branchless pure IEEE-754 natural log for finite positive normal x.
+  ;; Decomposes x = m * 2^k with m in [1, 2), u = (m - 1)/(m + 1) in [0, 1/3), 7-term artanh series (< 5e-9 error).
+  (def- ln-pos ((x f64)) -> f64
+    (let* ((xb (f64->bits x))
+           (exp-i (u64->i64 (u64-shr xb 52)))
+           (k (fx- (if (fixnump exp-i) exp-i 0) 1023))
+           (mant (u64-and xb (u64 4503599627370495)))
+           (m (bits->f64 (u64-or mant (u64 4607182418800017408))))
+           (u (f64/ (f64- m 1.0) (f64+ m 1.0)))
+           (u2 (f64* u u))
+           (p (f64-fma u2
+                (f64-fma u2
+                  (f64-fma u2
+                    (f64-fma u2
+                      (f64-fma u2 (f64-fma u2 0.07692307692307693 0.09090909090909091)
+                               0.1111111111111111)
+                      0.14285714285714285)
+                    0.2)
+                  0.3333333333333333)
+                1.0)))
+      (f64+ (f64* (f64 k) 0.6931471805599453) (f64* (f64* 2.0 u) p))))
+
+  ;; Branchless pure IEEE-754 exp(x) for finite x in [-20, 2] via 2^k * exp(r), |r| <= ln(2)/2.
+  (def- exp-mid ((x f64)) -> f64
+    (let* ((kf (f64-floor (f64+ (f64* x 1.4426950408889634) 0.5)))
+           (k (f64->int kf))
+           (r (f64- x (f64* kf 0.6931471805599453)))
+           (p (f64-fma r
+                (f64-fma r
+                  (f64-fma r
+                    (f64-fma r
+                      (f64-fma r (f64-fma r 0.001388888888888889 0.008333333333333333)
+                               0.041666666666666664)
+                      0.16666666666666666)
+                    0.5)
+                  1.0)
+                1.0))
+           (scale (bits->f64 (u64-shl (u64+ (u64 k) (u64 1023)) 52))))
+      (f64* p scale)))
+
+  (def- pow-pos ((x f64) (p f64)) -> f64
+    (exp-mid (f64* p (ln-pos x))))
+
+  ;; APCA-W3 (0.0.98G-4g) luminance Y in [0.0, 1.0], or -1.0 if rgb24 invalid.
+  (def apca-luminance ((rgb24 i64)) -> f64
+    (if (or (fx< rgb24 0) (fx> rgb24 16777215))
+      -1.0
+      (let* ((r (trc-chan (fxand (fxshr rgb24 16) 255)))
+             (g (trc-chan (fxand (fxshr rgb24 8) 255)))
+             (b (trc-chan (fxand rgb24 255)))
+             (sum (f64+ (f64+ (f64* 0.2126729 (f64 r)) (f64* 0.7151522 (f64 g)))
+                        (f64* 0.072175 (f64 b)))))
+        (f64* sum 1e-7))))
+
+  ;; APCA-W3 (0.0.98G-4g) soft black-level clamp (blkThrs=0.022, blkClmp=1.414).
+  (def apca-soft-clamp ((y f64)) -> f64
+    (if (f64< y 0.022)
+      (f64+ y (pow-pos (f64- 0.022 y) 1.414))
+      y))
+
+  ;; Unclipped SAPC value before low-contrast threshold and offset (polarity-aware).
+  (def apca-raw-sapc ((yt f64) (yb f64)) -> f64
+    (if (f64> yb yt)
+      (f64* (f64- (pow-pos yb 0.56) (pow-pos yt 0.57)) 1.14)
+      (f64* (f64- (pow-pos yb 0.65) (pow-pos yt 0.62)) 1.14)))
+
+  ;; Signed APCA-W3 (0.0.98G-4g) Lc contrast directly from luminance pair (y-txt, y-bg) in [0.0, 1.1].
+  ;; Returns NaN if either luminance is non-finite or outside [0.0, 1.1].
+  (def apca-from-y ((y-txt f64) (y-bg f64)) -> f64
+    (if (or (not (f64= (f64- y-txt y-txt) 0.0)) (not (f64= (f64- y-bg y-bg) 0.0))
+            (f64< y-txt 0.0) (f64> y-txt 1.1) (f64< y-bg 0.0) (f64> y-bg 1.1))
+      (f64/ 0.0 0.0)
+      (let* ((yt (apca-soft-clamp y-txt))
+             (yb (apca-soft-clamp y-bg))
+             (sapc (apca-raw-sapc yt yb)))
+        (cond
+          ((not (f64< sapc 0.1)) (f64* (f64- sapc 0.027) 100.0))
+          ((not (f64> sapc -0.1)) (f64* (f64+ sapc 0.027) 100.0))
+          (t 0.0)))))
+
+  ;; Signed APCA-W3 (0.0.98G-4g) Lc contrast in [-108.0 .. +106.1].
+  ;; Positive = dark text on light background (BoW); negative = light text on dark background (WoB).
+  ;; Returns NaN if either rgb24 is outside [0..16777215].
+  (def apca-contrast-lc ((txt-rgb24 i64) (bg-rgb24 i64)) -> f64
+    (apca-from-y (apca-luminance txt-rgb24) (apca-luminance bg-rgb24)))
+
+  ;; Alias for apca-contrast-lc.
+  (def apca-contrast ((txt-rgb24 i64) (bg-rgb24 i64)) -> f64
+    (apca-contrast-lc txt-rgb24 bg-rgb24))
+
+  ;; Rounded integer APCA Lc * 10 (e.g. +1060 for black-on-white, -1079 for white-on-black),
+  ;; or -9999 if either rgb24 is invalid.
+  (def apca-contrast-x10 ((txt-rgb24 i64) (bg-rgb24 i64)) -> i64
+    (let ((lc (apca-contrast-lc txt-rgb24 bg-rgb24)))
+      (if (not (f64= lc lc))
+        -9999
+        (let ((scaled (f64* lc 10.0)))
+          (if (f64< scaled 0.0)
+            (fx- 0 (f64->int (f64+ (f64- 0.0 scaled) 0.5)))
+            (f64->int (f64+ scaled 0.5)))))))
+
+  ;; Returns 1 if |apca-contrast-x10| >= min-abs-lc-x10, 0 if below, -1 if invalid input.
+  (def apca-passes? ((txt-rgb24 i64) (bg-rgb24 i64) (min-abs-lc-x10 i64)) -> i64
+    (let ((lc10 (apca-contrast-x10 txt-rgb24 bg-rgb24)))
+      (cond
+        ((or (fx= lc10 -9999) (fx< min-abs-lc-x10 0)) -1)
+        ((or (fx>= lc10 min-abs-lc-x10) (fx<= lc10 (fx- 0 min-abs-lc-x10))) 1)
+        (t 0)))))

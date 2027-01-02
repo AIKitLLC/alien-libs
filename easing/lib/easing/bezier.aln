@@ -1,0 +1,122 @@
+;;; lib/easing/bezier.aln -- CSS cubic-bezier(x1, y1, x2, y2) solver & damped spring physics in Q16 fixed-point.
+;;; Pure standalone leaf (--caps none --strict-types, zero imports).
+;;; Q16 convention matches easing.aln: 65536 represents 1.0.
+
+(module easing.bezier
+  (export SpringState make-SpringState SpringState-pos SpringState-vel
+          bezier-ease bezier-css-ease bezier-css-ease-in bezier-css-ease-out bezier-css-ease-in-out
+          spring-step-q16 spring-settled?)
+
+  ;; Damped harmonic oscillator state in Q16 fixed point (pos in Q16 units, vel in Q16 units/sec).
+  (struct SpringState
+    (pos i64)
+    (vel i64))
+
+  ;; Round finite f64 to nearest i64 (halfway at -0.5 rounds toward 0, halfway at +0.5 rounds up).
+  (def- round-i64 ((x f64)) -> i64
+    (f64->int (if (f64< x -0.5) (f64- x 0.5) (f64+ x 0.5))))
+
+  ;; Cubic Bezier coordinate B(u) = ((a*u + b)*u + c)*u where P0=0, P3=1.
+  (def- bez-eval ((a f64) (b f64) (c f64) (u f64)) -> f64
+    (f64* (f64-fma (f64-fma a u b) u c) u))
+
+  ;; First derivative B'(u) = (3*a*u + 2*b)*u + c.
+  (def- bez-deriv ((a f64) (b f64) (c f64) (u f64)) -> f64
+    (f64-fma (f64-fma (f64* 3.0 a) u (f64* 2.0 b)) u c))
+
+  ;; Safeguarded Newton-bisection (rtsafe) solving B_x(u) = xf over [0, 1] in 12 iterations.
+  (def- solve-u ((ax f64) (bx f64) (cx f64) (xf f64)
+                 (lo f64) (hi f64) (u f64) (rem i64)) -> f64
+    (if (fx= rem 0)
+      u
+      (let ((err (f64- (bez-eval ax bx cx u) xf)))
+        (if (f64= err 0.0)
+          u
+          (let* ((neg (f64< err 0.0))
+                 (nlo (if neg u lo))
+                 (nhi (if neg hi u))
+                 (dx (bez-deriv ax bx cx u))
+                 (cand (f64- u (f64/ err dx)))
+                 (nu (if (and (f64= cand cand) (not (f64< cand nlo)) (not (f64> cand nhi)))
+                       cand
+                       (f64* 0.5 (f64+ nlo nhi)))))
+            (solve-u ax bx cx xf nlo nhi nu (fx- rem 1)))))))
+
+  ;; CSS cubic-bezier(x1, y1, x2, y2) evaluated at Q16 input x (0..65536), returning Q16 output.
+  ;; Control x1 and x2 must lie in [0, 65536]; y1 and y2 may overshoot outside [0, 65536].
+  ;; Guarantees exact endpoints bezier-ease(..., 0) = 0 and bezier-ease(..., 65536) = 65536.
+  (def bezier-ease ((x1 i64) (y1 i64) (x2 i64) (y2 i64) (x i64)) -> i64
+    (cond
+      ((or (fx< x1 0) (fx> x1 65536) (fx< x2 0) (fx> x2 65536))
+       (error "easing: bezier control x must be in [0, 65536]" x1 x2))
+      ((fx< x 1) 0)
+      ((fx> x 65535) 65536)
+      (t
+       (let* ((inv 1.52587890625e-5)
+              (fx1 (f64* (f64 x1) inv))
+              (fx2 (f64* (f64 x2) inv))
+              (fy1 (f64* (f64 y1) inv))
+              (fy2 (f64* (f64 y2) inv))
+              (xf (f64* (f64 x) inv))
+              (cx (f64* 3.0 fx1))
+              (bx (f64- (f64* 3.0 (f64- fx2 fx1)) cx))
+              (ax (f64- (f64- 1.0 cx) bx))
+              (cy (f64* 3.0 fy1))
+              (by (f64- (f64* 3.0 (f64- fy2 fy1)) cy))
+              (ay (f64- (f64- 1.0 cy) by))
+              (u (solve-u ax bx cx xf 0.0 1.0 xf 12)))
+         (round-i64 (f64* (bez-eval ay by cy u) 65536.0))))))
+
+  ;; Standard CSS easing presets in Q16 fixed point.
+  ;; CSS ease: cubic-bezier(0.25, 0.1, 0.25, 1.0)
+  (def bezier-css-ease ((x i64)) -> i64
+    (bezier-ease 16384 6554 16384 65536 x))
+
+  ;; CSS ease-in: cubic-bezier(0.42, 0.0, 1.0, 1.0)
+  (def bezier-css-ease-in ((x i64)) -> i64
+    (bezier-ease 27525 0 65536 65536 x))
+
+  ;; CSS ease-out: cubic-bezier(0.0, 0.0, 0.58, 1.0)
+  (def bezier-css-ease-out ((x i64)) -> i64
+    (bezier-ease 0 0 38011 65536 x))
+
+  ;; CSS ease-in-out: cubic-bezier(0.42, 0.0, 0.58, 1.0)
+  (def bezier-css-ease-in-out ((x i64)) -> i64
+    (bezier-ease 27525 0 38011 65536 x))
+
+  ;; One semi-implicit (symplectic) Euler step of a damped harmonic spring in Q16 fixed point:
+  ;;   a = -stiffness * (pos - target) - damping * vel
+  ;;   vel' = vel + a * dt
+  ;;   pos' = pos + vel' * dt
+  ;; All arguments are Q16 fixed-point values (65536 = 1.0). Fails closed on negative stiffness/damping/dt.
+  (def spring-step-q16 ((pos i64) (vel i64) (target i64)
+                        (stiffness-q16 i64) (damping-q16 i64) (dt-q16 i64)) -> SpringState
+    (cond
+      ((or (fx< stiffness-q16 0) (fx< damping-q16 0) (fx< dt-q16 0))
+       (error "easing: spring parameters must be >= 0" stiffness-q16 damping-q16 dt-q16))
+      ((fx= dt-q16 0) (make-SpringState pos vel))
+      (t
+       (let* ((inv 1.52587890625e-5)
+              (p (f64* (f64 pos) inv))
+              (v (f64* (f64 vel) inv))
+              (tgt (f64* (f64 target) inv))
+              (k (f64* (f64 stiffness-q16) inv))
+              (c (f64* (f64 damping-q16) inv))
+              (dt (f64* (f64 dt-q16) inv))
+              (acc (f64- (f64* (f64- 0.0 k) (f64- p tgt)) (f64* c v)))
+              (v1 (f64-fma acc dt v))
+              (p1 (f64-fma v1 dt p)))
+         (make-SpringState (round-i64 (f64* p1 65536.0))
+                           (round-i64 (f64* v1 65536.0)))))))
+
+  ;; Branchless |x| for 61-bit signed fixnums (zero boundary mutant).
+  (def- abs-i64 ((x i64)) -> i64
+    (let ((m (fxshr x 60)))
+      (fx- (fxxor x m) m)))
+
+  ;; True iff spring position is within pos-eps of target and |vel| <= vel-eps.
+  (def spring-settled? ((st SpringState) (target i64) (pos-eps i64) (vel-eps i64)) -> bool
+    (if (or (fx< pos-eps 0) (fx< vel-eps 0))
+      (error "easing: spring tolerances must be >= 0" pos-eps vel-eps)
+      (and (fx<= (abs-i64 (fx- (SpringState-pos st) target)) pos-eps)
+           (fx<= (abs-i64 (SpringState-vel st)) vel-eps)))))

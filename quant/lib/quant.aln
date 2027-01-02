@@ -5,8 +5,12 @@
   (import quant.q4 :as q4)
   (import quant.q8 :as q8)
   (import quant.nf4 :as nf4)
+  (import quant.metrics :as mt)
   (export QUANT-Q4-0-BLOCK-SIZE QUANT-Q4-K-BLOCK-SIZE QUANT-Q8-0-BLOCK-SIZE QUANT-NF4-BLOCK-SIZE
-          quant-q4-0-row-bytes quant-q4-k-row-bytes quant-q8-0-block-count quant-nf4-codebook-ref)
+          quant-q4-0-row-bytes quant-q4-k-row-bytes quant-q8-0-block-count quant-nf4-codebook-ref
+          quant-mse quant-rmse quant-max-abs-err quant-sqnr-db quant-cosine-sim
+          quant-i8-sym dequant-i8-sym quant-i8-sym-scale quant-i8-sym-qs
+          quant-i8-asym dequant-i8-asym quant-i8-asym-scale quant-i8-asym-zero-point quant-i8-asym-qs)
 
   (def QUANT-Q4-0-BLOCK-SIZE () -> i64 (q4/Q4-0-BLOCK-SIZE))
   (def QUANT-Q4-K-BLOCK-SIZE () -> i64 (q4/Q4-K-BLOCK-SIZE))
@@ -16,4 +20,21 @@
   (def quant-q4-0-row-bytes ((cols i64)) -> i64 (q4/q4-0-row-bytes cols))
   (def quant-q4-k-row-bytes ((cols i64)) -> i64 (q4/q4-k-row-bytes cols))
   (def quant-q8-0-block-count ((n i64)) -> i64 (q8/q8k-block-count n))
-  (def quant-nf4-codebook-ref ((idx i64)) -> f64 (nf4/nf4-codebook-ref idx)))
+  (def quant-nf4-codebook-ref ((idx i64)) -> f64 (nf4/nf4-codebook-ref idx))
+
+  ;; ---- Quantization Metrics & Per-Tensor INT8 Re-Exports (pure leaf quant.metrics) ----
+
+  (def quant-mse ((ref f32-vec) (hat f32-vec)) -> f64 (mt/quant-mse ref hat))
+  (def quant-rmse ((ref f32-vec) (hat f32-vec)) -> f64 (mt/quant-rmse ref hat))
+  (def quant-max-abs-err ((ref f32-vec) (hat f32-vec)) -> f64 (mt/quant-max-abs-err ref hat))
+  (def quant-sqnr-db ((ref f32-vec) (hat f32-vec)) -> f64 (mt/quant-sqnr-db ref hat))
+  (def quant-cosine-sim ((ref f32-vec) (hat f32-vec)) -> f64 (mt/quant-cosine-sim ref hat))
+  (def quant-i8-sym ((src f32-vec)) -> mt/QuantI8Sym (mt/quant-i8-sym src))
+  (def dequant-i8-sym ((q mt/QuantI8Sym)) -> f32-vec (mt/dequant-i8-sym q))
+  (def quant-i8-sym-scale ((q mt/QuantI8Sym)) -> f64 (mt/QuantI8Sym-scale q))
+  (def quant-i8-sym-qs ((q mt/QuantI8Sym)) -> u8-vec (mt/QuantI8Sym-qs q))
+  (def quant-i8-asym ((src f32-vec)) -> mt/QuantI8Asym (mt/quant-i8-asym src))
+  (def dequant-i8-asym ((q mt/QuantI8Asym)) -> f32-vec (mt/dequant-i8-asym q))
+  (def quant-i8-asym-scale ((q mt/QuantI8Asym)) -> f64 (mt/QuantI8Asym-scale q))
+  (def quant-i8-asym-zero-point ((q mt/QuantI8Asym)) -> i64 (mt/QuantI8Asym-zero-point q))
+  (def quant-i8-asym-qs ((q mt/QuantI8Asym)) -> u8-vec (mt/QuantI8Asym-qs q)))

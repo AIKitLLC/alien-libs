@@ -1,14 +1,23 @@
-;;; lib/subtitle.aln -- Subtitle, Vosk JSON, and SenseVoice rich-tag formatters.
-;;; Pure (--strict-types --caps none) leaf covering SRT/VTT/CSV/LRC/JSON and tag stripping.
+;;; lib/subtitle.aln -- Subtitle, Vosk JSON, and SenseVoice rich-tag formatters, parsers, sync & ASS.
+;;; Pure (--strict-types --caps none) module composing standalone zero-import leaves:
+;;;   - subtitle.parser (SRT & WebVTT strict parser)
+;;;   - subtitle.sync   (linear shift, FPS drift resync, overlap clamp, empty-cue filter)
+;;;   - subtitle.ass    (ASS/SSA v4+ Dialogue formatter & inline {}/<> tag stripper)
 
 (module subtitle
   (import sjson :as sj)
   (import ml.math_pure :as mp)
+  (import subtitle.parser :as sp)
+  (import subtitle.sync :as sy)
+  (import subtitle.ass :as sa)
   (export WordSpan make-wordspan wordspan-text wordspan-t-start wordspan-t-end wordspan-t-word wordspan-logp wordspan-join
           Cue make-cue cue-idx cue-start-s cue-end-s cue-text
           format-ts-srt format-ts-vtt format-ts-lrc
           words-to-cues cues-to-srt cues-to-vtt cues-to-csv cues-to-lrc cues-to-json
-          vosk-result-json strip-rich-tags keep-rich-tags)
+          vosk-result-json strip-rich-tags keep-rich-tags
+          strip-utf8-bom parse-ts-ms parse-srt parse-vtt
+          shift-ms scale-fps-ms cues-shift-ms cues-scale-fps cues-clamp-overlaps cues-filter-empty
+          format-ts-ass escape-ass-text format-ass-header format-ass-dialogue cues-to-ass strip-cue-tags)
 
   ;; Timed word span produced by an ASR decoder or aligner.
   (struct WordSpan
@@ -353,4 +362,97 @@
 
   ;; Strips all inline SenseVoice "<|...|>" rich tags while leaving unclosed text intact.
   (def strip-rich-tags ((s str)) -> str
-    (at (keep-rich-tags s) 1)))
+    (at (keep-rich-tags s) 1))
+
+  ;; ---- Re-exported zero-import leaves: subtitle.parser, subtitle.sync, subtitle.ass ----
+
+  (def strip-utf8-bom ((s str)) -> str (sp/strip-utf8-bom s))
+  (def parse-ts-ms ((s str) (start i64) (end i64)) -> i64 (sp/parse-ts-ms s start end))
+
+  (def- parsed->cues-loop ((src (vec sp/ParsedCue)) (i i64) (n i64) (acc (vec Cue))) -> (vec Cue)
+    (if (fx= i n)
+      acc
+      (let ((c (vec-ref src i)))
+        (parsed->cues-loop src (fx+ i 1) n
+          (vec-push acc (make-cue (sp/parsedcue-idx c)
+                                  (f64/ (f64 (sp/parsedcue-start-ms c)) 1000.0)
+                                  (f64/ (f64 (sp/parsedcue-end-ms c)) 1000.0)
+                                  (sp/parsedcue-text c)))))))
+
+  ;; Strictly parses SubRip (.srt) text back into Cue records (full cues-to-srt <-> parse-srt roundtrip).
+  (def parse-srt ((src str)) -> (vec Cue)
+    (let* ((raw (sp/parse-srt-raw src))
+           ((empty (vec Cue)) (vec)))
+      (parsed->cues-loop raw 0 (vec-len raw) empty)))
+
+  ;; Strictly parses WebVTT (.vtt) text back into Cue records (full cues-to-vtt <-> parse-vtt roundtrip).
+  (def parse-vtt ((src str)) -> (vec Cue)
+    (let* ((raw (sp/parse-vtt-raw src))
+           ((empty (vec Cue)) (vec)))
+      (parsed->cues-loop raw 0 (vec-len raw) empty)))
+
+  (def shift-ms ((ts-ms i64) (delta-ms i64)) -> i64 (sy/shift-ms ts-ms delta-ms))
+  (def scale-fps-ms ((ts-ms i64) (src-fps f64) (dst-fps f64)) -> i64 (sy/scale-fps-ms ts-ms src-fps dst-fps))
+
+  (def- cues->sync-loop ((src (vec Cue)) (i i64) (n i64) (acc (vec sy/SyncCue))) -> (vec sy/SyncCue)
+    (if (fx= i n)
+      acc
+      (let ((c (vec-ref src i)))
+        (cues->sync-loop src (fx+ i 1) n
+          (vec-push acc (sy/make-synccue (cue-idx c)
+                                         (clamp-time-ms (cue-start-s c))
+                                         (clamp-time-ms (cue-end-s c))
+                                         (cue-text c)))))))
+
+  (def- sync->cues-loop ((src (vec sy/SyncCue)) (i i64) (n i64) (acc (vec Cue))) -> (vec Cue)
+    (if (fx= i n)
+      acc
+      (let ((c (vec-ref src i)))
+        (sync->cues-loop src (fx+ i 1) n
+          (vec-push acc (make-cue (sy/synccue-idx c)
+                                  (f64/ (f64 (sy/synccue-start-ms c)) 1000.0)
+                                  (f64/ (f64 (sy/synccue-end-ms c)) 1000.0)
+                                  (sy/synccue-text c)))))))
+
+  (def cues-shift-ms ((cues (vec Cue)) (delta-ms i64)) -> (vec Cue)
+    (let* (((es (vec sy/SyncCue)) (vec))
+           ((ec (vec Cue)) (vec))
+           (shifted (sy/sync-cues-shift (cues->sync-loop cues 0 (vec-len cues) es) delta-ms)))
+      (sync->cues-loop shifted 0 (vec-len shifted) ec)))
+
+  (def cues-scale-fps ((cues (vec Cue)) (src-fps f64) (dst-fps f64)) -> (vec Cue)
+    (let* (((es (vec sy/SyncCue)) (vec))
+           ((ec (vec Cue)) (vec))
+           (scaled (sy/sync-cues-scale-fps (cues->sync-loop cues 0 (vec-len cues) es) src-fps dst-fps)))
+      (sync->cues-loop scaled 0 (vec-len scaled) ec)))
+
+  (def cues-clamp-overlaps ((cues (vec Cue))) -> (vec Cue)
+    (let* (((es (vec sy/SyncCue)) (vec))
+           ((ec (vec Cue)) (vec))
+           (clamped (sy/sync-cues-clamp-overlaps (cues->sync-loop cues 0 (vec-len cues) es))))
+      (sync->cues-loop clamped 0 (vec-len clamped) ec)))
+
+  (def cues-filter-empty ((cues (vec Cue))) -> (vec Cue)
+    (let* (((es (vec sy/SyncCue)) (vec))
+           ((ec (vec Cue)) (vec))
+           (kept (sy/sync-cues-filter-empty (cues->sync-loop cues 0 (vec-len cues) es))))
+      (sync->cues-loop kept 0 (vec-len kept) ec)))
+
+  (def format-ts-ass ((sec f64)) -> str (sa/format-ts-ass sec))
+  (def escape-ass-text ((s str)) -> str (sa/escape-ass-text s))
+  (def format-ass-header ((title str) (play-res-x i64) (play-res-y i64)) -> str
+    (sa/format-ass-header title play-res-x play-res-y))
+  (def format-ass-dialogue ((layer i64) (start-s f64) (end-s f64) (style str) (text str)) -> str
+    (sa/format-ass-dialogue layer start-s end-s style text))
+  (def strip-cue-tags ((s str)) -> str (sa/strip-cue-tags s))
+
+  (def- ass-loop ((cues (vec Cue)) (n i64) (i i64) (out !strbuf)) -> str
+    (if (fx= i n)
+      (strbuf-to-str out)
+      (let* ((c (vec-ref cues i))
+             ((o1 !strbuf) (strbuf-push-str! out (sa/format-ass-dialogue 0 (cue-start-s c) (cue-end-s c) "Default" (cue-text c)))))
+        (ass-loop cues n (fx+ i 1) (strbuf-push-byte! o1 10)))))
+
+  ;; Exports cues as a full ASS/SSA v4+ script string with [Script Info], [V4+ Styles], and [Events].
+  (def cues-to-ass ((cues (vec Cue)) (title str)) -> str
+    (ass-loop cues (vec-len cues) 0 (strbuf-push-str! (strbuf-new 256) (sa/format-ass-header title 1920 1080)))))

@@ -1,0 +1,956 @@
+;;; lib/pitcore/sexpr.aln -- O(N) S-expression lexer, paren table, AST helpers, coverage instrumenter, imports, and caller-expansion diff.
+;;; Strictly --caps none --strict-types (zero stdlib or external package imports).
+
+(module pitcore.sexpr
+  (import pitcore.types :as ty)
+  (export
+    LexTok make-lextok lextok-ttype lextok-start lextok-end lextok-line lextok-col lextok-text
+    SuppressRule make-suppressrule suppressrule-mode suppressrule-line suppressrule-end-line suppressrule-kind suppressrule-fn-name
+    scan-atom-end lex-alien-with-suppress build-rparen-table
+    skip-form tok-is-atom? has-at-least-2-args? skip-decl-head?
+    expr-has-narrowing? if-cond-is-narrowing? bool-comb-has-narrowing? def-body-info
+    lambda-body-info extract-def-name toks-has-linear? toks-has-bang?
+    let-bindings-have-linear? binding-head-is-t? params-bind-t? let-bindings-bind-t?
+    pit-instrument-coverage pit-extract-imports pit-per-fn-hashes pit-expand-diff-callers)
+
+
+  ;; Suppression rule parsed from anchored `pit:ignore*` line comments.
+  (struct SuppressRule
+    (mode i64)
+    (line i64)
+    (end-line i64)
+    (kind i64)
+    (fn-name str))
+
+  ;; Internal function span for caller-expansion diff (`A09`).
+  (struct FnSpan
+    (name str)
+    (start-line i64)
+    (end-line i64)
+    (body-tok i64)
+    (end-tok i64))
+
+  ;; Internal lexer token with exact byte span and 1-based line/col.
+  (struct LexTok
+    (ttype i64)
+    (start i64)
+    (end i64)
+    (line i64)
+    (col i64)
+    (text str))
+
+  ;; Scans string body after opening `"`. Returns `(vec end-idx end-line end-col closed?)`.
+  (def- scan-string-end ((s str) (i i64) (n i64) (ln i64) (cl i64)) -> (tuple i64 i64 i64 bool)
+    (if (fx>= i n)
+      (vec n ln cl nil)
+      (let ((c (byte s i)))
+        (cond
+          ((fx= c 92) ;; backslash escape
+           (if (fx< (fx+ i 1) n)
+             (let ((c2 (byte s (fx+ i 1))))
+               (if (fx= c2 10)
+                 (scan-string-end s (fx+ i 2) n (fx+ ln 1) 1)
+                 (scan-string-end s (fx+ i 2) n ln (fx+ cl 2))))
+             (vec n ln cl nil)))
+          ((fx= c 34) (vec (fx+ i 1) ln (fx+ cl 1) t))
+          ((fx= c 10) (scan-string-end s (fx+ i 1) n (fx+ ln 1) 1))
+          (t (scan-string-end s (fx+ i 1) n ln (fx+ cl 1)))))))
+
+  (def- sx-delim-byte? ((c i64)) -> bool
+    (and (fx<= c 59)
+         (or (fx= c 32) (fx= c 9) (fx= c 10) (fx= c 13)
+             (fx= c 40) (fx= c 41) (fx= c 59) (fx= c 34))))
+
+  (def scan-atom-end ((s str) (i i64) (n i64)) -> i64
+    (if (or (fx>= i n) (sx-delim-byte? (byte s i)))
+      i
+      (scan-atom-end s (fx+ i 1) n)))
+
+  (def- push-bracket-kinds ((s str) (i i64) (st i64) (en i64) (mode i64) (ln i64) (fn-name str)
+                            (acc (pvec SuppressRule))) -> (pvec SuppressRule)
+    (cond
+      ((fx= i en)
+       (let ((k (ty/kind-from-label (ty/trim-str (sub s st en)))))
+         (if (fx> k 0) (pvec-push acc (make-suppressrule mode ln -1 k fn-name)) acc)))
+      ((fx= (byte s i) 44)
+       (let* ((k (ty/kind-from-label (ty/trim-str (sub s st i))))
+              (acc2 (if (fx> k 0) (pvec-push acc (make-suppressrule mode ln -1 k fn-name)) acc)))
+         (push-bracket-kinds s (fx+ i 1) (fx+ i 1) en mode ln fn-name acc2)))
+      (t (push-bracket-kinds s (fx+ i 1) st en mode ln fn-name acc))))
+
+  (def- skip-semis-and-hspace ((s str) (i i64) (n i64)) -> i64
+    (if (and (fx< i n) (or (fx= (byte s i) 59) (ty/hspace-byte? (byte s i))))
+      (skip-semis-and-hspace s (fx+ i 1) n)
+      i))
+
+  (def- skip-hspace ((s str) (i i64) (n i64)) -> i64
+    (if (and (fx< i n) (ty/hspace-byte? (byte s i)))
+      (skip-hspace s (fx+ i 1) n)
+      i))
+
+  ;; True iff byte at `pos` is a valid boundary right after a directive keyword.
+  (def- directive-boundary? ((s str) (pos i64) (n i64)) -> bool
+    (if (fx>= pos n)
+      t
+      (let ((c (byte s pos)))
+        (or (ty/ws-byte? c) (fx= c 91) (fx= c 59) (fx= c 58)))))
+
+  (def- scan-fn-name-end ((s str) (i i64) (n i64)) -> i64
+    (if (or (fx>= i n) (ty/ws-byte? (byte s i)) (fx= (byte s i) 59))
+      i
+      (scan-fn-name-end s (fx+ i 1) n)))
+
+  ;; Parses `<fn-name>` strictly after horizontal whitespace following `pit:ignore-fn[...]`.
+  (def- parse-ignore-fn-target ((cmt str) (after i64) (n i64)) -> str
+    (let ((ns (skip-hspace cmt after n)))
+      (if (fx<= ns after)
+        ""
+        (let* ((ne0 (scan-fn-name-end cmt ns n))
+               (ne (if (fx= (byte cmt (fx- ne0 1)) 58)
+                     (fx- ne0 1)
+                     ne0)))
+          (if (or (fx= ne ns)
+                  (let ((c0 (byte cmt ns)))
+                    (or (fx= c0 58) (fx= c0 40) (fx= c0 41) (fx= c0 34) (fx= c0 91))))
+            ""
+            (sub cmt ns ne))))))
+
+  ;; Matches anchored directive keyword at `p`, returning `(mode . after-pos)` or `(-1 . p)`.
+  ;; Longer prefixes are checked before shorter ones (`next-line`/`file`/`start`/`end`/`fn` before `ignore`).
+  (def- match-directive-kw ((cmt str) (p i64) (n i64)) -> (pair i64 i64)
+    (let ((b0 (byte cmt p)))
+      (cond
+        ((fx= b0 112)
+         (cond
+           ((and (ty/str-starts-at? cmt p n "pit:ignore-next-line")
+                 (directive-boundary? cmt (fx+ p 20) n))
+            (cons 1 (fx+ p 20)))
+           ((and (ty/str-starts-at? cmt p n "pit:ignore-file")
+                 (directive-boundary? cmt (fx+ p 15) n))
+            (cons 2 (fx+ p 15)))
+           ((and (ty/str-starts-at? cmt p n "pit:ignore-start")
+                 (directive-boundary? cmt (fx+ p 16) n))
+            (cons 3 (fx+ p 16)))
+           ((and (ty/str-starts-at? cmt p n "pit:ignore-end")
+                 (directive-boundary? cmt (fx+ p 14) n))
+            (cons 5 (fx+ p 14)))
+           ((and (ty/str-starts-at? cmt p n "pit:ignore-fn")
+                 (directive-boundary? cmt (fx+ p 13) n))
+            (cons 4 (fx+ p 13)))
+           ((and (ty/str-starts-at? cmt p n "pit:ignore")
+                 (directive-boundary? cmt (fx+ p 10) n))
+            (cons 0 (fx+ p 10)))
+           (t (cons -1 p))))
+        ((fx= b0 64)
+         (cond
+           ((and (ty/str-starts-at? cmt p n "@pit-ignore-next-line")
+                 (directive-boundary? cmt (fx+ p 21) n))
+            (cons 1 (fx+ p 21)))
+           ((and (ty/str-starts-at? cmt p n "@pit-ignore-file")
+                 (directive-boundary? cmt (fx+ p 16) n))
+            (cons 2 (fx+ p 16)))
+           ((and (ty/str-starts-at? cmt p n "@pit-ignore-start")
+                 (directive-boundary? cmt (fx+ p 17) n))
+            (cons 3 (fx+ p 17)))
+           ((and (ty/str-starts-at? cmt p n "@pit-ignore-end")
+                 (directive-boundary? cmt (fx+ p 15) n))
+            (cons 5 (fx+ p 15)))
+           ((and (ty/str-starts-at? cmt p n "@pit-ignore-fn")
+                 (directive-boundary? cmt (fx+ p 14) n))
+            (cons 4 (fx+ p 14)))
+           ((and (ty/str-starts-at? cmt p n "@pit-ignore")
+                 (directive-boundary? cmt (fx+ p 11) n))
+            (cons 0 (fx+ p 11)))
+           (t (cons -1 p))))
+        (t (cons -1 p)))))
+
+  ;; Parses one or more leading `pit:ignore*` / `@pit-ignore*` directives anchored at comment start.
+  ;; Rejects prose comments (`; see pit:ignore-file docs`), empty `[]`, and unclosed `[` brackets.
+  ;; Preserves optional trailing reason text after whitespace or `:`.
+  (def- parse-directive-seq ((cmt str) (i i64) (n i64) (ln i64)
+                             (acc (pvec SuppressRule))) -> (pvec SuppressRule)
+    (let ((p (skip-hspace cmt i n)))
+      (if (fx>= p n)
+        acc
+        (let* ((mk (match-directive-kw cmt p n))
+               (mode (car mk))
+               (after (cdr mk)))
+          (cond
+            ((fx< mode 0) acc)
+            ((fx= mode 5)
+             (parse-directive-seq cmt after n ln
+                                  (pvec-push acc (make-suppressrule 5 ln ln 0 ""))))
+            ((and (fx< after n) (fx= (byte cmt after) 91))
+             ;; Bracketed kind list: must have matching ']' and non-empty body!
+             (let ((rb (ty/find-byte-in cmt 93 after n)))
+               (cond
+                 ((fx= rb -1) acc)
+                 ((fx= mode 4)
+                  (let ((st (fx+ after 1)))
+                    (push-bracket-kinds cmt st st rb 4 ln
+                                        (parse-ignore-fn-target cmt (fx+ rb 1) n) acc)))
+                 (t
+                  (let ((st (fx+ after 1)))
+                    (parse-directive-seq cmt (fx+ rb 1) n ln
+                                         (push-bracket-kinds cmt st st rb mode ln "" acc)))))))
+            ((fx= mode 4)
+             (pvec-push acc (make-suppressrule 4 ln -1 0 (parse-ignore-fn-target cmt after n))))
+            (t
+             (parse-directive-seq cmt after n ln
+                                  (pvec-push acc (make-suppressrule mode ln -1 0 "")))))))))
+
+  (def- lex-loop ((s str) (i i64) (n i64) (ln i64) (cl i64)
+                  (acc (pvec LexTok)) (sup (pvec SuppressRule)))
+    -> (pair (pvec LexTok) (pvec SuppressRule))
+    (if (fx>= i n)
+      (cons acc sup)
+      (let ((c (byte s i)))
+        (cond
+          ((fx= c 10) (lex-loop s (fx+ i 1) n (fx+ ln 1) 1 acc sup))
+          ((or (fx= c 32) (fx= c 9) (fx= c 13))
+           (lex-loop s (fx+ i 1) n ln (fx+ cl 1) acc sup))
+          ((fx= c 59) ;; ';' comment (zero-alloc anchored pit:ignore directive check)
+           (let* ((e (ty/skip-line-comment s (fx+ i 1) n))
+                  (p0 (skip-semis-and-hspace s (fx+ i 1) e))
+                  (sup2 (parse-directive-seq s p0 e ln sup)))
+             (lex-loop s e n ln cl acc sup2)))
+          ((fx= c 40) ;; '('
+           (lex-loop s (fx+ i 1) n ln (fx+ cl 1)
+                     (pvec-push acc (make-lextok 1 i i ln cl "(")) sup))
+          ((fx= c 41) ;; ')'
+           (lex-loop s (fx+ i 1) n ln (fx+ cl 1)
+                     (pvec-push acc (make-lextok 2 i (fx+ i 1) ln cl ")")) sup))
+          ((fx= c 34) ;; '"'
+           (let* ((res (scan-string-end s (fx+ i 1) n ln (fx+ cl 1)))
+                  (e (at res 0))
+                  (ln2 (at res 1))
+                  (cl2 (at res 2)))
+             (if (at res 3)
+               (lex-loop s e n ln2 cl2
+                         (pvec-push acc (make-lextok 4 i e ln cl (sub s i e))) sup)
+               (cons acc sup))))
+          ((or (fx= c 39) (fx= c 96)) ;; '\'' or '`' quote/quasiquote reader prefix
+           (lex-loop s (fx+ i 1) n ln (fx+ cl 1)
+                     (pvec-push acc (make-lextok 5 i i ln cl "'")) sup))
+          ((fx= c 44) ;; ',' or ',@' unquote reader prefix
+           (if (and (fx< (fx+ i 1) n) (fx= (byte s (fx+ i 1)) 64))
+             (lex-loop s (fx+ i 2) n ln (fx+ cl 2)
+                       (pvec-push acc (make-lextok 6 i i ln cl ",@")) sup)
+             (lex-loop s (fx+ i 1) n ln (fx+ cl 1)
+                       (pvec-push acc (make-lextok 6 i i ln cl ",")) sup)))
+          (t
+           (let* ((e (scan-atom-end s i n))
+                  (w (fx- e i)))
+             (lex-loop s e n ln (fx+ cl w)
+                       (pvec-push acc (make-lextok 3 i e ln cl (sub s i e))) sup)))))))
+
+  (def lex-alien-with-suppress ((src str)) -> (pair (pvec LexTok) (pvec SuppressRule))
+    (lex-loop src 0 (len src) 1 1 (pvec-empty) (pvec-empty)))
+
+  ;; ------------------------------------------------------------------
+  ;; Phase 2: O(N) Precomputed Paren Table & Structural Helpers
+  ;; ------------------------------------------------------------------
+  (def- build-rparen-loop ((toks (pvec LexTok)) (i i64) (n i64)
+                           (stk (list i64)) (tbl !i64-vec)) -> i64-vec
+    (if (fx>= i n)
+      tbl
+      (let ((tt (lextok-ttype (pvec-ref toks i))))
+        (cond
+          ((fx= tt 1)
+           (build-rparen-loop toks (fx+ i 1) n (cons i stk) tbl))
+          ((fx= tt 2)
+           (if (null stk)
+             (build-rparen-loop toks (fx+ i 1) n stk tbl)
+             (build-rparen-loop toks (fx+ i 1) n (cdr stk) (i64-vec-set tbl (car stk) i))))
+          (t
+           (build-rparen-loop toks (fx+ i 1) n stk tbl))))))
+
+  ;; Builds matching RPAREN index table in a single O(N) in-place unboxed i64-vec pass.
+  (def build-rparen-table ((toks (pvec LexTok))) -> i64-vec
+    (let ((n (pvec-len toks)))
+      (build-rparen-loop toks 0 n nil (i64-vec-make n -1))))
+
+
+  ;; O(1) form skipper (handles balanced lists and chained quote/unquote prefixes).
+  (def skip-form ((toks (pvec LexTok)) (rp-tbl i64-vec) (idx i64) (n i64) (depth i64)) -> i64
+    (if (or (fx>= idx n) (fx>= depth 64))
+      n
+      (let ((tt (lextok-ttype (pvec-ref toks idx))))
+        (cond
+          ((fx= tt 1)
+           (let ((rp (i64-vec-ref rp-tbl idx)))
+             (if (fx= rp -1) n (fx+ rp 1))))
+          ((or (fx= tt 5) (fx= tt 6))
+           (skip-form toks rp-tbl (fx+ idx 1) n (fx+ depth 1)))
+          (t (fx+ idx 1))))))
+
+  ;; True iff token `idx` is an atom equal to `kw`.
+  ;; Callers guarantee `0 <= idx <= n < (pvec-len toks)` and `toks[n]` is `)` (`ttype == 2`).
+  (def tok-is-atom? ((toks (pvec LexTok)) (idx i64) (n i64) (kw str)) -> bool
+    (let ((tk (pvec-ref toks idx)))
+      (and (fx= (lextok-ttype tk) 3) (equal (lextok-text tk) kw))))
+
+  ;; O(1) check whether a call's argument list starting at `first-arg` has >= 2 arguments.
+  (def has-at-least-2-args? ((toks (pvec LexTok)) (rp-tbl i64-vec)
+                              (first-arg i64) (rp i64)) -> bool
+    (fx< (skip-form toks rp-tbl first-arg rp 0) rp))
+
+  ;; True iff a form head is a non-executable declaration/metadata/formal-contract/quote form.
+  (def skip-decl-head? ((head str)) -> bool
+    (let ((c0 (byte head 0)))
+      (cond
+        ((fx= c0 105) (or (equal head "import") (equal head "invariant")))
+        ((fx= c0 101) (or (equal head "export") (equal head "export-c")
+                          (equal head "extern-c") (equal head "ensures")))
+        ((fx= c0 100) (or (equal head "data") (equal head "defmacro")
+                          (equal head "def-const") (equal head "decreases")))
+        ((fx= c0 113) (or (equal head "quote") (equal head "quasiquote")))
+        ((fx= c0 115) (equal head "struct"))
+        ((fx= c0 116) (equal head "type"))
+        ((fx= c0 114) (equal head "requires"))
+        (t nil))))
+
+  ;; True iff `head` is an Alien flow-sensitive type-narrowing predicate.
+  (def- narrowing-pred-head? ((head str)) -> bool
+    (or (equal head "fixnump")
+        (equal head "stringp")
+        (equal head "vecp")
+        (equal head "listp")
+        (equal head "null")
+        (equal head "consp")
+        (equal head "pairp")
+        (equal head "mapp")
+        (equal head "boolp")
+        (equal head "charp")
+        (equal head "symbolp")
+        (equal head "some?")
+        (equal head "none?")
+        (equal head "ok?")
+        (equal head "err?")
+        (equal head "intp")
+        (equal head "floatp")
+        (equal head "numberp")
+        (equal head "nilp")))
+
+  (def- seq-has-narrowing? ((toks (pvec LexTok)) (rp-tbl i64-vec)
+                            (i i64) (rp i64) (depth i64)) -> bool
+    (cond
+      ((fx>= i rp) nil)
+      ((expr-has-narrowing? toks rp-tbl i rp depth) t)
+      (t
+       (let ((nxt (skip-form toks rp-tbl i rp 0)))
+         (seq-has-narrowing? toks rp-tbl nxt rp depth)))))
+
+  ;; True iff expression at `idx` contains a type-narrowing predicate (or is a narrowing combinator).
+  (def expr-has-narrowing? ((toks (pvec LexTok)) (rp-tbl i64-vec)
+                             (idx i64) (limit i64) (depth i64)) -> bool
+    (if (fx>= depth 32)
+      nil
+      (let ((rp (i64-vec-ref rp-tbl idx)))
+        (if (fx= rp -1)
+          nil
+          (let ((hd (lextok-text (pvec-ref toks (fx+ idx 1)))))
+            (cond
+              ((narrowing-pred-head? hd) t)
+              ((or (equal hd "not") (equal hd "and") (equal hd "or"))
+               (seq-has-narrowing? toks rp-tbl (fx+ idx 2) rp (fx+ depth 1)))
+              (t nil)))))))
+
+  ;; True iff an `if`/`cond`/`not` condition at `cond-idx` may perform flow-sensitive type narrowing
+  ;; (narrowing predicate/combinator OR bare identifier; callers already filter out `t`/`nil`).
+  (def if-cond-is-narrowing? ((toks (pvec LexTok)) (rp-tbl i64-vec)
+                               (cond-idx i64) (limit i64)) -> bool
+    (let ((tt (lextok-ttype (pvec-ref toks cond-idx))))
+      (cond
+        ((fx= tt 3) t)
+        ((fx= tt 1) (expr-has-narrowing? toks rp-tbl cond-idx limit 0))
+        (t nil))))
+
+  ;; True iff any direct argument of `(and ...)` / `(or ...)` contains a type-narrowing
+  ;; predicate or bare identifier that may narrow `(? T)`.
+  (def bool-comb-has-narrowing? ((toks (pvec LexTok)) (rp-tbl i64-vec)
+                                  (i i64) (rp i64)) -> bool
+    (cond
+      ((fx>= i rp) nil)
+      ((expr-has-narrowing? toks rp-tbl i rp 0) t)
+      (t
+       (bool-comb-has-narrowing? toks rp-tbl (skip-form toks rp-tbl i rp 0) rp))))
+
+  ;; ------------------------------------------------------------------
+  ;; Phase 4: Stack-Safe Context-Aware Recursive AST Expression Walker
+  ;; ------------------------------------------------------------------
+  ;; Skips optional capability annotation (`!io` or `(!io !fs)`) at `idx`.
+  (def- skip-opt-cap ((toks (pvec LexTok)) (rp-tbl i64-vec) (idx i64) (rp i64)) -> i64
+    (let ((tk (pvec-ref toks idx)))
+      (cond
+        ((fx= (byte (lextok-text tk) 0) 33) (fx+ idx 1))
+        ((and (fx= (lextok-ttype tk) 1)
+              (fx= (byte (lextok-text (pvec-ref toks (fx+ idx 1))) 0) 33))
+         (skip-form toks rp-tbl idx rp 0))
+        (t idx))))
+
+  ;; Parses signature after parameter list: optional `-> RetType [!cap]`.
+  ;; Returns `(body-start . is-bool-ret)`.
+  (def- parse-ret-sig ((toks (pvec LexTok)) (rp-tbl i64-vec) (after-params i64) (rp i64))
+    -> (pair i64 bool)
+    (if (tok-is-atom? toks after-params rp "->")
+      (let* ((ret-idx (fx+ after-params 1))
+             (is-bool (tok-is-atom? toks ret-idx rp "bool"))
+             (after-ret (skip-form toks rp-tbl ret-idx rp 0))
+             (b-start (skip-opt-cap toks rp-tbl after-ret rp)))
+        (cons b-start is-bool))
+      (cons after-params nil)))
+
+  ;; Computes `(body-start . is-bool-ret)` for `(def/def-/def-inline name params [-> Ret [!cap]] body...)`.
+  ;; Supports both typed (`-> Ret`) and untyped (`(def f ((x i64)) body)`) definitions!
+  (def def-body-info ((toks (pvec LexTok)) (rp-tbl i64-vec) (name-idx i64) (rp i64)) -> (pair i64 bool)
+    (let ((params-idx (skip-form toks rp-tbl name-idx rp 0)))
+      (if (fx= (lextok-ttype (pvec-ref toks params-idx)) 1)
+        (parse-ret-sig toks rp-tbl (skip-form toks rp-tbl params-idx rp 0) rp)
+        (parse-ret-sig toks rp-tbl params-idx rp))))
+
+  ;; Computes `(body-start . is-bool-ret)` for `(lambda params [-> Ret [!cap]] body...)`.
+  (def lambda-body-info ((toks (pvec LexTok)) (rp-tbl i64-vec) (params-idx i64) (rp i64))
+    -> (pair i64 bool)
+    (parse-ret-sig toks rp-tbl (skip-form toks rp-tbl params-idx rp 0) rp))
+
+  ;; Extracts function name from `(def fname ...)` or `(def- (fname ty) ...)`.
+  (def extract-def-name ((toks (pvec LexTok)) (name-idx i64) (rp i64)) -> str
+    (let ((tk (pvec-ref toks name-idx)))
+      (cond
+        ((fx= (lextok-ttype tk) 3) (lextok-text tk))
+        ((fx= (lextok-ttype tk) 1) (lextok-text (pvec-ref toks (fx+ name-idx 1))))
+        (t "<anon>"))))
+
+  ;; True iff any atom token in `[i, end-idx)` starts with `!` (linear/unique type annotation).
+  (def toks-has-linear? ((toks (pvec LexTok)) (i i64) (end-idx i64)) -> bool
+    (cond
+      ((fx= i end-idx) nil)
+      ((fx= (byte (lextok-text (pvec-ref toks i)) 0) 33) t)
+      (t (toks-has-linear? toks (fx+ i 1) end-idx))))
+
+  ;; True iff any atom token in `[i, end-idx)` starts or ends with `!` (linear type or mutating call).
+  (def toks-has-bang? ((toks (pvec LexTok)) (i i64) (end-idx i64)) -> bool
+    (if (fx= i end-idx)
+      nil
+      (let* ((txt (lextok-text (pvec-ref toks i)))
+             (tn (len txt)))
+        (if (or (fx= (byte txt 0) 33) (fx= (byte txt (fx- tn 1)) 33))
+          t
+          (toks-has-bang? toks (fx+ i 1) end-idx)))))
+
+  ;; True iff any `let`/`let*`/`letrec` binding pair in `[i, b-rp)` declares a linear `!` type on its LHS.
+  (def let-bindings-have-linear? ((toks (pvec LexTok)) (rp-tbl i64-vec)
+                                   (i i64) (b-rp i64)) -> bool
+    (cond
+      ((fx= i b-rp) nil)
+      ((fx= (lextok-ttype (pvec-ref toks i)) 1)
+       (let* ((pair-rp (i64-vec-ref rp-tbl i))
+              (lhs (fx+ i 1))
+              (rhs-start (skip-form toks rp-tbl lhs pair-rp 0)))
+         (if (toks-has-linear? toks lhs rhs-start)
+           t
+           (let-bindings-have-linear? toks rp-tbl (fx+ pair-rp 1) b-rp))))
+      (t (let-bindings-have-linear? toks rp-tbl (fx+ i 1) b-rp))))
+
+  ;; True iff a binding LHS (`t` or `(t Type)`) shadows boolean literal `t`.
+  (def binding-head-is-t? ((toks (pvec LexTok)) (rp-tbl i64-vec)
+                            (idx i64) (limit i64)) -> bool
+    (let ((tk (pvec-ref toks idx)))
+      (cond
+        ((fx= (lextok-ttype tk) 3) (equal (lextok-text tk) "t"))
+        ((fx= (lextok-ttype tk) 1) (tok-is-atom? toks (fx+ idx 1) limit "t"))
+        (t nil))))
+
+  ;; True iff a param/bind list `((name Type) ...)` introduces a local variable named `t`.
+  (def params-bind-t? ((toks (pvec LexTok)) (rp-tbl i64-vec)
+                        (i i64) (p-rp i64)) -> bool
+    (cond
+      ((fx= i p-rp) nil)
+      ((binding-head-is-t? toks rp-tbl i p-rp) t)
+      (t (params-bind-t? toks rp-tbl (skip-form toks rp-tbl i p-rp 0) p-rp))))
+
+  ;; True iff any `let`/`let*`/`letrec` binding pair in `[i, b-rp)` shadows `t`.
+  (def let-bindings-bind-t? ((toks (pvec LexTok)) (rp-tbl i64-vec)
+                              (i i64) (b-rp i64)) -> bool
+    (cond
+      ((fx= i b-rp) nil)
+      ((fx= (lextok-ttype (pvec-ref toks i)) 1)
+       (let ((pair-rp (i64-vec-ref rp-tbl i)))
+         (if (binding-head-is-t? toks rp-tbl (fx+ i 1) pair-rp)
+           t
+           (let-bindings-bind-t? toks rp-tbl (fx+ pair-rp 1) b-rp))))
+      (t (let-bindings-bind-t? toks rp-tbl (fx+ i 1) b-rp))))
+
+  ;; ------------------------------------------------------------------
+  ;; Phase 12: Coverage Instrumenter, Test Selection & Report v3 (A11/A14)
+  ;; ------------------------------------------------------------------
+  ;; Skips leading docstring (when followed by another form) and formal-contract clauses.
+  (def- skip-leading-contracts ((toks (pvec LexTok)) (rp-tbl i64-vec)
+                                (idx i64) (rp i64)) -> i64
+    (let ((tt (lextok-ttype (pvec-ref toks idx))))
+      (cond
+        ((fx= tt 4)
+         (let ((nb (skip-form toks rp-tbl idx rp 0)))
+           (if (fx< nb rp)
+             (skip-leading-contracts toks rp-tbl nb rp)
+             idx)))
+        ((fx= tt 1)
+         (let* ((c-rp (i64-vec-ref rp-tbl idx))
+                (hd (lextok-text (pvec-ref toks (fx+ idx 1)))))
+           (if (or (equal hd "requires")
+                   (equal hd "ensures")
+                   (equal hd "invariant")
+                   (equal hd "decreases"))
+             (skip-leading-contracts toks rp-tbl (fx+ c-rp 1) rp)
+             idx)))
+        (t idx))))
+
+  ;; Validates coverage probe function identifier: ^[A-Za-z_][A-Za-z0-9_\-/?!]*$, 1 <= len <= 64.
+  (def- probe-start-byte? ((c i64)) -> bool
+    (or (and (fx>= c 65) (fx<= c 90))
+        (and (fx>= c 97) (fx<= c 122))
+        (fx= c 95)))
+
+  (def- probe-cont-byte? ((c i64)) -> bool
+    (or (probe-start-byte? c)
+        (and (fx>= c 48) (fx<= c 57))
+        (fx= c 45)
+        (fx= c 47)
+        (fx= c 63)
+        (fx= c 33)))
+
+  (def- valid-probe-rest? ((s str) (i i64) (n i64)) -> bool
+    (cond
+      ((fx= i n) t)
+      ((not (probe-cont-byte? (byte s i))) nil)
+      (t (valid-probe-rest? s (fx+ i 1) n))))
+
+  (def- valid-probe-fn? ((s str)) -> bool
+    (let ((n (len s)))
+      (and (fx>= n 1)
+           (fx<= n 64)
+           (probe-start-byte? (byte s 0))
+           (valid-probe-rest? s 1 n))))
+
+  (def- find-last-slash ((s str) (i i64) (n i64) (last i64)) -> i64
+    (if (fx= i n)
+      last
+      (find-last-slash s (fx+ i 1) n (if (fx= (byte s i) 47) i last))))
+
+  (def- probe-base-name ((pf str)) -> str
+    (let* ((n (len pf))
+           (sl (find-last-slash pf 0 n -1)))
+      (sub pf (fx+ sl 1) n)))
+
+  (def- str-contains-loop? ((s str) (i i64) (sn i64) (pat str) (pn i64)) -> bool
+    (cond
+      ((fx> (fx+ i pn) sn) nil)
+      ((and (fx= (byte s i) (byte pat 0)) (ty/bytes-match-at? s i pat 1 pn)) t)
+      (t (str-contains-loop? s (fx+ i 1) sn pat pn))))
+
+  (def- str-contains? ((s str) (pat str)) -> bool
+    (str-contains-loop? s 0 (len s) pat (len pat)))
+
+  (def- count-underscores ((s str) (i i64) (sn i64) (acc i64)) -> i64
+    (if (and (fx< i sn) (fx= (byte s i) 95))
+      (count-underscores s (fx+ i 1) sn (fx+ acc 1))
+      acc))
+
+  (def- max-cov-underscores ((s str) (i i64) (stop i64) (sn i64) (pat str) (pn i64) (best i64)) -> i64
+    (cond
+      ((fx= i stop) best)
+      ((and (fx= (byte s i) (byte pat 0)) (ty/bytes-match-at? s i pat 1 pn))
+       (let* ((u (count-underscores s (fx+ i pn) sn 0))
+              (nb (fx+ best (ty/clamp-nonneg (fx- u best)))))
+         (max-cov-underscores s (fx+ i 1) stop sn pat pn nb)))
+      (t (max-cov-underscores s (fx+ i 1) stop sn pat pn best))))
+
+  (def- push-n-underscores ((sb !strbuf) (k i64)) -> !strbuf
+    (if (fx= k 0)
+      sb
+      (push-n-underscores (strbuf-push-byte! sb 95) (fx- k 1))))
+
+  (def- pick-cov-num-loop ((src str) (pf str) (pf-base str) (k i64)) -> str
+    (if (fx= k 64)
+      (let* ((pat "__pit_cov")
+             (pn (len pat))
+             (sn (len src))
+             (pfn (len pf))
+             (pbn (len pf-base))
+             (best0 (max-cov-underscores src 0 (ty/clamp-nonneg (fx- sn pn)) sn pat pn 0))
+             (best1 (max-cov-underscores pf 0 (ty/clamp-nonneg (fx- pfn pn)) pfn pat pn best0))
+             (best2 (max-cov-underscores pf-base 0 (ty/clamp-nonneg (fx- pbn pn)) pbn pat pn best1))
+             (extra (fx+ best2 1))
+             ((sb0 !strbuf) (strbuf-new 32))
+             ((sb1 !strbuf) (strbuf-push-str! sb0 pat))
+             ((sb2 !strbuf) (push-n-underscores sb1 extra)))
+        (strbuf-to-str sb2))
+      (let ((cand (cat "__pit_cov_" (number-to-string k))))
+        (if (and (not (equal cand pf))
+                 (not (equal cand pf-base))
+                 (not (str-contains? src cand)))
+          cand
+          (pick-cov-num-loop src pf pf-base (fx+ k 1))))))
+
+  (def- pick-fresh-cov-var ((src str) (pf str) (pf-base str)) -> str
+    (if (and (not (equal "_pit_cov" pf))
+             (not (equal "_pit_cov" pf-base))
+             (not (str-contains? src "_pit_cov")))
+      "_pit_cov"
+      (pick-cov-num-loop src pf pf-base 0)))
+
+  ;; Collects `(open-pos close-pos fn-id)` insertion triples across top-level & `(module ...)` defs,
+  ;; skipping any function whose name matches `probe-fn` or its base name (prevents self-recursion).
+  (def- collect-cov-defs ((src-len i64) (toks (pvec LexTok)) (rp-tbl i64-vec)
+                          (i i64) (end-idx i64) (depth i64)
+                          (probe-fn str) (probe-base str)
+                          (names (pvec str)) (spans (pvec (tuple i64 i64 i64))))
+    -> (pair (pvec str) (pvec (tuple i64 i64 i64)))
+    (if (or (fx= i end-idx) (fx= depth 4))
+      (cons names spans)
+      (let ((rp (i64-vec-ref rp-tbl i))
+            (next-i (skip-form toks rp-tbl i end-idx 0)))
+        (if (fx= rp -1)
+          (collect-cov-defs src-len toks rp-tbl next-i
+                            end-idx depth probe-fn probe-base names spans)
+          (let ((head (lextok-text (pvec-ref toks (fx+ i 1)))))
+            (cond
+              ((equal head "module")
+               (let* ((after-nm (skip-form toks rp-tbl (fx+ i 2) rp 0))
+                      (inner (collect-cov-defs src-len toks rp-tbl after-nm rp
+                                               (fx+ depth 1) probe-fn probe-base names spans)))
+                 (collect-cov-defs src-len toks rp-tbl next-i end-idx depth
+                                   probe-fn probe-base (car inner) (cdr inner))))
+              ((or (equal head "def") (equal head "def-"))
+               (let* ((name-idx (fx+ i 2))
+                      (params-idx (skip-form toks rp-tbl name-idx rp 0))
+                      (is-fn (fx= (lextok-ttype (pvec-ref toks params-idx)) 1)))
+                 (if (not is-fn)
+                   (collect-cov-defs src-len toks rp-tbl next-i end-idx depth
+                                     probe-fn probe-base names spans)
+                   (let* ((binfo (def-body-info toks rp-tbl name-idx rp))
+                          (b0 (car binfo))
+                          (b-start (skip-leading-contracts toks rp-tbl b0 rp)))
+                     (if (fx= b-start rp)
+                       (collect-cov-defs src-len toks rp-tbl next-i end-idx depth
+                                         probe-fn probe-base names spans)
+                       (let ((open-pos (lextok-start (pvec-ref toks b-start)))
+                             (close-pos (lextok-start (pvec-ref toks rp)))
+                             (fid (pvec-len names))
+                             (nm (extract-def-name toks name-idx rp)))
+                         (if (or (equal nm probe-fn) (equal nm probe-base))
+                           (collect-cov-defs src-len toks rp-tbl next-i end-idx depth
+                                             probe-fn probe-base names spans)
+                           (collect-cov-defs src-len toks rp-tbl next-i end-idx depth
+                                             probe-fn probe-base
+                                             (pvec-push names nm)
+                                             (pvec-push spans (vec open-pos close-pos fid))))))))))
+              (t
+               (collect-cov-defs src-len toks rp-tbl next-i end-idx depth
+                                 probe-fn probe-base names spans))))))))
+
+  (def- apply-cov-spans-loop ((src str) (slen i64) (probe-fn str) (cov-var str)
+                              (spans (pvec (tuple i64 i64 i64)))
+                              (i i64) (n i64) (cursor i64) (sb !strbuf)) -> str
+    (if (fx= i n)
+      (strbuf-to-str (strbuf-push-slice! sb src cursor slen))
+      (let* ((sp (pvec-ref spans i))
+             (op (at sp 0))
+             (cp (at sp 1))
+             (fid (at sp 2))
+             (prefix (cat "(let ((" cov-var " (" probe-fn " " (number-to-string fid) "))) "))
+             ((sb1 !strbuf) (strbuf-push-slice! sb src cursor op))
+             ((sb2 !strbuf) (strbuf-push-str! sb1 prefix))
+             ((sb3 !strbuf) (strbuf-push-slice! sb2 src op cp))
+             ((sb4 !strbuf) (strbuf-push-byte! sb3 41)))
+        (apply-cov-spans-loop src slen probe-fn cov-var spans (fx+ i 1) n cp sb4))))
+
+  ;; Instruments every executable `(def ...)`/`(def- ...)` body (except `probe-fn` itself)
+  ;; with `(let ((<cov-var> (<probe-fn> <fn-id>))) ...)`, using a collision-free binding name,
+  ;; injected immediately after leading docstrings and formal contracts (`requires`/`ensures`/`invariant`/`decreases`).
+  ;; Rejects invalid `probe-fn` identifiers failing closed with `("" . [])`.
+  ;; Preserves line numbers verbatim. Returns `(instrumented-src . fn-names)` where `fn-id` is 0-based index `i`
+  ;; matching `(pvec-ref fn-names i)`.
+  (def pit-instrument-coverage ((src str) (probe-fn str)) -> (pair str (pvec str))
+    (if (not (valid-probe-fn? probe-fn))
+      (cons "" (pvec-empty))
+      (let* ((slen (len src))
+             (pf-base (probe-base-name probe-fn))
+             (lr (lex-alien-with-suppress src))
+             (toks (car lr))
+             (rp-tbl (build-rparen-table toks))
+             (res (collect-cov-defs slen toks rp-tbl 0 (pvec-len toks) 0
+                                    probe-fn pf-base (pvec-empty) (pvec-empty)))
+             (names (car res))
+             (spans (cdr res))
+             (sn (pvec-len spans))
+             (cov-var (pick-fresh-cov-var src probe-fn pf-base))
+             ((sb !strbuf) (strbuf-new slen)))
+        (cons (apply-cov-spans-loop src slen probe-fn cov-var spans 0 sn 0 sb) names))))
+
+  ;; ---- A10: Transitive Dependency Graph / Merkle History Helpers ----
+  (def- collect-imports-loop ((toks (pvec LexTok)) (rp-tbl i64-vec)
+                              (i i64) (end-idx i64) (depth i64)
+                              (acc (pvec str))) -> (pvec str)
+    (if (or (fx= i end-idx) (fx= depth 4))
+      acc
+      (let ((rp (i64-vec-ref rp-tbl i))
+            (next-i (skip-form toks rp-tbl i end-idx 0)))
+        (if (fx= rp -1)
+          (collect-imports-loop toks rp-tbl next-i end-idx depth acc)
+          (let ((head (lextok-text (pvec-ref toks (fx+ i 1)))))
+            (cond
+              ((equal head "module")
+               (let* ((after-nm (skip-form toks rp-tbl (fx+ i 2) rp 0))
+                      (acc2 (collect-imports-loop toks rp-tbl after-nm rp (fx+ depth 1) acc)))
+                 (collect-imports-loop toks rp-tbl next-i end-idx depth acc2)))
+              ((equal head "import")
+               (let* ((m-idx (fx+ i 2))
+                      (acc2 (if (fx= (lextok-ttype (pvec-ref toks m-idx)) 3)
+                              (pvec-push acc (lextok-text (pvec-ref toks m-idx)))
+                              acc)))
+                 (collect-imports-loop toks rp-tbl next-i end-idx depth acc2)))
+              (t
+               (collect-imports-loop toks rp-tbl next-i end-idx depth acc))))))))
+
+  ;; Extracts deduplicated, sorted module names from top-level and module `(import <mod> ...)` forms.
+  ;; Uses the lexer directly so comments, strings, quoted forms, and macros are ignored.
+  (def pit-extract-imports ((src str)) -> (pvec str)
+    (let* ((lr (lex-alien-with-suppress src))
+           (toks (car lr))
+           (rp-tbl (build-rparen-table toks))
+           (raw (collect-imports-loop toks rp-tbl 0 (pvec-len toks) 0 (pvec-empty))))
+      (ty/sort-dedup-str raw)))
+
+  (def- collect-fn-hashes-loop ((src str) (slen i64) (toks (pvec LexTok)) (rp-tbl i64-vec)
+                                (i i64) (end-idx i64) (depth i64)
+                                (acc (pvec (pair str str)))) -> (pvec (pair str str))
+    (if (or (fx= i end-idx) (fx= depth 4))
+      acc
+      (let ((rp (i64-vec-ref rp-tbl i))
+            (next-i (skip-form toks rp-tbl i end-idx 0)))
+        (if (fx= rp -1)
+          (collect-fn-hashes-loop src slen toks rp-tbl next-i
+                                 end-idx depth acc)
+          (let ((head (lextok-text (pvec-ref toks (fx+ i 1)))))
+            (cond
+              ((equal head "module")
+               (let* ((after-nm (skip-form toks rp-tbl (fx+ i 2) rp 0))
+                      (acc2 (collect-fn-hashes-loop src slen toks rp-tbl after-nm rp
+                                                    (fx+ depth 1) acc)))
+                 (collect-fn-hashes-loop src slen toks rp-tbl next-i end-idx depth acc2)))
+              ((or (equal head "def") (equal head "def-") (equal head "def-inline"))
+               (let* ((name-idx (fx+ i 2))
+                      (params-idx (skip-form toks rp-tbl name-idx rp 0))
+                      (is-fn (fx= (lextok-ttype (pvec-ref toks params-idx)) 1)))
+                 (if (not is-fn)
+                   (collect-fn-hashes-loop src slen toks rp-tbl next-i end-idx depth acc)
+                   (let* ((nm (extract-def-name toks name-idx rp))
+                          (st (lextok-start (pvec-ref toks i)))
+                          (en (lextok-end (pvec-ref toks rp)))
+                          (acc2 (pvec-push acc (cons nm (ty/fnv1a-hex-slice src st en)))))
+                     (collect-fn-hashes-loop src slen toks rp-tbl next-i end-idx depth acc2)))))
+              (t
+               (collect-fn-hashes-loop src slen toks rp-tbl next-i end-idx depth acc))))))))
+
+  ;; Computes deterministic `(fn-name . fnv1a-hex)` Merkle hashes over verbatim function spans.
+  (def pit-per-fn-hashes ((src str)) -> (pvec (pair str str))
+    (let* ((lr (lex-alien-with-suppress src))
+           (toks (car lr))
+           (rp-tbl (build-rparen-table toks)))
+      (collect-fn-hashes-loop src (len src) toks rp-tbl 0 (pvec-len toks) 0 (pvec-empty))))
+
+  ;; ---- A09: Blast-Radius Caller-Expansion Diff ----
+  (def- collect-fn-spans-loop ((toks (pvec LexTok)) (rp-tbl i64-vec)
+                               (i i64) (end-idx i64) (depth i64)
+                               (acc (pvec FnSpan))) -> (pvec FnSpan)
+    (if (or (fx= i end-idx) (fx= depth 4))
+      acc
+      (let ((rp (i64-vec-ref rp-tbl i))
+            (next-i (skip-form toks rp-tbl i end-idx 0)))
+        (if (fx= rp -1)
+          (collect-fn-spans-loop toks rp-tbl next-i
+                                 end-idx depth acc)
+          (let ((head (lextok-text (pvec-ref toks (fx+ i 1)))))
+            (cond
+              ((equal head "module")
+               (let* ((after-nm (skip-form toks rp-tbl (fx+ i 2) rp 0))
+                      (acc2 (collect-fn-spans-loop toks rp-tbl after-nm rp
+                                                   (fx+ depth 1) acc)))
+                 (collect-fn-spans-loop toks rp-tbl next-i end-idx depth acc2)))
+              ((or (equal head "def") (equal head "def-") (equal head "def-inline"))
+               (let* ((name-idx (fx+ i 2))
+                      (params-idx (skip-form toks rp-tbl name-idx rp 0))
+                      (is-fn (fx= (lextok-ttype (pvec-ref toks params-idx)) 1)))
+                 (if (not is-fn)
+                   (collect-fn-spans-loop toks rp-tbl next-i end-idx depth acc)
+                   (let* ((nm (extract-def-name toks name-idx rp))
+                          (binfo (def-body-info toks rp-tbl name-idx rp))
+                          (b0 (car binfo))
+                          (b-start (skip-leading-contracts toks rp-tbl b0 rp))
+                          (s-ln (lextok-line (pvec-ref toks i)))
+                          (e-ln (lextok-line (pvec-ref toks rp)))
+                          (acc2 (if (not (fx= b-start rp))
+                                  (pvec-push acc (make-fnspan nm s-ln e-ln b-start rp))
+                                  acc)))
+                     (collect-fn-spans-loop toks rp-tbl next-i end-idx depth acc2)))))
+              (t
+               (collect-fn-spans-loop toks rp-tbl next-i end-idx depth acc))))))))
+
+  (def- lower-bound-i64 ((xs (pvec i64)) (v i64) (lo i64) (hi i64)) -> i64
+    (if (fx= lo hi)
+      lo
+      (let ((mid (fx+ lo (fxshr (fx- hi lo) 1))))
+        (if (fx< (pvec-ref xs mid) v)
+          (lower-bound-i64 xs v (fx+ mid 1) hi)
+          (lower-bound-i64 xs v lo mid)))))
+
+  (def- has-line-in-range? ((sorted-lines (pvec i64)) (n i64) (lo-ln i64) (hi-ln i64)) -> bool
+    (let ((idx (lower-bound-i64 sorted-lines lo-ln 0 n)))
+      (and (fx< idx n) (fx<= (pvec-ref sorted-lines idx) hi-ln))))
+
+  (def- push-line-range ((ln i64) (hi-ln i64) (acc (pvec i64))) -> (pvec i64)
+    (if (fx> ln hi-ln) acc (push-line-range (fx+ ln 1) hi-ln (pvec-push acc ln))))
+
+  (def- scan-callees-let-rhs? ((toks (pvec LexTok)) (rp-tbl i64-vec) (i i64) (b-rp i64)
+                               (targets (pvec str)) (tn i64) (depth i64)) -> bool
+    (if (or (fx= i b-rp) (fx= depth 64))
+      nil
+      (let* ((prp (i64-vec-ref rp-tbl i))
+             (rhs (skip-form toks rp-tbl (fx+ i 1) prp 0)))
+        (if (scan-callees-seq? toks rp-tbl rhs prp targets tn (fx+ depth 1))
+          t
+          (scan-callees-let-rhs? toks rp-tbl (skip-form toks rp-tbl i b-rp 0) b-rp targets tn depth)))))
+
+  (def- scan-callees-clauses? ((toks (pvec LexTok)) (rp-tbl i64-vec) (i i64) (rp i64)
+                               (targets (pvec str)) (tn i64) (skip-head bool) (depth i64)) -> bool
+    (if (or (fx= i rp) (fx= depth 64))
+      nil
+      (let* ((crp (i64-vec-ref rp-tbl i))
+             (body-st (if skip-head
+                        (skip-form toks rp-tbl (fx+ i 1) crp 0)
+                        (fx+ i 1))))
+        (if (scan-callees-seq? toks rp-tbl body-st crp targets tn (fx+ depth 1))
+          t
+          (scan-callees-clauses? toks rp-tbl (skip-form toks rp-tbl i rp 0) rp targets tn skip-head depth)))))
+
+  (def- scan-callees-thread? ((toks (pvec LexTok)) (rp-tbl i64-vec) (i i64) (rp i64)
+                              (targets (pvec str)) (tn i64) (depth i64)) -> bool
+    (if (or (fx= i rp) (fx= depth 64))
+      nil
+      (let ((tk (pvec-ref toks i)))
+        (cond
+          ((fx= (lextok-ttype tk) 3)
+           (if (ty/bsearch-str? targets (lextok-text tk) 0 tn)
+             t
+             (scan-callees-thread? toks rp-tbl (fx+ i 1) rp targets tn depth)))
+          ((scan-callees-expr? toks rp-tbl i rp targets tn (fx+ depth 1)) t)
+          (t (scan-callees-thread? toks rp-tbl (skip-form toks rp-tbl i rp 0) rp targets tn depth))))))
+
+  (def- scan-callees-seq? ((toks (pvec LexTok)) (rp-tbl i64-vec) (i i64) (end-idx i64)
+                           (targets (pvec str)) (tn i64) (depth i64)) -> bool
+    (cond
+      ((or (fx= i end-idx) (fx= depth 64)) nil)
+      ((scan-callees-expr? toks rp-tbl i end-idx targets tn depth) t)
+      (t (scan-callees-seq? toks rp-tbl (skip-form toks rp-tbl i end-idx 0) end-idx targets tn depth))))
+
+  ;; True iff expression at `idx` invokes any function name in sorted `targets`.
+  (def- scan-callees-expr? ((toks (pvec LexTok)) (rp-tbl i64-vec) (idx i64) (limit i64)
+                            (targets (pvec str)) (tn i64) (depth i64)) -> bool
+    (if (or (fx= idx limit) (fx= depth 64))
+      nil
+      (let ((rp (i64-vec-ref rp-tbl idx)))
+        (if (fx= rp -1)
+          nil
+          (let ((htk (pvec-ref toks (fx+ idx 1)))
+                (d1 (fx+ depth 1)))
+            (if (not (fx= (lextok-ttype htk) 3))
+              (scan-callees-seq? toks rp-tbl (fx+ idx 1) rp targets tn d1)
+              (let ((head (lextok-text htk)))
+                (cond
+                  ((skip-decl-head? head) nil)
+                  ((or (equal head "let") (equal head "let*") (equal head "letrec"))
+                   (let ((bi (fx+ idx 2)))
+                     (if (fx= (lextok-ttype (pvec-ref toks bi)) 1)
+                       (let ((brp (i64-vec-ref rp-tbl bi)))
+                         (or (scan-callees-let-rhs? toks rp-tbl (fx+ bi 1) brp targets tn d1)
+                             (scan-callees-seq? toks rp-tbl (skip-form toks rp-tbl bi rp 0) rp targets tn d1)))
+                       nil)))
+                  ((equal head "cond")
+                   (scan-callees-clauses? toks rp-tbl (fx+ idx 2) rp targets tn nil d1))
+                  ((equal head "match")
+                   (let ((se (skip-form toks rp-tbl (fx+ idx 2) rp 0)))
+                     (or (scan-callees-expr? toks rp-tbl (fx+ idx 2) se targets tn d1)
+                         (scan-callees-clauses? toks rp-tbl se rp targets tn t d1))))
+                  ((or (equal head "->") (equal head "->>"))
+                   (let ((ie (skip-form toks rp-tbl (fx+ idx 2) rp 0)))
+                     (or (scan-callees-expr? toks rp-tbl (fx+ idx 2) ie targets tn d1)
+                         (scan-callees-thread? toks rp-tbl ie rp targets tn d1))))
+                  ((equal head "lambda")
+                   (let ((bs (car (lambda-body-info toks rp-tbl (fx+ idx 2) rp))))
+                     (scan-callees-seq? toks rp-tbl bs rp targets tn d1)))
+                  ((equal head "bind")
+                   (let ((av (skip-form toks rp-tbl (fx+ idx 2) rp 0)))
+                     (scan-callees-seq? toks rp-tbl av rp targets tn d1)))
+                  ((ty/bsearch-str? targets head 0 tn) t)
+                  (t
+                   (scan-callees-seq? toks rp-tbl (fx+ idx 2) rp targets tn d1))))))))))
+
+  (def- fill-false-pvec ((i i64) (n i64) (acc (pvec bool))) -> (pvec bool)
+    (if (fx= i n) acc (fill-false-pvec (fx+ i 1) n (pvec-push acc nil))))
+
+  (def- seed-affected-fns ((spans (pvec FnSpan)) (sorted-lines (pvec i64)) (ln-n i64)
+                           (i i64) (n i64) (vis (pvec bool)) (front (pvec str)))
+    -> (pair (pvec bool) (pvec str))
+    (if (fx= i n)
+      (cons vis front)
+      (let ((fs (pvec-ref spans i)))
+        (if (has-line-in-range? sorted-lines ln-n (fnspan-start-line fs) (fnspan-end-line fs))
+          (seed-affected-fns spans sorted-lines ln-n (fx+ i 1) n
+                             (pvec-set vis i t) (pvec-push front (fnspan-name fs)))
+          (seed-affected-fns spans sorted-lines ln-n (fx+ i 1) n vis front)))))
+
+  (def- expand-one-hop ((toks (pvec LexTok)) (rp-tbl i64-vec) (spans (pvec FnSpan))
+                        (targets (pvec str)) (tn i64) (i i64) (n i64)
+                        (vis (pvec bool)) (next-front (pvec str)) (lines (pvec i64)))
+    -> (pair (pvec str) (pvec i64))
+    (if (fx= i n)
+      (cons next-front lines)
+      (let ((i1 (fx+ i 1)))
+        (if (pvec-ref vis i)
+          (expand-one-hop toks rp-tbl spans targets tn i1 n vis next-front lines)
+          (let ((fs (pvec-ref spans i)))
+            (if (scan-callees-seq? toks rp-tbl (fnspan-body-tok fs) (fnspan-end-tok fs) targets tn 0)
+              (expand-one-hop toks rp-tbl spans targets tn i1 n vis
+                              (pvec-push next-front (fnspan-name fs))
+                              (push-line-range (fnspan-start-line fs) (fnspan-end-line fs) lines))
+              (expand-one-hop toks rp-tbl spans targets tn i1 n vis next-front lines)))))))
+
+  (def- expand-hops-loop ((toks (pvec LexTok)) (rp-tbl i64-vec) (spans (pvec FnSpan))
+                          (sn i64) (rem-hops i64) (vis (pvec bool))
+                          (front (pvec str)) (lines (pvec i64))) -> (pvec i64)
+    (let* ((targets (ty/sort-dedup-str front))
+           (res (expand-one-hop toks rp-tbl spans targets (pvec-len targets) 0 sn vis (pvec-empty) lines)))
+      (if (fx= rem-hops 1)
+        (ty/sort-dedup-i64 (cdr res))
+        (expand-hops-loop toks rp-tbl spans sn (fx- rem-hops 1) vis (car res) (cdr res)))))
+
+  ;; Expands `changed-lines` across up to `hops` (clamped 0..2) caller functions that invoke
+  ;; functions touched by `changed-lines`. Returns sorted deduplicated affected line numbers.
+  (def pit-expand-diff-callers ((src str) (changed-lines (pvec i64)) (hops i64)) -> (pvec i64)
+    (let* ((sorted (ty/sort-dedup-i64 changed-lines))
+           (max-hops (cond
+                       ((fx< hops 1) 0)
+                       ((fx> hops 1) 2)
+                       (t 1))))
+      (if (fx= max-hops 0)
+        sorted
+        (let* ((lr (lex-alien-with-suppress src))
+               (toks (car lr))
+               (rp-tbl (build-rparen-table toks))
+               (spans (collect-fn-spans-loop toks rp-tbl 0 (pvec-len toks) 0 (pvec-empty)))
+               (sn (pvec-len spans))
+               (seeded (seed-affected-fns spans sorted (pvec-len sorted) 0 sn
+                                          (fill-false-pvec 0 sn (pvec-empty)) (pvec-empty))))
+          (expand-hops-loop toks rp-tbl spans sn max-hops (car seeded) (cdr seeded) sorted))))))

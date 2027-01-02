@@ -1,0 +1,213 @@
+;;; lib/subtitle/parser.aln -- Strict zero-import SRT & WebVTT parser to ParsedCue records.
+;;; Pure-Alien leaf (--caps none --strict-types). Zero imports; supports lossless format -> parse roundtrips.
+
+(module subtitle.parser
+  (export ParsedCue make-parsedcue parsedcue-idx parsedcue-start-ms parsedcue-end-ms parsedcue-text
+          strip-utf8-bom
+          parse-ts-ms
+          parse-srt-raw
+          parse-vtt-raw)
+
+  ;; Parsed subtitle cue with 1-based index, millisecond start/end timestamps, and cue text.
+  (struct ParsedCue
+    (idx i64)
+    (start-ms i64)
+    (end-ms i64)
+    (text str))
+
+  (def- fx-max ((a i64) (b i64)) -> i64
+    (let ((d (fx- a b)))
+      (fx- a (fxand d (fxshr d 60)))))
+
+  (def- digit? ((b i64)) -> bool (and (fx>= b 48) (fx<= b 57)))
+
+  (def- ws-inline? ((b i64)) -> bool (or (fx= b 32) (fx= b 9)))
+
+  ;; Strips an optional leading UTF-8 BOM (0xEF 0xBB 0xBF) from s.
+  (def strip-utf8-bom ((s str)) -> str
+    (let ((n (len s)))
+      (if (and (fx>= n 3) (fx= (byte s 0) 239) (fx= (byte s 1) 187) (fx= (byte s 2) 191))
+        (sub s 3 n)
+        s)))
+
+  ;; Parses exact k ASCII digits starting at pos in s, returning value or -1 on invalid/OOB.
+  (def- parse-digits ((s str) (pos i64) (end i64) (k i64) (acc i64)) -> i64
+    (cond
+      ((fx= k 0) acc)
+      ((fx>= pos end) -1)
+      (t
+       (let ((b (byte s pos)))
+         (if (digit? b)
+           (parse-digits s (fx+ pos 1) end (fx- k 1) (fx+ (fx* acc 10) (fx- b 48)))
+           -1)))))
+
+  (def- scan-uint-end ((s str) (pos i64) (end i64)) -> i64
+    (if (and (fx< pos end) (digit? (byte s pos)))
+      (scan-uint-end s (fx+ pos 1) end)
+      pos))
+
+  ;; Parses HH:MM:SS,mmm, HH:MM:SS.mmm, MM:SS,mmm, or MM:SS.mmm in s[start..end) into milliseconds, or -1.
+  (def parse-ts-ms ((s str) (start i64) (end i64)) -> i64
+    (let ((n (len s)))
+      (if (or (fx< start 0) (fx> end n))
+        -1
+        (let ((d0-end (scan-uint-end s start end)))
+          (if (or (fx< (fx- d0-end start) 2) (fx>= d0-end end) (not (fx= (byte s d0-end) 58)))
+            -1
+            (let* ((v0 (parse-digits s start d0-end (fx- d0-end start) 0))
+                   (p1 (fx+ d0-end 1))
+                   (v1 (parse-digits s p1 end 2 0))
+                   (p2 (fx+ p1 2)))
+              (cond
+                ((or (fx< v1 0) (fx>= p2 end)) -1)
+                ;; HH:MM:SS[.,]mmm
+                ((fx= (byte s p2) 58)
+                 (let* ((p3 (fx+ p2 1))
+                        (sec (parse-digits s p3 end 2 0))
+                        (p4 (fx+ p3 2))
+                        (sep (if (fx< p4 end) (byte s p4) -1))
+                        (ms (parse-digits s (fx+ p4 1) end 3 0)))
+                   (if (or (fx>= v1 60) (fx< sec 0) (fx>= sec 60)
+                           (and (not (fx= sep 44)) (not (fx= sep 46)))
+                           (fx< ms 0) (not (fx= (fx+ p4 4) end)))
+                     -1
+                     (fx+ (fx* (fx+ (fx* (fx+ (fx* v0 60) v1) 60) sec) 1000) ms))))
+                ;; MM:SS[.,]mmm
+                ((or (fx= (byte s p2) 44) (fx= (byte s p2) 46))
+                 (let ((ms (parse-digits s (fx+ p2 1) end 3 0)))
+                   (if (or (fx>= v1 60) (fx< ms 0) (not (fx= (fx+ p2 4) end)))
+                     -1
+                     (fx+ (fx* (fx+ (fx* v0 60) v1) 1000) ms))))
+                (t -1))))))))
+
+  ;; Strips one trailing '\r' when end > start (caller ensures pos < n; blank LF line has nl == pos).
+  (def- line-content-end ((s str) (a i64) (nl i64)) -> i64
+    (cond
+      ((fx= nl a) a)
+      ((fx= (byte s (fx- nl 1)) 13) (fx- nl 1))
+      (t nl)))
+
+  (def- skip-ws ((s str) (i i64) (e i64)) -> i64
+    (if (and (fx< i e) (ws-inline? (byte s i))) (skip-ws s (fx+ i 1) e) i))
+
+  (def- scan-tok ((s str) (i i64) (e i64)) -> i64
+    (if (and (fx< i e) (not (ws-inline? (byte s i)))) (scan-tok s (fx+ i 1) e) i))
+
+  ;; Finds "-->" inside line [i..e), or -1.
+  (def- find-arrow ((s str) (i i64) (e i64)) -> i64
+    (cond
+      ((fx= i e) -1)
+      ((string-eq-at s i "-->") i)
+      (t (find-arrow s (fx+ i 1) e))))
+
+  ;; Parses a timing line "TS1 --> TS2 [settings]" into packed (start-ms * 2^30 + end-ms), or -1.
+  (def- parse-timing-line ((s str) (a i64) (e i64)) -> i64
+    (let* ((arr (find-arrow s a e))
+           (s0 (skip-ws s a arr))
+           (e0 (scan-tok s s0 arr))
+           (s1 (skip-ws s (fx+ arr 3) e))
+           (e1 (scan-tok s s1 e))
+           (t0 (parse-ts-ms s s0 e0))
+           (t1 (parse-ts-ms s s1 e1)))
+      (if (or (fx< t0 0) (fx< t1 0))
+        -1
+        (fx+ (fxshl t0 30) (fx-max t0 t1)))))
+
+  ;; Unescapes WebVTT "&gt;", "&lt;", "&amp;" in line s[i..e) directly into out.
+  (def- push-vtt-unesc! ((s str) (i i64) (e i64) (out !strbuf)) -> !strbuf
+    (if (fx>= i e)
+      out
+      (let ((b (byte s i)))
+        (if (fx= b 38)
+          (cond
+            ((string-eq-at s i "&gt;") (push-vtt-unesc! s (fx+ i 4) e (strbuf-push-byte! out 62)))
+            ((string-eq-at s i "&lt;") (push-vtt-unesc! s (fx+ i 4) e (strbuf-push-byte! out 60)))
+            ((string-eq-at s i "&amp;") (push-vtt-unesc! s (fx+ i 5) e (strbuf-push-byte! out 38)))
+            (t (push-vtt-unesc! s (fx+ i 1) e (strbuf-push-byte! out 38))))
+          (push-vtt-unesc! s (fx+ i 1) e (strbuf-push-byte! out b))))))
+
+  ;; Collects cue payload lines starting at pos in [0..n] until blank line or EOF. Returns (next-pos, text).
+  (def- collect-body ((s str) (pos i64) (n i64) (unesc bool) (first bool) (out !strbuf)) -> (tuple i64 str)
+    (let* ((found (bytes-find-byte s pos 10))
+           (nl (if (fx= found -1) n found))
+           (e (line-content-end s pos nl))
+           (next (if (fx= found -1) n (fx+ found 1))))
+      (if (fx= e pos)
+        (vec next (strbuf-to-str out))
+        (let* (((o1 !strbuf) (if first out (strbuf-push-byte! out 10)))
+               ((o2 !strbuf) (if unesc (push-vtt-unesc! s pos e o1) (strbuf-push-slice! o1 s pos e))))
+          (collect-body s next n unesc nil o2)))))
+
+  ;; Skips remaining non-blank lines of a block (pos always stays in [0..n]).
+  (def- skip-block ((s str) (pos i64) (n i64)) -> i64
+    (let ((found (bytes-find-byte s pos 10)))
+      (if (fx= found -1)
+        n
+        (let ((e (line-content-end s pos found))
+              (next (fx+ found 1)))
+          (if (fx= e pos) next (skip-block s next n))))))
+
+  (def- vtt-directive? ((s str) (pos i64) (e i64) (kw str) (k i64)) -> bool
+    (and (string-eq-at s pos kw)
+         (or (fx= e (fx+ pos k))
+             (ws-inline? (byte s (fx+ pos k))))))
+
+  ;; Parses cue blocks from SRT (vtt=nil) or WebVTT body (vtt=t); pos always stays in [0..n].
+  (def- parse-loop ((s str) (pos i64) (n i64) (vtt bool) (idx i64) (acc (vec ParsedCue))) -> (vec ParsedCue)
+    (if (fx= pos n)
+      acc
+      (let* ((found (bytes-find-byte s pos 10))
+             (nl (if (fx= found -1) n found))
+             (e (line-content-end s pos nl))
+             (next (if (fx= found -1) n (fx+ found 1))))
+        (cond
+          ((fx= e pos) (parse-loop s next n vtt idx acc))
+          ((and vtt
+                (or (vtt-directive? s pos e "NOTE" 4)
+                    (vtt-directive? s pos e "STYLE" 5)
+                    (vtt-directive? s pos e "REGION" 6)))
+           (parse-loop s (skip-block s next n) n vtt idx acc))
+          (t
+           (let ((tm0 (parse-timing-line s pos e)))
+             (cond
+               ((not (fx= tm0 -1))
+                (let* ((t0 (fxshr tm0 30))
+                       (t1 (fxand tm0 1073741823))
+                       (body (collect-body s next n vtt t (strbuf-new 64))))
+                  (parse-loop s (at body 0) n vtt (fx+ idx 1)
+                              (vec-push acc (make-parsedcue idx t0 t1 (at body 1))))))
+               ((fx= next n) acc)
+               (t
+                (let* ((found2 (bytes-find-byte s next 10))
+                       (nl2 (if (fx= found2 -1) n found2))
+                       (e2 (line-content-end s next nl2))
+                       (next2 (if (fx= found2 -1) n (fx+ found2 1))))
+                  (if (fx= e2 next)
+                    (parse-loop s next2 n vtt idx acc)
+                    (let ((tm1 (parse-timing-line s next e2)))
+                      (if (not (fx= tm1 -1))
+                        (let* ((t0 (fxshr tm1 30))
+                               (t1 (fxand tm1 1073741823))
+                               (body (collect-body s next2 n vtt t (strbuf-new 64))))
+                          (parse-loop s (at body 0) n vtt (fx+ idx 1)
+                                      (vec-push acc (make-parsedcue idx t0 t1 (at body 1)))))
+                        (parse-loop s (skip-block s next2 n) n vtt idx acc)))))))))))))
+
+  ;; Strictly parses SubRip (.srt) text into ParsedCue records.
+  (def parse-srt-raw ((src str)) -> (vec ParsedCue)
+    (let* ((s (strip-utf8-bom src))
+           ((empty (vec ParsedCue)) (vec)))
+      (parse-loop s 0 (len s) nil 1 empty)))
+
+  ;; Strictly parses WebVTT (.vtt) text into ParsedCue records (returns empty vec if WEBVTT header missing).
+  (def parse-vtt-raw ((src str)) -> (vec ParsedCue)
+    (let* ((s (strip-utf8-bom src))
+           (n (len s))
+           ((empty (vec ParsedCue)) (vec))
+           (found (bytes-find-byte s 0 10)))
+      (if (or (not (string-eq-at s 0 "WEBVTT")) (fx= found -1))
+        empty
+        (let ((e (line-content-end s 0 found)))
+          (if (and (fx< 6 e) (not (ws-inline? (byte s 6))))
+            empty
+            (parse-loop s (fx+ found 1) n t 1 empty)))))))

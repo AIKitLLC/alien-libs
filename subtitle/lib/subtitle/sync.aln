@@ -1,0 +1,125 @@
+;;; lib/subtitle/sync.aln -- Subtitle timestamp shift, FPS drift resync, overlap clamp, and empty-cue filter.
+;;; Zero-import pure-Alien leaf (--caps none --strict-types).
+
+(module subtitle.sync
+  (export SyncCue make-synccue synccue-idx synccue-start-ms synccue-end-ms synccue-text
+          shift-ms
+          scale-fps-ms
+          sync-cues-shift
+          sync-cues-scale-fps
+          sync-cues-clamp-overlaps
+          sync-cues-filter-empty)
+
+  ;; Millisecond-precision cue record for pure zero-import timeline transforms.
+  (struct SyncCue
+    (idx i64)
+    (start-ms i64)
+    (end-ms i64)
+    (text str))
+
+  (def- fx-max ((a i64) (b i64)) -> i64
+    (let ((d (fx- a b)))
+      (fx- a (fxand d (fxshr d 60)))))
+
+  (def- fx-min ((a i64) (b i64)) -> i64
+    (let ((d (fx- a b)))
+      (fx+ b (fxand d (fxshr d 60)))))
+
+  (def- clamp-ms ((ms i64)) -> i64
+    (fx-min 359999999 (fx-max 0 ms)))
+
+  ;; Shifts a millisecond timestamp by delta-ms, clamped to [0, 359999999].
+  (def shift-ms ((ts-ms i64) (delta-ms i64)) -> i64
+    (clamp-ms (fx+ ts-ms delta-ms)))
+
+  ;; Linearly rescales a millisecond timestamp from src-fps to dst-fps (round(ts * src / dst)).
+  ;; Returns -1 if ts-ms < 0 or either FPS is non-finite or <= 0.
+  (def scale-fps-ms ((ts-ms i64) (src-fps f64) (dst-fps f64)) -> i64
+    (if (or (fx< ts-ms 0)
+            (not (f64= (f64- src-fps src-fps) 0.0))
+            (not (f64= (f64- dst-fps dst-fps) 0.0))
+            (not (f64> src-fps 0.0))
+            (not (f64> dst-fps 0.0)))
+      -1
+      (let ((scaled (f64/ (f64* (f64 ts-ms) src-fps) dst-fps)))
+        (cond
+          ((not (f64= (f64- scaled scaled) 0.0)) 359999999)
+          ((f64> scaled 359999999.0) 359999999)
+          (t (f64->int (f64+ scaled 0.5)))))))
+
+  (def- shift-loop ((cues (vec SyncCue)) (i i64) (n i64) (delta-ms i64) (acc (vec SyncCue))) -> (vec SyncCue)
+    (if (fx>= i n)
+      acc
+      (let* ((c (vec-ref cues i))
+             (s1 (shift-ms (synccue-start-ms c) delta-ms))
+             (e1 (fx-max s1 (shift-ms (synccue-end-ms c) delta-ms))))
+        (shift-loop cues (fx+ i 1) n delta-ms
+                    (vec-push acc (make-synccue (synccue-idx c) s1 e1 (synccue-text c)))))))
+
+  ;; Shifts all cues by delta-ms, clamping timestamps to [0, 359999999] and keeping end >= start.
+  (def sync-cues-shift ((cues (vec SyncCue)) (delta-ms i64)) -> (vec SyncCue)
+    (let (((empty (vec SyncCue)) (vec)))
+      (shift-loop cues 0 (vec-len cues) delta-ms empty)))
+
+  (def- scale-loop ((cues (vec SyncCue)) (i i64) (n i64) (src-fps f64) (dst-fps f64)
+                    (acc (vec SyncCue))) -> (vec SyncCue)
+    (if (fx>= i n)
+      acc
+      (let* ((c (vec-ref cues i))
+             (s1 (scale-fps-ms (clamp-ms (synccue-start-ms c)) src-fps dst-fps))
+             (e1 (fx-max s1 (scale-fps-ms (clamp-ms (synccue-end-ms c)) src-fps dst-fps))))
+        (scale-loop cues (fx+ i 1) n src-fps dst-fps
+                    (vec-push acc (make-synccue (synccue-idx c) s1 e1 (synccue-text c)))))))
+
+  ;; Scales all cue timestamps from src-fps to dst-fps. Returns empty vec if either FPS is invalid.
+  (def sync-cues-scale-fps ((cues (vec SyncCue)) (src-fps f64) (dst-fps f64)) -> (vec SyncCue)
+    (let (((empty (vec SyncCue)) (vec)))
+      (if (or (not (f64= (f64- src-fps src-fps) 0.0))
+              (not (f64= (f64- dst-fps dst-fps) 0.0))
+              (not (f64> src-fps 0.0))
+              (not (f64> dst-fps 0.0)))
+        empty
+        (scale-loop cues 0 (vec-len cues) src-fps dst-fps empty))))
+
+  (def- clamp-overlaps-loop ((cues (vec SyncCue)) (i i64) (n i64) (acc (vec SyncCue))) -> (vec SyncCue)
+    (if (fx>= i n)
+      acc
+      (let* ((c (vec-ref cues i))
+             (s (synccue-start-ms c))
+             (e0 (synccue-end-ms c))
+             (e1 (if (fx< (fx+ i 1) n)
+                   (fx-min e0 (fx-max s (synccue-start-ms (vec-ref cues (fx+ i 1)))))
+                   e0)))
+        (clamp-overlaps-loop cues (fx+ i 1) n
+                             (vec-push acc (make-synccue (synccue-idx c) s e1 (synccue-text c)))))))
+
+  ;; Clamps each cue's end timestamp so it never exceeds the next cue's start timestamp (keeping end >= start).
+  (def sync-cues-clamp-overlaps ((cues (vec SyncCue))) -> (vec SyncCue)
+    (let (((empty (vec SyncCue)) (vec)))
+      (clamp-overlaps-loop cues 0 (vec-len cues) empty)))
+
+  (def- ws-byte? ((b i64)) -> bool
+    (or (fx= b 32) (fx= b 9) (fx= b 10) (fx= b 13)))
+
+  (def- blank-str? ((s str) (i i64) (n i64)) -> bool
+    (cond
+      ((fx>= i n) t)
+      ((ws-byte? (byte s i)) (blank-str? s (fx+ i 1) n))
+      (t nil)))
+
+  (def- filter-empty-loop ((cues (vec SyncCue)) (i i64) (n i64) (out-idx i64)
+                           (acc (vec SyncCue))) -> (vec SyncCue)
+    (if (fx>= i n)
+      acc
+      (let* ((c (vec-ref cues i))
+             (txt (synccue-text c)))
+        (if (blank-str? txt 0 (len txt))
+          (filter-empty-loop cues (fx+ i 1) n out-idx acc)
+          (filter-empty-loop cues (fx+ i 1) n (fx+ out-idx 1)
+                             (vec-push acc (make-synccue out-idx (synccue-start-ms c)
+                                                         (synccue-end-ms c) txt)))))))
+
+  ;; Drops cues whose text is empty or ASCII-whitespace-only and renumbers remaining cues 1..N.
+  (def sync-cues-filter-empty ((cues (vec SyncCue))) -> (vec SyncCue)
+    (let (((empty (vec SyncCue)) (vec)))
+      (filter-empty-loop cues 0 (vec-len cues) 1 empty))))

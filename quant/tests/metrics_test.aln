@@ -1,0 +1,173 @@
+;;; tests/metrics_test.aln -- Exact analytical, SQNR, cosine, and sym/asym INT8 tests for quant.metrics.
+(import quant :as q)
+(import quant.metrics :as mt)
+
+(def- absf ((x f64)) -> f64 (if (f64< x 0.0) (f64- 0.0 x) x))
+
+(def- near ((what str) (got f64) (want f64) (tol f64)) -> i64 !io
+  (let ((d (absf (f64- got want))))
+    (if (and (f64= got got) (not (f64> d tol)))
+      0
+      (progn (print (cat "[FAIL] " what " got=" (str got) " want=" (str want))) 1))))
+
+(def- eqi ((what str) (got i64) (want i64)) -> i64 !io
+  (if (fx= got want) 0 (progn (print (cat "[FAIL] " what " got=" (str got) " want=" (str want))) 1)))
+
+(def- yes ((what str) (ok bool)) -> i64 !io
+  (if ok 0 (progn (print (cat "[FAIL] " what)) 1)))
+
+(def- sum ((xs (list i64)) (a i64)) -> i64
+  (if (null xs) a (sum (cdr xs) (fx+ a (car xs)))))
+
+(def- fails-mt? ((f (fn () i64))) -> bool !try
+  (let ((r (xa-try f)))
+    (and (eq (at r 0) 'err) (string-eq-at (str (at r 1)) 0 "quant.metrics:"))))
+
+(def- vec4 ((a f64) (b f64) (c f64) (d f64)) -> f32-vec
+  (f32-vec-set (f32-vec-set (f32-vec-set (f32-vec-make 4 a) 1 b) 2 c) 3 d))
+
+;; Deterministic ramp + oscillatory signal for realistic INT8 quality evaluation.
+(def- fill-wave ((i i64) (n i64) (off f64) (out !f32-vec)) -> f32-vec
+  (if (fx= i n)
+    out
+    (let ((v (f64+ off (f64* (f64 (fx- (fxmod (fx* i 37) 101) 50)) 0.125))))
+      (fill-wave (fx+ i 1) n off (f32-vec-set out i v)))))
+
+(def- t-metrics () -> i64 (!io !try)
+  (let* (;; ref = [1, -2, 3, -4] (sum_sq = 1+4+9+16 = 30)
+         ;; hat = [1.5, -2.0, 2.0, -4.5] (diffs = [-0.5, 0.0, 1.0, 0.5] -> sq_err = 0.25 + 0 + 1.0 + 0.25 = 1.5)
+         ;; mse = 1.5 / 4 = 0.375; rmse = sqrt(0.375) = 0.6123724356957945
+         ;; max_abs_err = 1.0
+         ;; sqnr = 10 * log10(30 / 1.5) = 10 * log10(20) = 13.010299956639813 dB
+         ;; dot = 1.5 + 4.0 + 6.0 + 18.0 = 29.5
+         ;; ||hat||^2 = 2.25 + 4.0 + 4.0 + 20.25 = 30.5 -> cos = 29.5 / sqrt(30 * 30.5) = 0.9752398026802124
+         (r (vec4 1.0 -2.0 3.0 -4.0))
+         (h (vec4 1.5 -2.0 2.0 -4.5))
+         ;; Also test SQNR with mantissa near 1.95 (ratio = 19.5/1.0 -> exercises high z in log10-pos!)
+         ;; r2 = [3, 3, 3, 3] (sig=36), h2 = [2.5, 2.5, 2.5, 2.5] (err=1.0) -> ratio = 36 -> 10*log10(36) = 15.563025007672874
+         (r2 (vec4 3.0 3.0 3.0 3.0))
+         (h2 (vec4 2.5 2.5 2.5 2.5))
+         ;; Ratio < 1 (negative exponent in log10-pos!): sig=1.0, err=16.0 -> 10*log10(1/16) = -12.041199826559248
+         (rs (vec4 1.0 0.0 0.0 0.0))
+         (hs (vec4 5.0 0.0 0.0 0.0))
+         ;; Zero-signal & exact-match cases
+         (zs (vec4 0.0 0.0 0.0 0.0))
+         (nz (vec4 0.0 2.0 0.0 0.0))
+         ;; Negative correlation cosine = -1.0
+         (neg-r (vec4 -1.0 2.0 -3.0 4.0))
+         (nan (f64/ 0.0 0.0))
+         (pinf (f64/ 1.0 0.0)))
+    (sum (list
+      (near "mse" (q/quant-mse r h) 0.375 1.0e-12)
+      (near "rmse" (q/quant-rmse r h) 0.6123724356957945 1.0e-12)
+      (near "max-abs-err" (q/quant-max-abs-err r h) 1.0 1.0e-12)
+      (near "sqnr-db 20x" (q/quant-sqnr-db r h) 13.010299956639813 1.0e-10)
+      (near "sqnr-db 36x" (q/quant-sqnr-db r2 h2) 15.563025007672874 1.0e-10)
+      (near "sqnr-db 1/16x" (q/quant-sqnr-db rs hs) -12.041199826559248 1.0e-10)
+      (near "cosine-sim" (q/quant-cosine-sim r h) 0.9752399172382472 1.0e-12)
+      (near "cosine-sim exact -1" (q/quant-cosine-sim r neg-r) -1.0 1.0e-12)
+      (near "cosine-sim zero ref" (q/quant-cosine-sim zs nz) 0.0 0.0)
+      (near "cosine-sim zero hat" (q/quant-cosine-sim nz zs) 0.0 0.0)
+      (yes "sqnr exact match -> +Inf" (f64> (q/quant-sqnr-db r r) 1.0e30))
+      (near "sqnr zero/zero -> 0.0" (q/quant-sqnr-db zs zs) 0.0 0.0)
+      (yes "sqnr zero sig / err -> -Inf" (f64< (q/quant-sqnr-db zs nz) -1.0e30))
+      ;; Validation error guards
+      (yes "len mismatch" (fails-mt? (lambda () -> i64 (f64->int (q/quant-mse r (f32-vec-make 3 0.0))))))
+      (yes "empty vec" (fails-mt? (lambda () -> i64 (f64->int (q/quant-mse (f32-vec-make 0 0.0) (f32-vec-make 0 0.0))))))
+      (yes "ref NaN" (fails-mt? (lambda () -> i64 (f64->int (q/quant-mse (vec4 1.0 nan 2.0 3.0) r)))))
+      (yes "hat Inf" (fails-mt? (lambda () -> i64 (f64->int (q/quant-mse r (vec4 1.0 2.0 pinf 3.0))))))
+      (yes "max-abs-err mismatch" (fails-mt? (lambda () -> i64 (f64->int (q/quant-max-abs-err r (f32-vec-make 2 0.0))))))
+      (yes "sqnr empty" (fails-mt? (lambda () -> i64 (f64->int (q/quant-sqnr-db (f32-vec-make 0 0.0) (f32-vec-make 0 0.0))))))
+      (yes "cosine nan" (fails-mt? (lambda () -> i64 (f64->int (q/quant-cosine-sim r (vec4 nan 1.0 2.0 3.0))))))) 0)))
+
+(def- t-i8-sym-asym () -> i64 (!io !try)
+  (let* (;; Symmetric INT8: [-12.7, -6.35, 0.0, 12.7] -> scale=0.1 exact -> qs=[-127, -64(tie-to-even), 0, 127]
+         (v-sym (vec4 -12.7 -6.35 0.0 12.7))
+         (qs (q/quant-i8-sym v-sym))
+         (ds (q/dequant-i8-sym qs))
+         ;; Symmetric all-zero & empty
+         (qs-z (q/quant-i8-sym (vec4 0.0 0.0 0.0 0.0)))
+         (ds-z (q/dequant-i8-sym qs-z))
+         (qs-e (q/quant-i8-sym (f32-vec-make 0 0.0)))
+         (ds-e (q/dequant-i8-sym qs-e))
+         ;; Asymmetric INT8 on non-negative activation [0.0, 2.55, 5.10, 25.5] -> scale=0.1 exact, zp=0, qs=[0, 26, 51, 255]
+         (v-pos (vec4 0.0 2.55 5.10 25.5))
+         (qa-pos (q/quant-i8-asym v-pos))
+         (da-pos (q/dequant-i8-asym qa-pos))
+         ;; Asymmetric INT8 on mixed [-5.5, 0.0, 10.0, 20.0] -> span=25.5, scale=0.1 exact, zp=55, qs=[0, 55, 155, 255]!
+         (v-mix (vec4 -5.5 0.0 10.0 20.0))
+         (qa-mix (q/quant-i8-asym v-mix))
+         (da-mix (q/dequant-i8-asym qa-mix))
+         ;; Asymmetric constant positive [5.1, 5.1, 5.1, 5.1] -> rmin=0, rmax=5.1, scale=0.02, zp=0, qs=255 -> exact 5.1!
+         (v-cp (vec4 5.1 5.1 5.1 5.1))
+         (qa-cp (q/quant-i8-asym v-cp))
+         (da-cp (q/dequant-i8-asym qa-cp))
+         ;; Asymmetric constant negative [-5.1, -5.1, -5.1, -5.1] -> rmin=-5.1, rmax=0, scale=0.02, zp=255, qs=0 -> exact -5.1!
+         (v-cn (vec4 -5.1 -5.1 -5.1 -5.1))
+         (qa-cn (q/quant-i8-asym v-cn))
+         (da-cn (q/dequant-i8-asym qa-cn))
+         ;; Asymmetric all-zero & empty
+         (qa-z (q/quant-i8-asym (vec4 0.0 0.0 0.0 0.0)))
+         (da-z (q/dequant-i8-asym qa-z))
+         (qa-e (q/quant-i8-asym (f32-vec-make 0 0.0)))
+         (da-e (q/dequant-i8-asym qa-e))
+         ;; Realistic shifted wave: asymmetric must beat symmetric SQNR significantly (> 5 dB better!)
+         (wave (fill-wave 0 128 8.0 (f32-vec-make 128 0.0)))
+         (w-sym (q/dequant-i8-sym (q/quant-i8-sym wave)))
+         (w-asym (q/dequant-i8-asym (q/quant-i8-asym wave)))
+         (sqnr-sym (q/quant-sqnr-db wave w-sym))
+         (sqnr-asym (q/quant-sqnr-db wave w-asym))
+         (cos-asym (q/quant-cosine-sim wave w-asym))
+         (nan (f64/ 0.0 0.0)))
+    (sum (list
+      ;; Sym exact checks
+      (near "sym scale" (q/quant-i8-sym-scale qs) 0.1 1.0e-6)
+      (eqi "sym qs len" (u8-vec-len (q/quant-i8-sym-qs qs)) 4)
+      (eqi "sym q[0]=-127 (129 u8)" (u8-vec-ref (q/quant-i8-sym-qs qs) 0) 129)
+      (eqi "sym q[2]=0" (u8-vec-ref (q/quant-i8-sym-qs qs) 2) 0)
+      (eqi "sym q[3]=127" (u8-vec-ref (q/quant-i8-sym-qs qs) 3) 127)
+      (near "sym deq[0]" (f32-vec-ref ds 0) -12.7 1.0e-5)
+      (near "sym deq[2]" (f32-vec-ref ds 2) 0.0 1.0e-6)
+      (near "sym deq[3]" (f32-vec-ref ds 3) 12.7 1.0e-5)
+      (near "sym zero scale" (q/quant-i8-sym-scale qs-z) 1.0 0.0)
+      (near "sym zero deq" (f32-vec-ref ds-z 1) 0.0 0.0)
+      (eqi "sym empty len" (f32-vec-len ds-e) 0)
+      ;; Asym non-negative checks
+      (near "asym-pos scale" (q/quant-i8-asym-scale qa-pos) 0.1 1.0e-6)
+      (eqi "asym-pos zp" (q/quant-i8-asym-zero-point qa-pos) 0)
+      (eqi "asym-pos q[0]" (u8-vec-ref (q/quant-i8-asym-qs qa-pos) 0) 0)
+      (eqi "asym-pos q[2]" (u8-vec-ref (q/quant-i8-asym-qs qa-pos) 2) 51)
+      (eqi "asym-pos q[3]" (u8-vec-ref (q/quant-i8-asym-qs qa-pos) 3) 255)
+      (near "asym-pos deq[2]" (f32-vec-ref da-pos 2) 5.1 1.0e-5)
+      (near "asym-pos deq[3]" (f32-vec-ref da-pos 3) 25.5 1.0e-5)
+      ;; Asym mixed checks (exact zero preservation!)
+      (near "asym-mix scale" (q/quant-i8-asym-scale qa-mix) 0.1 1.0e-6)
+      (eqi "asym-mix zp" (q/quant-i8-asym-zero-point qa-mix) 55)
+      (eqi "asym-mix q[0]=0" (u8-vec-ref (q/quant-i8-asym-qs qa-mix) 0) 0)
+      (eqi "asym-mix q[1]=55" (u8-vec-ref (q/quant-i8-asym-qs qa-mix) 1) 55)
+      (eqi "asym-mix q[2]=155" (u8-vec-ref (q/quant-i8-asym-qs qa-mix) 2) 155)
+      (eqi "asym-mix q[3]=255" (u8-vec-ref (q/quant-i8-asym-qs qa-mix) 3) 255)
+      (near "asym-mix deq[0]" (f32-vec-ref da-mix 0) -5.5 1.0e-5)
+      (near "asym-mix deq[1] exact 0" (f32-vec-ref da-mix 1) 0.0 0.0)
+      (near "asym-mix deq[2]" (f32-vec-ref da-mix 2) 10.0 1.0e-5)
+      (near "asym-mix deq[3]" (f32-vec-ref da-mix 3) 20.0 1.0e-5)
+      ;; Asym constant positive/negative & zero & empty
+      (near "asym-cp deq" (f32-vec-ref da-cp 0) 5.1 1.0e-5)
+      (near "asym-cn deq" (f32-vec-ref da-cn 0) -5.1 1.0e-5)
+      (near "asym-z scale" (q/quant-i8-asym-scale qa-z) 1.0 0.0)
+      (eqi "asym-z zp" (q/quant-i8-asym-zero-point qa-z) 0)
+      (near "asym-z deq" (f32-vec-ref da-z 0) 0.0 0.0)
+      (eqi "asym-e len" (f32-vec-len da-e) 0)
+      ;; Quality hierarchy on shifted activation wave
+      (yes "sym SQNR > 45 dB" (f64> sqnr-sym 45.0))
+      (yes "asym SQNR > sym SQNR + 5 dB" (f64> sqnr-asym (f64+ sqnr-sym 5.0)))
+      (yes "asym cosine > 0.99999" (f64> cos-asym 0.99999))
+      ;; Direct struct clamp boundary (manual out-of-range test via direct quant-i8-sym/asym guards)
+      (yes "sym rejects NaN" (fails-mt? (lambda () -> i64 (u8-vec-len (mt/QuantI8Sym-qs (mt/quant-i8-sym (vec4 1.0 nan 2.0 3.0)))))))
+      (yes "asym rejects Inf" (fails-mt? (lambda () -> i64 (u8-vec-len (mt/QuantI8Asym-qs (mt/quant-i8-asym (vec4 1.0 (f64/ -1.0 0.0) 2.0 3.0)))))))) 0)))
+
+(def xa-cli-main () -> i64 (!io !try)
+  (let ((bad (fx+ (t-metrics) (t-i8-sym-asym))))
+    (progn
+      (print (if (fx= bad 0) "[PASS] quant.metrics" (cat "[FAIL] quant.metrics: " (str bad))))
+      (if (fx= bad 0) 0 (error "quant.metrics: tests failed" bad)))))

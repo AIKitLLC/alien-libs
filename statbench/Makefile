@@ -1,3 +1,4 @@
+LEAVES := welford effect ranks
 STDLIB ?= $(HOME)/.alien/lib
 export PATH := $(HOME)/.alien/bin:$(PATH)
 
@@ -5,8 +6,11 @@ export PATH := $(HOME)/.alien/bin:$(PATH)
 
 test: check
 	alien-run -O2 --strict-types --lib-dir lib tests/statbench_test.aln
+	alien-run -O2 --strict-types --lib-dir lib tests/addons_test.aln
 
-# A leaf: copied out and compiled alone, with no imports, no capabilities and no library path.
+# Each leaf is copied out and compiled alone: no imports, no capabilities, no library path.
 check:
-	@! grep -n '(import ' lib/statbench.aln
-	@d=$$(mktemp -d) && cp lib/statbench.aln $$d/ && alien --check-only --caps none --strict-types --file $$d/statbench.aln
+	@d=$$(mktemp -d) && for f in $(LEAVES); do \
+	  if grep -q '(import ' lib/statbench/$$f.aln; then echo "$$f is not a leaf"; exit 1; fi; \
+	  cp lib/statbench/$$f.aln $$d/ && alien --check-only --caps none --strict-types --file $$d/$$f.aln || exit 1; done
+	alien --check-only --caps none --strict-types --lib-dir lib --file lib/statbench.aln

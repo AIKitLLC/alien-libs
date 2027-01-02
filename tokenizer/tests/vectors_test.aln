@@ -328,8 +328,40 @@
          (b27 (fx+ b26 (check-ids "char-bad-utf8" (tk/tokenizer-encode t-char (cat (hex-str "ff") "a")) "0 8")))
          (b27b (fx+ b27 (check-ids "char-sp-edges" (tk/tokenizer-encode t-char "<sp>h<sp>") "10 0 10")))
          (s70c (rep-str "aa" 35 (strbuf-new 70)))
-         (b28 (fx+ b27b (check-eq-i64 "char-70" (len (tk/tokenizer-encode t-char s70c)) 35))))
-    b28))
+         (b28 (fx+ b27b (check-eq-i64 "char-70" (len (tk/tokenizer-encode t-char s70c)) 35)))
+         ;; >64-token bpe-long + O(L log L) bpe-merge-heap regression coverage:
+         ;; 1. Unmergeable periodic >64 bytes ("zxzx..." 66 bytes -> 66 tokens, periodic early exit)
+         ;;    plus yx-only periodic ("zyzy..." 66 bytes -> [z, 32x yz, y] = 34 tokens via heap)
+         (s66zx (rep-str "zx" 33 (strbuf-new 66)))
+         (s66zy (rep-str "zy" 33 (strbuf-new 66)))
+         (b29 (fx+ b28 (check-bool "bpe-66-periodic-nomerge"
+                         (and (fx= (len (tk/tokenizer-encode tok s66zx)) 66)
+                              (fx= (tk/tokenizer-count-tokens tok s66zx) 66)
+                              (fx= (len (tk/tokenizer-encode tok s66zy)) 34)
+                              (fx= (tk/tokenizer-count-tokens tok s66zy) 34)))))
+         ;; 2. Non-periodic >64-byte mixed piece exercising bpe-merge-heap (edge-up, edge-down, set-edge delete/update, ties)
+         (s72mix (cat "xababyz" (rep-str "abcxbczyx" 7 (strbuf-new 70)) "aaaaa"))
+         (ids72mix (tk/tokenizer-encode tok s72mix))
+         (b30 (fx+ b29 (check-bool "bpe-72-heap-mixed"
+                         (and (equal (tk/tokenizer-decode tok ids72mix) s72mix)
+                              (fx= (tk/tokenizer-count-tokens tok s72mix) (len ids72mix))
+                              (fx= (len ids72mix) 41)))))
+         ;; 3. Periodic piece where (y, x) beats (x, y) -> must NOT collapse (x, y), must fall through to bpe-merge-heap!
+         (t-rev (tk/tokenizer-from-json "{\"model\":{\"vocab\":{\"a\":0,\"b\":1,\"ba\":2,\"ab\":3},\"merges\":[\"b a\",\"a b\"]},\"decoder\":{\"type\":\"ByteLevel\"},\"pre_tokenizer\":{\"type\":\"ByteLevel\"}}"))
+         (s66ab (rep-str "ab" 33 (strbuf-new 66)))
+         (ids66rev (tk/tokenizer-encode t-rev s66ab))
+         (b31 (fx+ b30 (check-bool "bpe-66-heap-competing-yx"
+                         (and (fx= (len ids66rev) 34)
+                              (fx= (car ids66rev) 0)
+                              (fx= (tk/tokenizer-count-tokens t-rev s66ab) 34)))))
+         ;; 4. Non-periodic >64-char piece on char-level tokenizer (bpe-encode-ids & bpe-count-ids >64 heap path)
+         (s72char (cat "héllo" (rep-str "hélloaahé" 8 (strbuf-new 96))))
+         (ids72c (tk/tokenizer-encode t-char s72char))
+         (b32 (fx+ b31 (check-bool "char-72-heap"
+                         (and (equal (tk/tokenizer-decode t-char ids72c) s72char)
+                              (fx= (tk/tokenizer-count-tokens t-char s72char) (len ids72c))
+                              (fx= (len ids72c) 25))))))
+    b32))
 
 ;; ---- 5. Pre-Tokenizer Boundaries, Unicode Classes, Invalid UTF-8, Digits, NFC ----
 (def- test-pretok-and-unicode ((tg tk/Tokenizer) (tq tk/Tokenizer) (tl tk/Tokenizer)) -> i64 !io

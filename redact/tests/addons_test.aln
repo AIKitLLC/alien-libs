@@ -266,12 +266,77 @@
                            "pre [REDACTED_CARD] tail")))))
     (fx+ f0 f1)))
 
+(def- rep-str ((s str) (k i64) (sb !strbuf)) -> str
+  (if (fx<= k 0) (strbuf-to-str sb) (rep-str s (fx- k 1) (strbuf-push-str! sb s))))
+
+(def- stream-all-loop ((text str) (chunk-sz i64) (strict bool)
+                       (st st/StreamState) (pos i64) (n i64) (sb !strbuf)) -> str
+  (if (fx>= pos n)
+    (let ((fl (r/stream-redact-flush st strict)))
+      (strbuf-to-str (strbuf-push-str! sb (r/streamstep-out fl))))
+    (let* ((nxt (if (fx< (fx+ pos chunk-sz) n) (fx+ pos chunk-sz) n))
+           (step (r/stream-redact-chunk st (sub text pos nxt) strict)))
+      (stream-all-loop text chunk-sz strict (r/streamstep-state step) nxt n
+                       (strbuf-push-str! sb (r/streamstep-out step))))))
+
+(def- stream-all ((text str) (chunk-sz i64) (win i64) (strict bool)) -> str
+  (stream-all-loop text chunk-sz strict (r/stream-redact-new win) 0 (len text) (strbuf-new (len text))))
+
+(def- check-stream-parity ((label str) (text str) (win i64) (strict bool)) -> i64 !io
+  (let* ((want (if strict (r/redact-telemetry text) (r/redact-secrets text)))
+         (ok (and (equal (stream-all text (len text) win strict) want)
+                  (equal (stream-all text 1 win strict) want)
+                  (equal (stream-all text 7 win strict) want)
+                  (equal (stream-all text 13 win strict) want)
+                  (equal (stream-all text 31 win strict) want)
+                  (equal (stream-all text 64 win strict) want))))
+    (check label ok)))
+
+(def- test-stream-context-secrets () -> i64 !io
+  (let* ((t245 (cat " " (rep-str "x" 244 (strbuf-new 244))))
+         (t250 (cat " " (rep-str "y" 249 (strbuf-new 249))))
+         (t260 (cat " " (rep-str "z" 259 (strbuf-new 259))))
+         (c1 (cat "req password=TOP_SECRET_999" t245))
+         (c2 (cat "req_password=TOP_SECRET_999" t245))
+         (c3 (cat "req password = TOP_SECRET_999" t245))
+         (c4 (cat "Bearer SUPER_SECRET_BEARER_XYZ123" t250))
+         (c5 (cat "{\"password\": \"MY_JSON_SECRET_42_ABCDEF\"}" t250))
+         (c6 (cat "{\\\"password\\\": \\\"MY_ESC_SECRET_42\\\"}" t250))
+         (c7 (cat "https://admin:PASS_SECRET_99@db.internal/app" t250))
+         (c8 (cat "Authorization: tok_alpha tok_beta, ok" t260))
+         (c9 (cat "cookie=sid_111 uid_222; end" t260))
+         (c10 (cat "req password='my secret phrase'" t250))
+         ;; Context-triggered span crossing raw-cut but finishing <= limit (advance cut cleanly)
+         (c11 (cat "{\"password\": \"SECRET\"}" (rep-str "a" 260 (strbuf-new 260))))
+         (f0 (check-stream-parity "stream parity password= (w=256)" c1 256 nil))
+         (f1 (check-stream-parity "stream parity db_password= no-space (w=256)" c2 256 nil))
+         (f2 (check-stream-parity "stream parity password = spaced (w=256)" c3 256 nil))
+         (f3 (check-stream-parity "stream parity Bearer (w=256)" c4 256 nil))
+         (f4 (check-stream-parity "stream parity JSON password (w=256)" c5 256 nil))
+         (f5 (check-stream-parity "stream parity escaped JSON password (w=256)" c6 256 nil))
+         (f6 (check-stream-parity "stream parity URL userinfo (w=256)" c7 256 nil))
+         (f7 (check-stream-parity "stream parity Authorization header (w=256)" c8 256 nil))
+         (f8 (check-stream-parity "stream parity cookie strict & loose (w=256)" c9 256 t))
+         (f9 (check-stream-parity "stream parity quoted password (w=256)" c10 256 nil))
+         (f10 (check-stream-parity "stream parity JSON advance-cut (w=256)" c11 256 nil))
+         (f11 (check-stream-parity "stream parity Bearer small window (w=16)"
+                "prefix Bearer SUPER_SECRET_BEARER_XYZ123 tail_after_secret_ok" 16 nil))
+         (f12 (check "redact-bounded exact cap vs oversize fail-closed"
+                (and (equal (r/redact-bounded "sk-12345678" nil 11) "[REDACTED_KEY]")
+                     (equal (r/redact-bounded "sk-12345678" nil 10) "[REDACTED_OVERSIZE]")
+                     (equal (r/redact-bounded "a@b.co" t 6) "[REDACTED_EMAIL]")
+                     (equal (r/redact-bounded "a@b.co" t 5) "[REDACTED_OVERSIZE]")))))
+    (fx+ (fx+ (fx+ f0 f1) (fx+ f2 f3))
+         (fx+ (fx+ (fx+ f4 f5) (fx+ f6 f7))
+              (fx+ (fx+ f8 f9) (fx+ f10 (fx+ f11 f12)))))))
+
 (def xa-cli-main () -> i64 (!io)
   (let* ((f0 (test-spans))
          (f1 (test-entropy))
          (f2 (test-stream))
          (f3 (test-facade))
-         (fails (fx+ (fx+ f0 f1) (fx+ f2 f3))))
+         (f4 (test-stream-context-secrets))
+         (fails (fx+ (fx+ f0 f1) (fx+ f2 (fx+ f3 f4)))))
     (if (fx= fails 0)
       (progn (print "[PASS] redact addons") 0)
       (progn (print (cat "[FAIL] redact addons: " (str fails))) 1))))

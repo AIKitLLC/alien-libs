@@ -487,7 +487,7 @@
       "alien_abi_max": "0.2.0",
       "caps": "none",
       "pit_gated": true,
-      "alien_pit_bps": 10000,
+      "alien_pit_bps": 9022,
       "unviable": 0,
       "source_repo": "AIKitLLC/alien-libs",
       "summary": "Hugging Face tokenizer.json reader and BPE codec",

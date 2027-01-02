@@ -2,7 +2,7 @@
 ;;; Pure (--caps none --strict-types). Imports only zero-import leaves of this package.
 
 (module redact
-  (export redact-secrets redact-telemetry
+  (export redact-secrets redact-telemetry redact-bounded
           redact-find-spans redact-find-spans-with-entropy
           make-redactspan redactspan-start redactspan-end redactspan-kind
           span-kind-name span-kind-mask
@@ -73,10 +73,15 @@
                 (loop s e n e strict (emit s from i (fxshr p 28) sb)))
               (loop s (fx+ i 1) n from strict sb)))))))
 
-  ;; Alien v0.1.1 strings cap at 64 MiB (< SECRET-MAX-BYTES = 2^28 - 1), so packed offsets never overflow.
-  (def- run ((s str) (strict bool)) -> str
+  ;; Fail-closed oversize guard for packed 28-bit span offsets (SECRET-MAX-BYTES = 2^28 - 1).
+  (def redact-bounded ((s str) (strict bool) (max-bytes i64)) -> str
     (let ((n (len s)))
-      (loop s 0 n 0 strict (strbuf-new (fx+ n 32)))))
+      (if (fx> n max-bytes)
+        "[REDACTED_OVERSIZE]"
+        (loop s 0 n 0 strict (strbuf-new (fx+ n 32))))))
+
+  (def- run ((s str) (strict bool)) -> str
+    (redact-bounded s strict (sec/SECRET-MAX-BYTES)))
 
   ;; Mask credentials only. Safe for user-written content: contact details are kept.
   (def redact-secrets ((s str)) -> str (run s nil))
@@ -134,10 +139,32 @@
 
   ;; ---- Stateful chunked stream redactor (bounded carry window, zero split-boundary leaks) ----
 
-  (def- fill-starts ((spans (vec sp/RedactSpan)) (i i64) (m i64) (out !i64-vec)) -> i64-vec
+  ;; Collects (value-spans, trigger-starts) in one pass. trigger-starts[k] records the match-start
+  ;; offset `i` (preceding value-start `a` for context-triggered secrets like Bearer, password=,
+  ;; JSON key/value, and URL userinfo) so chunk cuts never detach a trigger prefix from its secret.
+  (def- find-stream-loop ((s str) (i i64) (n i64) (strict bool)
+                          (spans (vec sp/RedactSpan)) (trigs (vec i64)))
+    -> (pair (vec sp/RedactSpan) (vec i64))
+    (if (fx= i n)
+      (cons spans trigs)
+      (let ((v (sec/secret-span s i strict)))
+        (if (not (fx= v -1))
+          (let ((e (sec/span-end v)))
+            (find-stream-loop s e n strict
+                              (vec-push spans (sp/make-redactspan (sec/span-start v) e (sec/span-kind v)))
+                              (vec-push trigs i)))
+          (let ((p (if strict (pii-at s i) -1)))
+            (if (not (fx= p -1))
+              (let ((e (fxand p 268435455)))
+                (find-stream-loop s e n strict
+                                  (vec-push spans (sp/make-redactspan i e (fxshr p 28)))
+                                  (vec-push trigs i)))
+              (find-stream-loop s (fx+ i 1) n strict spans trigs)))))))
+
+  (def- fill-triggers ((trigs (vec i64)) (i i64) (m i64) (out !i64-vec)) -> i64-vec
     (if (fx= i m)
       out
-      (fill-starts spans (fx+ i 1) m (i64-vec-set out i (sp/redactspan-start (vec-ref spans i))))))
+      (fill-triggers trigs (fx+ i 1) m (i64-vec-set out i (vec-ref trigs i)))))
 
   (def- fill-ends ((spans (vec sp/RedactSpan)) (i i64) (m i64) (out !i64-vec)) -> i64-vec
     (if (fx= i m)
@@ -148,15 +175,20 @@
     (stm/stream-new window-bytes))
 
   ;; Feeds one chunk into the streaming redactor, emitting only settled redacted prefix bytes and
-  ;; retaining any unresolved trailing overlap (including spans reaching into the carry window) raw.
+  ;; retaining any unresolved trailing overlap (including full trigger prefixes + secret spans
+  ;; reaching into the carry window) raw.
   (def stream-redact-chunk ((st stm/StreamState) (chunk str) (strict bool)) -> stm/StreamStep
     (let* ((buf (stm/stream-prepare st chunk))
            (w (stm/streamstate-window st))
            (limit (fx- (len buf) w))
            (raw-cut (stm/stream-safe-cut buf limit w))
-           (spans (redact-find-spans buf strict))
+           ((empty-sp (vec sp/RedactSpan)) (vec))
+           ((empty-tr (vec i64)) (vec))
+           (found (find-stream-loop buf 0 (len buf) strict empty-sp empty-tr))
+           (spans (car found))
+           (trigs (cdr found))
            (m (vec-len spans))
-           (starts (fill-starts spans 0 m (i64-vec-make m 0)))
+           (starts (fill-triggers trigs 0 m (i64-vec-make m 0)))
            (ends (fill-ends spans 0 m (i64-vec-make m 0)))
            (cut (stm/stream-adjust-cut starts ends raw-cut limit))
            (emitted (sp/spans-apply (sub buf 0 cut) spans))

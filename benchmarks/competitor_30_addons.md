@@ -2,7 +2,7 @@
 
 > **Governed by AI Kit Core Principles v1.0 Decision Doctrine:** `Score = Impact × Confidence ÷ Effort` (`1..5` scale, exact `x100` half-up rounding via [`weightedaxes/lib/weightedaxes.aln`](../weightedaxes/lib/weightedaxes.aln) `ice-score-x100` and `ice-tier-code`, verified by [`benchmarks/redteam_score_verify.aln`](redteam_score_verify.aln)).
 > **Tier Thresholds:** `P0 >= 10.00` | `P1 >= 6.00` | `P2 >= 3.00` | `P3 < 3.00`.
-> **Stdlib & Repo Non-Overlap Gate:** Every add-on was audited against Alien stdlib (`~/.alien/lib`, including `devtools/semver.aln`, `devtools/prop.aln`, `query/sketch.aln`, `crypto_hash.aln`, `compressors_mods/archive_crc.aln`), existing 11 `main` packages, open PRs #2/#3/#4/#6, and Issue #7.
+> **Stdlib & Repo Non-Overlap Gate:** Every add-on was audited against Alien stdlib (`~/.alien/lib`, including `devtools/semver.aln`, `devtools/prop.aln`, `query/sketch.aln`, `crypto_hash.aln`, `compressors_mods/archive_crc.aln`), all 17 `main @ 1160269` packages (incl. `regcheck/` + Run #4 leaves), open PRs #2/#3/#4/#6/#18, and Issue #7.
 
 ## 1. Executive Summary — Top 4 Shipped in This PR (P0 Pure-Alien Zero-Import Leaves)
 
@@ -77,8 +77,8 @@
 ### Zig std + ecosystem (build.zig.zon) (`zig-std` — 43,402★ `[M]`)
 
 - **`ADD-07` [SHIPPED: `lockcheck/`] Content-Addressed Lockfile Integrity, Tamper Diff & JSON SBOM Verifier** — `I5 × C5 ÷ E2 = 12.50` (**P0**, Rank #1/30)
-  - **WHY:** Zig's build.zig.zon cryptographic pinning eliminates unverified tarball/source drift; alien-libs had zero lockfile/SBOM verifier.
-  - **Target:** `lockcheck/ (alien-lockcheck)` | **Non-Overlap:** Confirmed 0 matching modules in ~/.alien/lib, main, PRs #2-#6, Issue #7, or perfguard.
+  - **WHY:** Zig's build.zig.zon cryptographic pinning eliminates unverified tarball/source drift; main had static manifest_sha256 in registry.json but zero lockfile tamper-diff, downgrade detector, SPDX gate, or SBOM JSON emitter.
+  - **Target:** `lockcheck/ (alien-lockcheck)` | **Non-Overlap:** Confirmed 0 matching modules in ~/.alien/lib, 17 main packages (complementary to regcheck/), PRs #2-#6, or perfguard.
 - **`ADD-08` Explicit Fixed-Buffer Allocator Budget Contract** — `I4 × C4 ÷ E3 = 5.33` (**P2**, Rank #15/30)
   - **WHY:** Zig's FixedBufferAllocator turns OOM into an explicit compile-tested contract instead of a runtime surprise.
   - **Target:** `memcontract/ + Dual-GC CI gate` | **Non-Overlap:** Complements --gc-size 65536 testing and perfguard/ growth classification.
@@ -95,8 +95,8 @@
   - **WHY:** Closes L2.5 (22/100) by running deterministic seed/mutation fuzzing across parsers (lockcheck, safetensors, tokenizer, redact).
   - **Target:** `tools/fuzz_corpus.mjs + fuzz vectors` | **Non-Overlap:** Complements stdlib devtools/prop.aln with repo-wide CI fuzz corpus execution.
 - **`ADD-11` Multi-Compiler Compatibility Matrix & Builtin Symbol-Collision Guard** — `I5 × C4 ÷ E3 = 6.67` (**P1**, Rank #12/30)
-  - **WHY:** Directly addresses our [M] measured SKY finding: alien v0.1.2 broke 2/11 main tests (rope, flowmatch) on eq collision while CI pins v0.1.1.
-  - **Target:** `CI matrix (alien v0.1.1 + v0.1.2+)` | **Non-Overlap:** Complements Issue #7's alien_abi.json metadata pinning with live multi-version CI execution.
+  - **WHY:** Directly addresses our [M] measured SKY finding: alien v0.1.2 still breaks 2/17 main tests (rope, flowmatch) on eq collision while CI pins v0.1.1.
+  - **Target:** `CI matrix (alien v0.1.1 + v0.1.2+)` | **Non-Overlap:** Complements main's registry/alien_abi.json metadata pinning with live multi-version CI execution.
 
 ### Python HuggingFace ecosystem (transformers / tokenizers / safetensors) (`python-hf` — 170,628★ `[M]`)
 

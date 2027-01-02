@@ -107,22 +107,22 @@
        84 94 82 78 84 82
        74 84 78 66 86 88
        74 52 84 84 90 96))
-    ;; 10: AIKitLLC/alien-libs BEFORE (main @ b121f05e, 11 packages; brutally honest SKY audit)
+    ;; 10: AIKitLLC/alien-libs BEFORE (main @ 1160269, 17 packages incl. registry/regcheck; brutally honest SKY audit)
     ((fx= idx 10)
      (vec
        72 10 84 84 66 82
-       84 82 78 28 22 80
-       86 30 22 18 14 64
-       10 44 40 76 42 14
-       12 30 26  6 22 20))
-    ;; 11: AIKitLLC/alien-libs AFTER (strictly PR #19 standalone: +depgraph, +lockcheck, +witcap, +ringbuf + Red-Team bench)
+       84 82 80 36 22 80
+       86 30 26 18 14 64
+       18 44 40 76 42 14
+       16 30 26  6 22 20))
+    ;; 11: AIKitLLC/alien-libs AFTER (strictly PR #19 standalone on 1160269: +depgraph, +lockcheck, +witcap, +ringbuf + Red-Team bench, 21 packages)
     (t
      (vec
        74 10 86 84 76 83
-       90 82 86 54 22 84
-       89 30 22 46 22 67
-       10 44 40 76 56 14
-       16 30 28  6 22 20))))
+       90 82 86 58 22 84
+       89 30 26 46 22 67
+       18 44 40 76 56 14
+       20 30 28  6 22 20))))
 
 ;; 30 competitor add-on (I, C, E) vectors: 3 add-ons per competitor (indices 0..29).
 (def addon-impacts () -> (vec i64)

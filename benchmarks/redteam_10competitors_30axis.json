@@ -1,6 +1,6 @@
 {
   "schema": "alien-libs-redteam-10competitors-30axis-v1",
-  "generatedAt": "2027-01-02T05:46:26.314Z",
+  "generatedAt": "2027-01-02T08:16:35.915Z",
   "methodology": {
     "principles": "AI Kit Core Principles v1.0 (Root WHY First, SKY Truthfulness, 2-Tier Reflective Symbiosis, 3-Layer Filters, Score = I*C/E, 7-Axis Pre-Merge Gate)",
     "scoringEngine": "weightedaxes/lib/weightedaxes.aln executed via benchmarks/redteam_score_verify.aln",
@@ -328,30 +328,30 @@
     "competitorMeanDefaultBps": 7739,
     "competitorMeanDefaultScore": 77.39,
     "alienBefore": {
-      "defaultBps": 4821,
-      "defaultScore": 48.21,
-      "equalBps": 4459,
-      "incumbentBps": 4097,
+      "defaultBps": 4908,
+      "defaultScore": 49.08,
+      "equalBps": 4548,
+      "incumbentBps": 4189,
       "rankDefault": 11,
       "rankEqual": 11,
       "rankIncumbent": 11,
-      "gapToCompetitorMeanBps": -2918
+      "gapToCompetitorMeanBps": -2831
     },
     "alienAfter": {
-      "defaultBps": 5252,
-      "defaultScore": 52.52,
-      "equalBps": 4859,
-      "incumbentBps": 4467,
+      "defaultBps": 5314,
+      "defaultScore": 53.14,
+      "equalBps": 4928,
+      "incumbentBps": 4544,
       "rankDefault": 11,
       "rankEqual": 11,
       "rankIncumbent": 11,
-      "gapToCompetitorMeanBps": -2487
+      "gapToCompetitorMeanBps": -2425
     },
     "delta": {
-      "defaultBps": 431,
-      "defaultScore": 4.31,
-      "equalBps": 400,
-      "incumbentBps": 370
+      "defaultBps": 406,
+      "defaultScore": 4.06,
+      "equalBps": 380,
+      "incumbentBps": 355
     }
   },
   "shippedLeavesMeasured": [
@@ -461,7 +461,7 @@
     }
   ],
   "mainPackagesPerfSnapshot": {
-    "source": "local host alien v0.1.2 -O2 + /usr/bin/time -l on origin/main @ b121f05e",
+    "source": "local host alien v0.1.2 -O2 + /usr/bin/time -l on origin/main @ 1160269 (17 packages)",
     "packages": [
       {
         "pkg": "coreprinciples",
@@ -485,7 +485,15 @@
         "maxRssMiB": null,
         "peakFootprintMiB": null,
         "gc64": "BLOCKED",
-        "note": "LispError: Arity mismatch: eq expects 3 arguments, got 2"
+        "note": "LispError: Arity mismatch: eq expects 3 arguments, got 2 (pinned to v0.1.1 in CI)"
+      },
+      {
+        "pkg": "hybridbridge",
+        "status": "PASS",
+        "maxRssMiB": 2.06,
+        "peakFootprintMiB": 1.64,
+        "gc64": "PASS",
+        "note": "standalone zero-import leaf (Run #4)"
       },
       {
         "pkg": "isodiorama",
@@ -520,12 +528,20 @@
         "note": "standalone zero-import leaf"
       },
       {
+        "pkg": "regcheck",
+        "status": "PASS",
+        "maxRssMiB": 1.81,
+        "peakFootprintMiB": 1.41,
+        "gc64": "PASS",
+        "note": "standalone zero-import leaf (Run #4 — registry & ABI gate)"
+      },
+      {
         "pkg": "rope",
         "status": "FAIL (v0.1.2 ABI)",
         "maxRssMiB": null,
         "peakFootprintMiB": null,
         "gc64": "BLOCKED",
-        "note": "LispError: Arity mismatch: eq expects 3 arguments, got 2"
+        "note": "LispError: Arity mismatch: eq expects 3 arguments, got 2 (pinned to v0.1.1 in CI)"
       },
       {
         "pkg": "safetensors",
@@ -534,6 +550,38 @@
         "peakFootprintMiB": 1.45,
         "gc64": "PASS",
         "note": "standalone zero-import leaf"
+      },
+      {
+        "pkg": "springpolicy",
+        "status": "PASS",
+        "maxRssMiB": 2.89,
+        "peakFootprintMiB": 2.44,
+        "gc64": "PASS",
+        "note": "standalone zero-import leaf (Run #4)"
+      },
+      {
+        "pkg": "statemachine",
+        "status": "PASS",
+        "maxRssMiB": 1.75,
+        "peakFootprintMiB": 1.34,
+        "gc64": "PASS",
+        "note": "standalone zero-import leaf (Run #4)"
+      },
+      {
+        "pkg": "temporalflicker",
+        "status": "PASS",
+        "maxRssMiB": 1.86,
+        "peakFootprintMiB": 1.44,
+        "gc64": "PASS",
+        "note": "standalone zero-import leaf (Run #4)"
+      },
+      {
+        "pkg": "tilelod",
+        "status": "PASS",
+        "maxRssMiB": 1.72,
+        "peakFootprintMiB": 1.31,
+        "gc64": "PASS",
+        "note": "standalone zero-import leaf (Run #4)"
       },
       {
         "pkg": "tokenizer",
@@ -1841,25 +1889,25 @@
     },
     {
       "id": "alien-libs-before",
-      "rawDefault": 482100,
-      "defaultBps": 4821,
-      "equalBps": 4459,
-      "incumbentBps": 4097,
-      "deltaEqualBps": -362,
-      "deltaIncumbentBps": -724,
+      "rawDefault": 490800,
+      "defaultBps": 4908,
+      "equalBps": 4548,
+      "incumbentBps": 4189,
+      "deltaEqualBps": -360,
+      "deltaIncumbentBps": -719,
       "levelBps": [
         6548,
-        6312,
-        3815,
-        3767,
-        1853
+        6476,
+        3885,
+        3900,
+        1933
       ],
       "levelContribBps": [
         1637,
-        1578,
-        763,
-        565,
-        278
+        1619,
+        777,
+        585,
+        290
       ],
       "rankBeforeDefault": 11,
       "rankAfterDefault": -1,
@@ -1876,50 +1924,50 @@
         82,
         84,
         82,
-        78,
-        28,
+        80,
+        36,
         22,
         80,
         86,
         30,
-        22,
+        26,
         18,
         14,
         64,
-        10,
+        18,
         44,
         40,
         76,
         42,
         14,
-        12,
+        16,
         30,
         26,
         6,
         22,
         20
       ],
-      "defaultScore": 48.21,
-      "equalScore": 44.59,
-      "incumbentScore": 40.97,
+      "defaultScore": 49.08,
+      "equalScore": 45.48,
+      "incumbentScore": 41.89,
       "levelScores": [
         65.48,
-        63.12,
-        38.15,
-        37.67,
-        18.53
+        64.76,
+        38.85,
+        39,
+        19.33
       ],
       "levelContribs": [
         16.37,
-        15.78,
-        7.63,
-        5.65,
-        2.78
+        16.19,
+        7.77,
+        5.85,
+        2.9
       ],
       "sevenAxis": {
         "WHY": {
-          "bps": 3448,
-          "score": 34.48,
+          "bps": 3544,
+          "score": 35.44,
           "weightBps": 1250
         },
         "GOALS": {
@@ -1928,13 +1976,13 @@
           "weightBps": 550
         },
         "RULES": {
-          "bps": 3010,
-          "score": 30.1,
+          "bps": 3143,
+          "score": 31.43,
           "weightBps": 1050
         },
         "GATES": {
-          "bps": 4244,
-          "score": 42.44,
+          "bps": 4425,
+          "score": 44.25,
           "weightBps": 1600
         },
         "ARCH": {
@@ -1943,8 +1991,8 @@
           "weightBps": 2100
         },
         "SEC": {
-          "bps": 6903,
-          "score": 69.03,
+          "bps": 7097,
+          "score": 70.97,
           "weightBps": 1650
         },
         "PERF": {
@@ -1954,7 +2002,7 @@
         }
       },
       "meta": {
-        "name": "AIKitLLC/alien-libs (BEFORE — main @ b121f05e, 11 packages)",
+        "name": "AIKitLLC/alien-libs (BEFORE — main @ 1160269, 17 packages)",
         "repos": [
           "AIKitLLC/alien-libs"
         ],
@@ -1963,31 +2011,31 @@
         "license": "MIT OR Apache-2.0",
         "lang": "Alien",
         "provenance": "[M] Local measurements (alien v0.1.2, alien-pit v2.0.0, /usr/bin/time -l, live GitHub API) + [E] brutally honest SKY rubric audit",
-        "strengths": "Zero-dep leaf isolation (86), compile-time --caps none (84), native 2-6 MiB RSS & ~4 ms cold start (84), K=2 PIT rigor (78), Cross-ADE MCP kit (76)",
-        "weaknesses": "0 stars/0 forks adoption (6), zero SIMD/GPU (10), unreleased alien-deps CLI (10), 11 packages breadth (12), no prebuilt binaries (14), no streaming I/O (14), no DAG/MVS resolver (18), v0.1.2 broke 2/11 main tests on eq collision (22), zero CI fuzzing (22), no hosted docs site (26), no lockfile/SBOM verifier (28)"
+        "strengths": "Zero-dep leaf isolation (86), compile-time --caps none (84), native 1.7-5.3 MiB macOS RSS & ~4 ms cold start (84), 11 PIT-gated leaves verified by regcheck (80), Cross-ADE MCP kit (76)",
+        "weaknesses": "0 stars/0 forks adoption (6), zero SIMD/GPU (10), unreleased alien-deps CLI despite static registry.json (18), 17 packages breadth (16), no prebuilt binaries (14), no streaming I/O (14), no DAG/MVS resolver (18), v0.1.2 still breaks 2/17 legacy main tests on eq collision (26), zero CI fuzzing (22), no hosted docs site (26), no lockfile tamper-diff/SBOM verifier (36)"
       }
     },
     {
       "id": "alien-libs-after",
-      "rawDefault": 525150,
-      "defaultBps": 5252,
-      "equalBps": 4859,
-      "incumbentBps": 4467,
-      "deltaEqualBps": -393,
-      "deltaIncumbentBps": -785,
+      "rawDefault": 531350,
+      "defaultBps": 5314,
+      "equalBps": 4928,
+      "incumbentBps": 4544,
+      "deltaEqualBps": -386,
+      "deltaIncumbentBps": -770,
       "levelBps": [
         6778,
-        7036,
-        4515,
-        4000,
-        1967
+        7100,
+        4585,
+        4133,
+        2047
       ],
       "levelContribBps": [
         1695,
-        1759,
-        903,
-        600,
-        295
+        1775,
+        917,
+        620,
+        307
       ],
       "rankBeforeDefault": -1,
       "rankAfterDefault": 11,
@@ -2005,49 +2053,49 @@
         90,
         82,
         86,
-        54,
+        58,
         22,
         84,
         89,
         30,
-        22,
+        26,
         46,
         22,
         67,
-        10,
+        18,
         44,
         40,
         76,
         56,
         14,
-        16,
+        20,
         30,
         28,
         6,
         22,
         20
       ],
-      "defaultScore": 52.52,
-      "equalScore": 48.59,
-      "incumbentScore": 44.67,
+      "defaultScore": 53.14,
+      "equalScore": 49.28,
+      "incumbentScore": 45.44,
       "levelScores": [
         67.78,
-        70.36,
-        45.15,
-        40,
-        19.67
+        71,
+        45.85,
+        41.33,
+        20.47
       ],
       "levelContribs": [
         16.95,
-        17.59,
-        9.03,
-        6,
-        2.95
+        17.75,
+        9.17,
+        6.2,
+        3.07
       ],
       "sevenAxis": {
         "WHY": {
-          "bps": 3584,
-          "score": 35.84,
+          "bps": 3680,
+          "score": 36.8,
           "weightBps": 1250
         },
         "GOALS": {
@@ -2056,13 +2104,13 @@
           "weightBps": 550
         },
         "RULES": {
-          "bps": 3081,
-          "score": 30.81,
+          "bps": 3214,
+          "score": 32.14,
           "weightBps": 1050
         },
         "GATES": {
-          "bps": 4688,
-          "score": 46.88,
+          "bps": 4813,
+          "score": 48.13,
           "weightBps": 1600
         },
         "ARCH": {
@@ -2071,8 +2119,8 @@
           "weightBps": 2100
         },
         "SEC": {
-          "bps": 7782,
-          "score": 77.82,
+          "bps": 7879,
+          "score": 78.79,
           "weightBps": 1650
         },
         "PERF": {
@@ -2082,7 +2130,7 @@
         }
       },
       "meta": {
-        "name": "AIKitLLC/alien-libs (AFTER — +depgraph, +lockcheck, +witcap, +ringbuf + Red-Team bench, 15 packages)",
+        "name": "AIKitLLC/alien-libs (AFTER — PR #19 standalone on 1160269: +depgraph, +lockcheck, +witcap, +ringbuf + Red-Team bench, 21 packages)",
         "repos": [
           "AIKitLLC/alien-libs"
         ],
@@ -2090,9 +2138,9 @@
         "starsDetail": "Still 0 stars / 0 forks (unchanged — never inflate adoption!) [M: GitHub API 2027-01-02]",
         "license": "MIT OR Apache-2.0",
         "lang": "Alien",
-        "provenance": "[M] Local measurements across 4 new K=2 PIT-verified, Dual-GC, <2.3 MiB RSS leaves + weightedaxes programmatic verification",
-        "strengths": "Compile-time --caps none + witcap 10-bit capability lattice (90), zero-dep copy-out purity (89), 4 new K=2 PIT >=9144-9701 bps leaves (86), 1.83-2.31 MiB macOS RSS & 0.38-1.67 MiB Linux RSS (86), lockcheck SBOM/tamper verifier (+26 -> 54), depgraph MVS/DAG (+28 -> 46), ringbuf backpressure (+10 -> 76)",
-        "weaknesses": "Unchanged hard structural deficits: adoption (6), SIMD/GPU (10), unreleased alien-deps CLI (10), prebuilt binaries (14), v0.1.1/v0.1.2 ABI churn (22), zero CI fuzzing (22), Linux-only CI (30), no hosted docs site (28), no end-to-end GPU ML runtime (30)"
+        "provenance": "[M] Local measurements across 4 new K=2 PIT-verified, Dual-GC, <2.31 MiB RSS leaves registered in registry/registry.json (21/21, 15 PIT-gated) + weightedaxes programmatic verification",
+        "strengths": "Compile-time --caps none + witcap 10-bit capability lattice (90), zero-dep copy-out purity (89), 15/21 PIT-gated leaves incl. 4 new K=2 >=9144-9701 bps leaves (86), 1.83-2.31 MiB macOS RSS & 0.38-1.67 MiB Linux RSS (86), lockcheck SBOM/tamper verifier (+22 -> 58), depgraph MVS/DAG (+28 -> 46), ringbuf backpressure (+10 -> 76)",
+        "weaknesses": "Unchanged hard structural deficits: adoption (6), SIMD/GPU (10), unreleased alien-deps CLI (18), prebuilt binaries (14), v0.1.1/v0.1.2 legacy ABI churn (26), zero CI fuzzing (22), Linux-only CI (30), no hosted docs site (28), no end-to-end GPU ML runtime (30)"
       }
     }
   ],
@@ -2247,7 +2295,7 @@
       "axisIndex": 8,
       "weightBps": 450,
       "leader": 70,
-      "before": 78,
+      "before": 80,
       "after": 86,
       "gapRawBefore": 0,
       "gapRawAfter": 0,
@@ -2255,23 +2303,23 @@
       "axisName": "Mutation Testing & Deterministic Verification Depth",
       "pillar": "GATES",
       "tag": "[M]/[R]",
-      "deltaScore": 8,
+      "deltaScore": 6,
       "gapClosedRaw": 0
     },
     {
       "axisIndex": 9,
       "weightBps": 400,
       "leader": 94,
-      "before": 28,
-      "after": 54,
-      "gapRawBefore": 26400,
-      "gapRawAfter": 16000,
+      "before": 36,
+      "after": 58,
+      "gapRawBefore": 23200,
+      "gapRawAfter": 14400,
       "axisId": "L2.4",
       "axisName": "Supply-Chain Provenance, Lockfile Integrity & SBOM Hygiene",
       "pillar": "SEC",
       "tag": "[M]/[R]",
-      "deltaScore": 26,
-      "gapClosedRaw": 10400
+      "deltaScore": 22,
+      "gapClosedRaw": 8800
     },
     {
       "axisIndex": 10,
@@ -2337,10 +2385,10 @@
       "axisIndex": 14,
       "weightBps": 350,
       "leader": 98,
-      "before": 22,
-      "after": 22,
-      "gapRawBefore": 26600,
-      "gapRawAfter": 26600,
+      "before": 26,
+      "after": 26,
+      "gapRawBefore": 25200,
+      "gapRawAfter": 25200,
       "axisId": "L3.3",
       "axisName": "Compiler / ABI Stability & Backward Compatibility",
       "pillar": "RULES",
@@ -2397,10 +2445,10 @@
       "axisIndex": 18,
       "weightBps": 250,
       "leader": 98,
-      "before": 10,
-      "after": 10,
-      "gapRawBefore": 22000,
-      "gapRawAfter": 22000,
+      "before": 18,
+      "after": 18,
+      "gapRawBefore": 20000,
+      "gapRawAfter": 20000,
       "axisId": "L4.1",
       "axisName": "Package Manager CLI & Registry Infrastructure",
       "pillar": "GATES",
@@ -2487,10 +2535,10 @@
       "axisIndex": 24,
       "weightBps": 300,
       "leader": 98,
-      "before": 12,
-      "after": 16,
-      "gapRawBefore": 25800,
-      "gapRawAfter": 24600,
+      "before": 16,
+      "after": 20,
+      "gapRawBefore": 24600,
+      "gapRawAfter": 23400,
       "axisId": "L5.1",
       "axisName": "Package Breadth & Production Domain Coverage",
       "pillar": "WHY",

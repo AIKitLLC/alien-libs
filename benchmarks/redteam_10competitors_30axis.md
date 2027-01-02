@@ -11,8 +11,8 @@
   - `[R]` **Cited public reference** (official repository specs, docs, release notes, registry docs).
   - `[E]` **Explicit qualitative estimate** synthesized transparently from verified facts — never presented as a lab measurement.
 - **Brutal Headline Verdict:**
-  - **BEFORE (`main` @ `b121f05e`, 11 packages):** **`48.21 / 100`** (**Rank #11/11** vs 10-competitor mean **`77.39 / 100`**, gap **`-29.18 pts`**). Under Incumbent-Stress (`15/15/20/25/25`), `alien-libs` falls to **`40.97 / 100`** (**`-7.24 pts`**).
-  - **AFTER (strictly PR #19 standalone — +4 zero-import pure-Alien leaves: `depgraph`, `lockcheck`, `witcap`, `ringbuf` + reproducible `weightedaxes` Red-Team suite, 15 packages):** **`52.52 / 100`** (**`+4.31 pts`**, **STILL Rank #11/11** — zero score inflation!). Every positive delta is strictly attributable to PR #19's own shipped artifacts (`L4.5` rises conservatively `42 -> 56` standalone; merging companion PR #18's CI perf/RSS/3-size scaling budget gate `tools/bench_perf_mem.mjs` + `ade-budgets.json` + `perfguard/` raises `L4.5` further once landed).
+  - **BEFORE (`main` @ `1160269`, 17 packages incl. `registry/registry.json`, `regcheck/` & 6 Run #4 leaves):** **`49.08 / 100`** (**Rank #11/11** vs 10-competitor mean **`77.39 / 100`**, gap **`-28.31 pts`**). Under Incumbent-Stress (`15/15/20/25/25`), `alien-libs` falls to **`41.89 / 100`** (**`-7.19 pts`**).
+  - **AFTER (strictly PR #19 standalone on `1160269` — +4 zero-import pure-Alien leaves: `depgraph`, `lockcheck`, `witcap`, `ringbuf` registered in `registry/registry.json` + reproducible `weightedaxes` Red-Team suite, 21 packages / 15 PIT-gated):** **`53.14 / 100`** (**`+4.06 pts`**, **STILL Rank #11/11** — zero score inflation!). Every positive delta is strictly attributable to PR #19's own shipped artifacts (`L4.5` rises conservatively `42 -> 56` standalone; merging companion PR #18's CI perf/RSS/3-size scaling budget gate `tools/bench_perf_mem.mjs` + `ade-budgets.json` + `perfguard/` raises `L4.5` further once landed).
 - **Reproduce all math in 1 command:**
 ```bash
 alien-run -O2 --strict-types --lib-dir weightedaxes/lib benchmarks/redteam_score_verify.aln
@@ -32,8 +32,8 @@ alien-run -O2 --strict-types --lib-dir weightedaxes/lib benchmarks/redteam_score
 | #8 | Deno Standard Library / JSR | **74.05** | 75.66 (+1.61) | 77.27 (+3.22) | 54.72 | 75.88 | 84.90 | 85.00 | 77.80 | 3,557 |
 | #9 | Python HuggingFace ecosystem (transformers / tokenizers / safetensors) | **70.13** | 73.37 (+3.24) | 76.62 (+6.49) | 58.16 | 57.80 | 70.00 | 85.00 | 95.90 | 170,628 |
 | #10 | Gleam stdlib / Hex | **70.05** | 71.09 (+1.04) | 72.13 (+2.08) | 55.96 | 67.88 | 86.95 | 75.67 | 69.00 | 717 |
-| #11 | **AIKitLLC/alien-libs (AFTER — +depgraph, +lockcheck, +witcap, +ringbuf + Red-Team bench, 15 packages)** | **52.52** | 48.59 (-3.93) | 44.67 (-7.85) | 67.78 | 70.36 | 45.15 | 40.00 | 19.67 | 0 |
-| #11 *(baseline)* | *AIKitLLC/alien-libs (BEFORE — main @ b121f05e, 11 packages)* | *48.21* | *44.59 (-3.62)* | *40.97 (-7.24)* | *65.48* | *63.12* | *38.15* | *37.67* | *18.53* | *0* |
+| #11 | **AIKitLLC/alien-libs (AFTER — PR #19 standalone on 1160269: +depgraph, +lockcheck, +witcap, +ringbuf + Red-Team bench, 21 packages)** | **53.14** | 49.28 (-3.86) | 45.44 (-7.70) | 67.78 | 71.00 | 45.85 | 41.33 | 20.47 | 0 |
+| #11 *(baseline)* | *AIKitLLC/alien-libs (BEFORE — main @ 1160269, 17 packages)* | *49.08* | *45.48 (-3.60)* | *41.89 (-7.19)* | *65.48* | *64.76* | *38.85* | *39.00* | *19.33* | *0* |
 
 ## 2. 7-Axis Pre-Merge Pillar Rollup (`WHY · GOALS · RULES · GATES · ARCH · SEC · PERF`)
 
@@ -49,20 +49,20 @@ alien-run -O2 --strict-types --lib-dir weightedaxes/lib benchmarks/redteam_score
 | gleam-stdlib | 74.16 | 49.82 | 84.57 | 67.13 | 84.10 | 74.12 | 47.39 | **70.05** |
 | ocaml-base | 71.84 | 56.91 | 82.57 | 80.94 | 81.81 | 74.30 | 75.50 | **76.76** |
 | wasi-wasmtime | 78.72 | 69.45 | 84.95 | 81.81 | 85.24 | 91.21 | 81.89 | **83.36** |
-| alien-libs-before | 34.48 | 16.91 | 30.10 | 42.44 | 49.71 | 69.03 | 62.17 | **48.21** |
-| alien-libs-after | 35.84 | 16.91 | 30.81 | 46.88 | 57.86 | 77.82 | 63.22 | **52.52** |
+| alien-libs-before | 35.44 | 16.91 | 31.43 | 44.25 | 49.71 | 70.97 | 62.17 | **49.08** |
+| alien-libs-after | 36.80 | 16.91 | 32.14 | 48.13 | 57.86 | 78.79 | 63.22 | **53.14** |
 
 ## 3. Brutal SKY Red-Team Audit — Where `AIKitLLC/alien-libs` Genuinely Loses
 
-1. **Compiler ABI Churn Verified Live (`L3.3 = 22/100`) `[M]`:** Running root `make -j test` on `origin/main` (`b121f05e`) with local `alien v0.1.2` **FAILS 2 of 11 packages** (`rope/tests/rope_test.aln` and `flowmatch/tests/flowmatch_test.aln`: `LispError: Arity mismatch: eq expects 3 arguments, got 2`), while GitHub Actions CI remains pinned to `alien v0.1.1`. Contrast with Go's 14-year Go 1 Compatibility Promise (`98/100`) `[R]` and Abseil's LTS branches (`90/100`) `[R]`.
-2. **No Released Package Manager CLI (`L4.1 = 10/100`) `[M]`:** Live GitHub API inspection confirms `alienlang/alien-deps` has **0 stars, 0 forks, 0 releases**. Root `README.md` candidly states: *"This has not been tested with that tool, which had no release when this was written."* Consumers must `git clone` and pass `--lib-dir`. Contrast with Cargo (`98`), Go Modules (`96`), PyPI/uv (`92`), JSR (`90`), Hex (`90`), and Zig `build.zig.zon` (`76`) `[R]`.
-3. **Zero Community Adoption & Ecosystem Scale (`L5.4 = 6/100`, `L5.1 = 12 -> 16/100`) `[M]`:** Live GitHub API (`2027-01-02`) measures `AIKitLLC/alien-libs` at **0 stars / 0 forks** and `alienlang/alien` at **296 stars / 27 forks**, versus `huggingface/transformers` (**170,628★**), `ggml-org/llama.cpp` (**141,601★**), `golang/go` (**138,836★**), `ziglang/zig` (**43,402★**), `huggingface/candle` (**21,638★**), `bytecodealliance/wasmtime` (**19,080★**), and `abseil/abseil-cpp` (**18,273★**).
+1. **Compiler ABI Churn Verified Live (`L3.3 = 26/100`) `[M]`:** Running tests on `origin/main` (`1160269`, 17 packages) with local `alien v0.1.2` **still FAILS 2 of 17 packages** (`rope/tests/rope_test.aln` and `flowmatch/tests/flowmatch_test.aln`: `LispError: Arity mismatch: eq expects 3 arguments, got 2`), even though `registry/alien_abi.json` now transparently pins CI to `alien v0.1.1` and documents the legacy incompatibility. Contrast with Go's 14-year Go 1 Compatibility Promise (`98/100`) `[R]` and Abseil's LTS branches (`90/100`) `[R]`.
+2. **No Released Package Manager CLI (`L4.1 = 18/100`) `[M]`:** Although `main @ 1160269` adds a static machine-verified `registry/registry.json` + `regcheck/` + `Registry & ADE DX Gate` CI check, live GitHub API inspection confirms `alienlang/alien-deps` still has **0 stars, 0 forks, 0 releases**. Root `README.md` candidly states: *"This has not been tested with that tool, which had no release when this was written."* Consumers must `git clone` and pass `--lib-dir`. Contrast with Cargo (`98`), Go Modules (`96`), PyPI/uv (`92`), JSR (`90`), Hex (`90`), and Zig `build.zig.zon` (`76`) `[R]`.
+3. **Zero Community Adoption & Ecosystem Scale (`L5.4 = 6/100`, `L5.1 = 16 -> 20/100`) `[M]`:** Live GitHub API (`2027-01-02`) measures `AIKitLLC/alien-libs` at **0 stars / 0 forks** and `alienlang/alien` at **296 stars / 27 forks**, versus `huggingface/transformers` (**170,628★**), `ggml-org/llama.cpp` (**141,601★**), `golang/go` (**138,836★**), `ziglang/zig` (**43,402★**), `huggingface/candle` (**21,638★**), `bytecodealliance/wasmtime` (**19,080★**), and `abseil/abseil-cpp` (**18,273★**).
 4. **Zero SIMD, GPU, or Hardware Acceleration (`L1.2 = 10/100`) `[M]/[R]`:** Every leaf in `alien-libs` executes scalar CPU code only — zero CUDA, Metal, ROCm, Vulkan, AVX-512, or NEON intrinsics — making it uncompetitive for heavy tensor inference against GGML (`98`), Candle (`94`), and Python HuggingFace (`92`).
 5. **Zero Property/Fuzzing CI Harness (`L2.5 = 22/100`) `[M]/[R]`:** Despite strong mutation testing (`alien-pit`), `alien-libs` CI runs **zero** coverage-guided fuzzing or property-shrinking campaigns across its parsers, trailing Wasmtime OSS-Fuzz (`96`), Go `go test -fuzz` (`92`), Rust `cargo-fuzz`/`proptest` (`88`), Abseil FuzzTest (`88`), OCaml `Base_quickcheck` (`86`), and Zig `std.testing.fuzz` (`84`).
 6. **Single-OS CI, No Prebuilt Binaries, No WASM/C-ABI Packaging, No Docs Site (`L3.2 = 30`, `L4.6 = 14`, `L5.3 = 26 -> 28`, `L5.6 = 20`) `[M]`:** `.github/workflows/ci.yml` tests `ubuntu-latest` x86_64 only; no Windows/macOS CI, no prebuilt binaries or `.wasm` components, no C-ABI headers, and no searchable web API reference (`pkg.go.dev` / `docs.rs` / `jsr.io` / `hexdocs.pm`).
 7. **Honest Structural Bright Spots (Where `alien-libs` Genuinely Differentiates) `[M]`:**
    - **Static `--caps none` zero-ambient-authority isolation + `witcap/` capability lattice (`L2.1 = 84 -> 90`)**: Second only to Wasmtime/WASI 0.2 (`96`), beating every ambient-authority native ecosystem (Rust `42`, Go `38`, Zig `36`, Abseil `24`, GGML `22`, Python `20`).
-   - **Deterministic K=2 PIT mutation verification (`L2.3 = 78 -> 86`)**: All 4 newly shipped leaves pass K=2 `alien-pit v2.0.0` at `91.44%–97.01%` (`0` unviable, `0` suppressed, `0` flaky).
+   - **Deterministic K=2 PIT mutation verification (`L2.3 = 80 -> 86`)**: `registry/registry.json` + `regcheck/` now enforce `alien-pit >= 9000 bps` & `0 unviable` across **15 of 21** packages (11 on `main @ 1160269` + all 4 newly shipped PR #19 leaves at `91.44%–97.01%`, `0` unviable, `0` suppressed, `0` flaky).
    - **Zero-dependency copy-out leaf purity & tiny RSS (`L3.1 = 86 -> 89`, `L1.3 = 84 -> 86`)**: `1.83–2.31 MiB` macOS max RSS (`0.38–1.67 MiB` on Linux x86_64 across `main` + `perfguard` per PR #18), `114.7–163.3 KB` native `-O2` binaries, identical RSS under `--gc-size 65536`.
 
 ## 4. Complete 30-Axis × 12-Entity Raw Score Matrix & Weighted Gap Analysis
@@ -77,23 +77,23 @@ alien-run -O2 --strict-types --lib-dir weightedaxes/lib benchmarks/redteam_score
 | `L1.6` Numeric Safety, Edge-Case Precision & Overflow Determinism | 350 | ARCH | [M]/[R] | 88 | 78 | 86 | 82 | 74 | 80 | 74 | 84 | 86 | 84 | **82** | **83** | +1 | 88 | 2100 → 1750 |
 | `L2.1` Compile-Time / Runtime Capability Sandboxing | 450 | SEC | [M]/[R] | 42 | 22 | 36 | 38 | 20 | 24 | 86 | 42 | 44 | 96 | **84** | **90** | +6 | 96 | 5400 → 2700 |
 | `L2.2` Memory Safety & Type-System Soundness | 450 | SEC | [R] | 95 | 46 | 76 | 86 | 74 | 48 | 84 | 90 | 92 | 94 | **82** | **82** | 0 | 95 | 5850 → 5850 |
-| `L2.3` Mutation Testing & Deterministic Verification Depth | 450 | GATES | [M]/[R] | 58 | 48 | 54 | 60 | 52 | 60 | 56 | 52 | 68 | 70 | **78** | **86** | +8 | 70 | 0 → 0 |
-| `L2.4` Supply-Chain Provenance, Lockfile Integrity & SBOM Hygiene | 400 | SEC | [M]/[R] | 90 | 56 | 86 | 94 | 72 | 74 | 88 | 82 | 80 | 82 | **28** | **54** | +26 | 94 | 26400 → 16000 |
+| `L2.3` Mutation Testing & Deterministic Verification Depth | 450 | GATES | [M]/[R] | 58 | 48 | 54 | 60 | 52 | 60 | 56 | 52 | 68 | 70 | **80** | **86** | +6 | 70 | 0 → 0 |
+| `L2.4` Supply-Chain Provenance, Lockfile Integrity & SBOM Hygiene | 400 | SEC | [M]/[R] | 90 | 56 | 86 | 94 | 72 | 74 | 88 | 82 | 80 | 82 | **36** | **58** | +22 | 94 | 23200 → 14400 |
 | `L2.5` Property-Based Testing & Coverage-Guided Fuzzing Adoption | 400 | GATES | [R] | 88 | 76 | 84 | 92 | 62 | 88 | 62 | 60 | 86 | 96 | **22** | **22** | 0 | 96 | 29600 → 29600 |
 | `L2.6` Adversarial Input Survival & Fail-Closed Error Handling | 350 | SEC | [M]/[R] | 86 | 74 | 80 | 86 | 72 | 82 | 80 | 86 | 84 | 92 | **80** | **84** | +4 | 92 | 4200 → 2800 |
 | `L3.1` Zero-Dependency Leaf Isolation & Composability | 350 | ARCH | [M]/[R] | 74 | 76 | 86 | 88 | 32 | 74 | 86 | 84 | 76 | 84 | **86** | **89** | +3 | 88 | 700 → 0 |
 | `L3.2` Cross-Platform, Cross-Target & WASM / FFI Portability | 400 | ARCH | [M]/[R] | 94 | 94 | 96 | 96 | 86 | 90 | 86 | 86 | 80 | 94 | **30** | **30** | 0 | 96 | 26400 → 26400 |
-| `L3.3` Compiler / ABI Stability & Backward Compatibility | 350 | RULES | [M]/[R] | 86 | 70 | 46 | 98 | 74 | 90 | 80 | 84 | 84 | 82 | **22** | **22** | 0 | 98 | 26600 → 26600 |
+| `L3.3` Compiler / ABI Stability & Backward Compatibility | 350 | RULES | [M]/[R] | 86 | 70 | 46 | 98 | 74 | 90 | 80 | 84 | 84 | 82 | **26** | **26** | 0 | 98 | 25200 → 25200 |
 | `L3.4` Dependency Resolution & Deterministic Build Graph | 350 | ARCH | [M]/[R] | 92 | 52 | 80 | 96 | 72 | 72 | 86 | 84 | 82 | 78 | **18** | **46** | +28 | 96 | 27300 → 17500 |
 | `L3.5` Concurrency, Async & Streaming I/O Ecosystem | 300 | ARCH | [R]/[E] | 92 | 80 | 74 | 98 | 76 | 86 | 84 | 96 | 88 | 84 | **14** | **22** | +8 | 98 | 25200 → 22800 |
 | `L3.6` API Ergonomics, Schema Clarity & Consistent Naming | 250 | RULES | [E] | 82 | 68 | 80 | 92 | 82 | 84 | 88 | 90 | 86 | 82 | **64** | **67** | +3 | 92 | 7000 → 6250 |
-| `L4.1` Package Manager CLI & Registry Infrastructure | 250 | GATES | [M]/[R] | 98 | 42 | 76 | 96 | 92 | 66 | 90 | 90 | 84 | 74 | **10** | **10** | 0 | 98 | 22000 → 22000 |
+| `L4.1` Package Manager CLI & Registry Infrastructure | 250 | GATES | [M]/[R] | 98 | 42 | 76 | 96 | 92 | 66 | 90 | 90 | 84 | 74 | **18** | **18** | 0 | 98 | 20000 → 20000 |
 | `L4.2` Build System Speed, Caching & Multi-Target CI Matrix | 250 | GATES | [M]/[R] | 86 | 80 | 92 | 96 | 74 | 90 | 86 | 88 | 88 | 84 | **44** | **44** | 0 | 96 | 13000 → 13000 |
 | `L4.3` IDE / LSP / Formatter / Static Analyzer Tooling | 250 | WHY | [R] | 94 | 74 | 80 | 96 | 86 | 84 | 92 | 84 | 84 | 78 | **40** | **40** | 0 | 96 | 14000 → 14000 |
 | `L4.4` AI-Agentic & MCP Native Integration DX | 250 | WHY | [M]/[R] | 62 | 68 | 44 | 72 | 84 | 40 | 74 | 48 | 42 | 66 | **76** | **76** | 0 | 84 | 2000 → 2000 |
 | `L4.5` Benchmarking, Profiling & Memory-Budget Regression Gates | 250 | GATES | [M]/[R] | 90 | 88 | 78 | 94 | 82 | 92 | 80 | 62 | 86 | 86 | **42** | **56** | +14 | 94 | 13000 → 9500 |
 | `L4.6` Prebuilt Distribution, Binary Packaging & Release Automation | 250 | RULES | [R] | 92 | 90 | 86 | 94 | 92 | 78 | 88 | 82 | 76 | 88 | **14** | **14** | 0 | 94 | 20000 → 20000 |
-| `L5.1` Package Breadth & Production Domain Coverage | 300 | WHY | [M]/[R] | 92 | 64 | 82 | 96 | 98 | 86 | 84 | 68 | 80 | 74 | **12** | **16** | +4 | 98 | 25800 → 24600 |
+| `L5.1` Package Breadth & Production Domain Coverage | 300 | WHY | [M]/[R] | 92 | 64 | 82 | 96 | 98 | 86 | 84 | 68 | 80 | 74 | **16** | **20** | +4 | 98 | 24600 → 23400 |
 | `L5.2` AI / ML Inference & Model Format Completeness | 250 | GOALS | [R] | 92 | 96 | 42 | 56 | 99 | 38 | 46 | 28 | 34 | 52 | **30** | **30** | 0 | 99 | 17250 → 17250 |
 | `L5.3` Documentation Site, Searchable API Reference & Examples | 250 | WHY | [M]/[R] | 94 | 76 | 74 | 96 | 96 | 82 | 92 | 90 | 78 | 84 | **26** | **28** | +2 | 96 | 17500 → 17000 |
 | `L5.4` Community Adoption, Contributors & Battle-Tested Proof | 300 | GOALS | [M]/[R] | 88 | 98 | 84 | 99 | 99 | 92 | 78 | 68 | 76 | 84 | **6** | **6** | 0 | 99 | 27900 → 27900 |
@@ -102,7 +102,7 @@ alien-run -O2 --strict-types --lib-dir weightedaxes/lib benchmarks/redteam_score
 
 ## 5. Shipped Top-4 P0 Competitor Add-Ons — Measured Verification Evidence `[M]`
 
-All 4 new standalone zero-import pure-Alien leaf packages were verified on Apple Silicon macOS (`alien v0.1.2`, `-O2 --strict-types`, `--caps none`, `alien-fmt --check`, Dual-GC `--gc-size 65536`, `/usr/bin/time -l`, and K=2 `alien-pit v2.0.0 --kinds all`), with **zero overlap** against Alien stdlib (`~/.alien/lib`), existing `main` packages, open PRs #2/#3/#4/#6, or Issue #7:
+All 4 new standalone zero-import pure-Alien leaf packages were verified on Apple Silicon macOS (`alien v0.1.2`, `-O2 --strict-types`, `--caps none`, `alien-fmt --check`, Dual-GC `--gc-size 65536`, `/usr/bin/time -l`, K=2 `alien-pit v2.0.0 --kinds all`, `node registry/verify_registry.mjs`, and `node ade/smoke-test.mjs`), with **zero overlap** against Alien stdlib (`~/.alien/lib`), all 17 `main @ 1160269` packages, open PRs #2/#3/#4/#6/#18, or Issue #7:
 
 | Package | Source Competitor Add-On (ICE) | Lib LOC | `-O2` Bin KB | Cold Test Med (ms) | Hot Latency (us/op) | Throughput (ops/s) | Max RSS (MiB) | Peak Foot (MiB) | `--gc-size 65536` | K=2 `alien-pit` (bps) | Unv / Flaky |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---|
@@ -113,7 +113,7 @@ All 4 new standalone zero-import pure-Alien leaf packages were verified on Apple
 
 ## 6. Reference `main` Package Baseline Performance, Cross-OS RSS & 3-Size Scaling Telemetry `[M]`
 
-Local macOS `darwin/arm64` (`local host alien v0.1.2 -O2 + /usr/bin/time -l on origin/main @ b121f05e`) combined with cross-OS Linux `x86_64` + 3-size scaling gate measurements from companion PR #18 (`alien v0.1.1` Linux CI `/usr/bin/time -v` & `darwin/arm64` `/usr/bin/time -l`, `runs=3`):
+Local macOS `darwin/arm64` (`local host alien v0.1.2 -O2 + /usr/bin/time -l on origin/main @ 1160269 (17 packages)`) combined with cross-OS Linux `x86_64` + 3-size scaling gate measurements from companion PR #18 (`alien v0.1.1` Linux CI `/usr/bin/time -v` & `darwin/arm64` `/usr/bin/time -l`, `runs=3`):
 
 - **Linux `x86_64` (`alien v0.1.1`, PR #18 `[M]`):** 10/12 packages measure **`0.38 MiB` (384 KiB) peak RSS** and **`0.92–2.43 ms`** median wall time (`coreprinciples`: `1.25 MiB` / `5.44 ms`, GC-64K `1.00 MiB`; `tokenizer`: `1.67 MiB` / `3.02 ms`, GC-64K `1.04 MiB`; `perfguard`: `89.2 KiB` ELF64, `0.38 MiB` RSS, `1.11 ms`).
 - **3-Size Rising-Input Memory Scaling (`n0 < n1 < n2`, PR #18 `[M]`, 0 superlinear leaks):**
@@ -128,13 +128,19 @@ Local macOS `darwin/arm64` (`local host alien v0.1.2 -O2 + /usr/bin/time -l on o
 |---|---|---:|---:|---|---|
 | `coreprinciples` | PASS | 5.28 | 4.86 | PASS | standalone zero-import leaf |
 | `cropdiff` | PASS | 1.89 | 1.44 | PASS | standalone zero-import leaf |
-| `flowmatch` | FAIL (v0.1.2 ABI) | N/A | N/A | BLOCKED | LispError: Arity mismatch: eq expects 3 arguments, got 2 |
+| `flowmatch` | FAIL (v0.1.2 ABI) | N/A | N/A | BLOCKED | LispError: Arity mismatch: eq expects 3 arguments, got 2 (pinned to v0.1.1 in CI) |
+| `hybridbridge` | PASS | 2.06 | 1.64 | PASS | standalone zero-import leaf (Run #4) |
 | `isodiorama` | PASS | 1.75 | 1.31 | PASS | imports stdlib or stdlib-assisted test |
 | `membudget` | PASS | 1.77 | 1.36 | PASS | standalone zero-import leaf |
 | `pose14` | PASS | 2.13 | 1.66 | PASS | imports stdlib or stdlib-assisted test |
 | `redact` | PASS | 1.8 | 1.36 | PASS | standalone zero-import leaf |
-| `rope` | FAIL (v0.1.2 ABI) | N/A | N/A | BLOCKED | LispError: Arity mismatch: eq expects 3 arguments, got 2 |
+| `regcheck` | PASS | 1.81 | 1.41 | PASS | standalone zero-import leaf (Run #4 — registry & ABI gate) |
+| `rope` | FAIL (v0.1.2 ABI) | N/A | N/A | BLOCKED | LispError: Arity mismatch: eq expects 3 arguments, got 2 (pinned to v0.1.1 in CI) |
 | `safetensors` | PASS | 1.94 | 1.45 | PASS | standalone zero-import leaf |
+| `springpolicy` | PASS | 2.89 | 2.44 | PASS | standalone zero-import leaf (Run #4) |
+| `statemachine` | PASS | 1.75 | 1.34 | PASS | standalone zero-import leaf (Run #4) |
+| `temporalflicker` | PASS | 1.86 | 1.44 | PASS | standalone zero-import leaf (Run #4) |
+| `tilelod` | PASS | 1.72 | 1.31 | PASS | standalone zero-import leaf (Run #4) |
 | `tokenizer` | PASS | 3.52 | 2.67 | PASS | imports stdlib or stdlib-assisted test |
 | `weightedaxes` | PASS | 1.73 | 1.31 | PASS | standalone zero-import leaf |
 

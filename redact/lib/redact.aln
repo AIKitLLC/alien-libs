@@ -1,13 +1,25 @@
-;;; lib/redact.aln -- Single-pass text redaction composed from the four scanner leaves
-;;; Pure (--caps none --strict-types). Imports only leaves of this package.
+;;; lib/redact.aln -- Single-pass text redaction, structured span scanner, entropy detector & streaming redactor.
+;;; Pure (--caps none --strict-types). Imports only zero-import leaves of this package.
 
 (module redact
-  (export redact-secrets redact-telemetry)
+  (export redact-secrets redact-telemetry redact-bounded
+          redact-find-spans redact-find-spans-with-entropy
+          make-redactspan redactspan-start redactspan-end redactspan-kind
+          span-kind-name span-kind-mask
+          spans-merge-overlaps spans-filter-kind spans-apply spans-apply-mask spans-to-json
+          shannon-entropy-x1000 shannon-entropy-slice-x1000
+          entropy-charset-kind entropy-allowlisted? entropy-secret-end high-entropy-secret?
+          STREAM-DEFAULT-WINDOW
+          streamstate-carry streamstate-window streamstep-out streamstep-state
+          stream-redact-new stream-redact-chunk stream-redact-flush)
 
   (import redact.pan_luhn :as pan)
   (import redact.ip_text :as ip)
   (import redact.pii_scan :as pii)
   (import redact.secret_scan :as sec)
+  (import redact.spans :as sp)
+  (import redact.entropy :as ent)
+  (import redact.stream :as stm)
 
   ;; Kinds 8.. continue the kinds of secret_scan.
   (def- label ((k i64)) -> str
@@ -20,29 +32,28 @@
       ((fx= k 13) "[REDACTED_PATH]")
       (t (sec/secret-label k))))
 
-  (def- word? ((b i64)) -> bool
-    (or (and (fx>= b 48) (fx<= b 57)) (and (fx>= b 65) (fx<= b 90)) (and (fx>= b 97) (fx<= b 122)) (fx= b 95) (fx>= b 128)))
-
-  (def- tag ((k i64) (e i64)) -> i64 (if (fx< e 0) -1 (fx+ (fxshl k 28) e)))
+  (def- pack ((k i64) (e i64)) -> i64 (fx+ (fxshl k 28) e))
 
   ;; Try the matchers in priority order: cards first, so that a phone rule cannot take part of one.
-  (def- pii-try ((s str) (i i64) (k i64)) -> i64
-    (let ((v (cond
-               ((fx= k 8) (pan/pan-end s i))
-               ((fx= k 9) (pii/email-end s i))
-               ((fx= k 10) (pii/national-id-end s i))
-               ((fx= k 11) (pii/phone-end s i))
-               ((fx= k 12) (ip/ip-end s i))
-               (t (pii/home-path-end s i)))))
-      (cond ((fx>= v 0) (tag k v)) ((fx>= k 13) -1) (t (pii-try s i (fx+ k 1))))))
-
-  ;; kind * 2^28 + end of the PII starting at i, or -1. The word check only saves time: each leaf checks its own boundary.
+  ;; Packs kind * 2^28 + end, or -1. Each leaf performs its own O(1) first-byte and left-boundary check.
   (def- pii-at ((s str) (i i64)) -> i64
-    (let ((b (byte s i)))
-      (cond
-        ((fx= b 47) (tag 13 (pii/home-path-end s i)))
-        ((or (fx= b 32) (and (fx> i 0) (word? (byte s (fx- i 1))))) -1)
-        (t (pii-try s i 8)))))
+    (let ((v8 (pan/pan-end s i)))
+      (if (not (fx= v8 -1))
+        (pack 8 v8)
+        (let ((v9 (pii/email-end s i)))
+          (if (not (fx= v9 -1))
+            (pack 9 v9)
+            (let ((v10 (pii/national-id-end s i)))
+              (if (not (fx= v10 -1))
+                (pack 10 v10)
+                (let ((v11 (pii/phone-end s i)))
+                  (if (not (fx= v11 -1))
+                    (pack 11 v11)
+                    (let ((v12 (ip/ip-end s i)))
+                      (if (not (fx= v12 -1))
+                        (pack 12 v12)
+                        (let ((v13 (pii/home-path-end s i)))
+                          (if (not (fx= v13 -1)) (pack 13 v13) -1)))))))))))))
 
   ;; Emit s[from..a), the label, and continue after e.
   (def- emit ((s str) (from i64) (a i64) (k i64) (sb !strbuf)) -> !strbuf
@@ -50,25 +61,177 @@
       (strbuf-push-str! s1 (label k))))
 
   (def- loop ((s str) (i i64) (n i64) (from i64) (strict bool) (sb !strbuf)) -> str
-    (if (fx>= i n)
+    (if (fx= i n)
       (strbuf-to-str (strbuf-push-slice! sb s from n))
       (let ((v (sec/secret-span s i strict)))
-        (if (fx>= v 0)
+        (if (not (fx= v -1))
           (let ((e (sec/span-end v)))
             (loop s e n e strict (emit s from (sec/span-start v) (sec/span-kind v) sb)))
           (let ((p (if strict (pii-at s i) -1)))
-            (if (fx>= p 0)
+            (if (not (fx= p -1))
               (let ((e (fxand p 268435455)))
                 (loop s e n e strict (emit s from i (fxshr p 28) sb)))
               (loop s (fx+ i 1) n from strict sb)))))))
 
-  ;; Input too large for packed offsets is dropped whole rather than passed through unchecked.
-  (def- run ((s str) (strict bool)) -> str
+  ;; Fail-closed oversize guard for packed 28-bit span offsets (SECRET-MAX-BYTES = 2^28 - 1).
+  (def redact-bounded ((s str) (strict bool) (max-bytes i64)) -> str
     (let ((n (len s)))
-      (if (fx> n (sec/SECRET-MAX-BYTES)) "[REDACTED_OVERSIZE]" (loop s 0 n 0 strict (strbuf-new (fx+ n 32))))))
+      (if (fx> n max-bytes)
+        "[REDACTED_OVERSIZE]"
+        (loop s 0 n 0 strict (strbuf-new (fx+ n 32))))))
+
+  (def- run ((s str) (strict bool)) -> str
+    (redact-bounded s strict (sec/SECRET-MAX-BYTES)))
 
   ;; Mask credentials only. Safe for user-written content: contact details are kept.
   (def redact-secrets ((s str)) -> str (run s nil))
 
   ;; Mask credentials and pattern-shaped PII. Use for anything stored or exported as telemetry.
-  (def redact-telemetry ((s str)) -> str (run s t)))
+  (def redact-telemetry ((s str)) -> str (run s t))
+
+  ;; ---- Structured non-destructive span scanning ----
+
+  (def- find-loop ((s str) (i i64) (n i64) (strict bool)
+                   (acc (vec sp/RedactSpan))) -> (vec sp/RedactSpan)
+    (if (fx= i n)
+      acc
+      (let ((v (sec/secret-span s i strict)))
+        (if (not (fx= v -1))
+          (let ((e (sec/span-end v)))
+            (find-loop s e n strict
+                       (vec-push acc (sp/make-redactspan (sec/span-start v) e (sec/span-kind v)))))
+          (let ((p (if strict (pii-at s i) -1)))
+            (if (not (fx= p -1))
+              (let ((e (fxand p 268435455)))
+                (find-loop s e n strict (vec-push acc (sp/make-redactspan i e (fxshr p 28)))))
+              (find-loop s (fx+ i 1) n strict acc)))))))
+
+  ;; Non-destructively finds all secret (and, when strict=t, PII) spans in s.
+  (def redact-find-spans ((s str) (strict bool)) -> (vec sp/RedactSpan)
+    (let (((empty (vec sp/RedactSpan)) (vec)))
+      (find-loop s 0 (len s) strict empty)))
+
+  (def- find-ent-loop ((s str) (i i64) (n i64) (strict bool) (min-len i64)
+                       (hex-th i64) (b64-th i64) (acc (vec sp/RedactSpan))) -> (vec sp/RedactSpan)
+    (if (fx= i n)
+      acc
+      (let ((v (sec/secret-span s i strict)))
+        (if (not (fx= v -1))
+          (let ((e (sec/span-end v)))
+            (find-ent-loop s e n strict min-len hex-th b64-th
+                           (vec-push acc (sp/make-redactspan (sec/span-start v) e (sec/span-kind v)))))
+          (let ((p (if strict (pii-at s i) -1)))
+            (if (not (fx= p -1))
+              (let ((e (fxand p 268435455)))
+                (find-ent-loop s e n strict min-len hex-th b64-th
+                               (vec-push acc (sp/make-redactspan i e (fxshr p 28)))))
+              (let ((ee (ent/entropy-secret-end s i min-len hex-th b64-th)))
+                (if (not (fx= ee -1))
+                  (find-ent-loop s ee n strict min-len hex-th b64-th
+                                 (vec-push acc (sp/make-redactspan i ee 14)))
+                  (find-ent-loop s (fx+ i 1) n strict min-len hex-th b64-th acc)))))))))
+
+  ;; Non-destructively finds rule-based spans plus gitleaks-style high-entropy spans (kind 14).
+  (def redact-find-spans-with-entropy ((s str) (strict bool) (min-len i64)
+                                       (hex-thresh i64) (b64-thresh i64)) -> (vec sp/RedactSpan)
+    (let (((empty (vec sp/RedactSpan)) (vec)))
+      (find-ent-loop s 0 (len s) strict min-len hex-thresh b64-thresh empty)))
+
+  ;; ---- Stateful chunked stream redactor (bounded carry window, zero split-boundary leaks) ----
+
+  ;; Collects (value-spans, trigger-starts) in one pass. trigger-starts[k] records the match-start
+  ;; offset `i` (preceding value-start `a` for context-triggered secrets like Bearer, password=,
+  ;; JSON key/value, and URL userinfo) so chunk cuts never detach a trigger prefix from its secret.
+  (def- find-stream-loop ((s str) (i i64) (n i64) (strict bool)
+                          (spans (vec sp/RedactSpan)) (trigs (vec i64)))
+    -> (pair (vec sp/RedactSpan) (vec i64))
+    (if (fx= i n)
+      (cons spans trigs)
+      (let ((v (sec/secret-span s i strict)))
+        (if (not (fx= v -1))
+          (let ((e (sec/span-end v)))
+            (find-stream-loop s e n strict
+                              (vec-push spans (sp/make-redactspan (sec/span-start v) e (sec/span-kind v)))
+                              (vec-push trigs i)))
+          (let ((p (if strict (pii-at s i) -1)))
+            (if (not (fx= p -1))
+              (let ((e (fxand p 268435455)))
+                (find-stream-loop s e n strict
+                                  (vec-push spans (sp/make-redactspan i e (fxshr p 28)))
+                                  (vec-push trigs i)))
+              (find-stream-loop s (fx+ i 1) n strict spans trigs)))))))
+
+  (def- fill-triggers ((trigs (vec i64)) (i i64) (m i64) (out !i64-vec)) -> i64-vec
+    (if (fx= i m)
+      out
+      (fill-triggers trigs (fx+ i 1) m (i64-vec-set out i (vec-ref trigs i)))))
+
+  (def- fill-ends ((spans (vec sp/RedactSpan)) (i i64) (m i64) (out !i64-vec)) -> i64-vec
+    (if (fx= i m)
+      out
+      (fill-ends spans (fx+ i 1) m (i64-vec-set out i (sp/redactspan-end (vec-ref spans i))))))
+
+  (def stream-redact-new ((window-bytes i64)) -> stm/StreamState
+    (stm/stream-new window-bytes))
+
+  ;; Feeds one chunk into the streaming redactor, emitting only settled redacted prefix bytes and
+  ;; retaining any unresolved trailing overlap (including full trigger prefixes + secret spans
+  ;; reaching into the carry window) raw.
+  (def stream-redact-chunk ((st stm/StreamState) (chunk str) (strict bool)) -> stm/StreamStep
+    (let* ((buf (stm/stream-prepare st chunk))
+           (w (stm/streamstate-window st))
+           (limit (fx- (len buf) w))
+           (raw-cut (stm/stream-safe-cut buf limit w))
+           ((empty-sp (vec sp/RedactSpan)) (vec))
+           ((empty-tr (vec i64)) (vec))
+           (found (find-stream-loop buf 0 (len buf) strict empty-sp empty-tr))
+           (spans (car found))
+           (trigs (cdr found))
+           (m (vec-len spans))
+           (starts (fill-triggers trigs 0 m (i64-vec-make m 0)))
+           (ends (fill-ends spans 0 m (i64-vec-make m 0)))
+           (cut (stm/stream-adjust-cut starts ends raw-cut limit))
+           (emitted (sp/spans-apply (sub buf 0 cut) spans))
+           (carry (stm/stream-take-carry buf cut)))
+      (stm/make-streamstep emitted (stm/make-streamstate carry w))))
+
+  ;; Redacts and emits all remaining carry bytes at end-of-stream, resetting carry to "".
+  (def stream-redact-flush ((st stm/StreamState) (strict bool)) -> stm/StreamStep
+    (stm/make-streamstep (run (stm/streamstate-carry st) strict)
+                         (stm/make-streamstate "" (stm/streamstate-window st))))
+
+  ;; ---- Re-exported helpers from redact.spans, redact.entropy, redact.stream ----
+
+  (def make-redactspan ((start i64) (end i64) (kind i64)) -> sp/RedactSpan
+    (sp/make-redactspan start end kind))
+  (def redactspan-start ((x sp/RedactSpan)) -> i64 (sp/redactspan-start x))
+  (def redactspan-end ((x sp/RedactSpan)) -> i64 (sp/redactspan-end x))
+  (def redactspan-kind ((x sp/RedactSpan)) -> i64 (sp/redactspan-kind x))
+  (def span-kind-name ((kind i64)) -> str (sp/span-kind-name kind))
+  (def span-kind-mask ((kind i64)) -> str (sp/span-kind-mask kind))
+  (def spans-merge-overlaps ((spans (vec sp/RedactSpan))) -> (vec sp/RedactSpan)
+    (sp/spans-merge-overlaps spans))
+  (def spans-filter-kind ((spans (vec sp/RedactSpan)) (kind i64) (keep bool)) -> (vec sp/RedactSpan)
+    (sp/spans-filter-kind spans kind keep))
+  (def spans-apply ((s str) (spans (vec sp/RedactSpan))) -> str (sp/spans-apply s spans))
+  (def spans-apply-mask ((s str) (spans (vec sp/RedactSpan)) (mask str)) -> str
+    (sp/spans-apply-mask s spans mask))
+  (def spans-to-json ((spans (vec sp/RedactSpan))) -> str (sp/spans-to-json spans))
+
+  (def shannon-entropy-x1000 ((s str)) -> i64 (ent/shannon-entropy-x1000 s))
+  (def shannon-entropy-slice-x1000 ((s str) (start i64) (end i64)) -> i64
+    (ent/shannon-entropy-slice-x1000 s start end))
+  (def entropy-charset-kind ((s str) (start i64) (end i64)) -> i64
+    (ent/entropy-charset-kind s start end))
+  (def entropy-allowlisted? ((s str) (start i64) (end i64)) -> bool
+    (ent/entropy-allowlisted? s start end))
+  (def entropy-secret-end ((s str) (i i64) (min-len i64) (hex-th i64) (b64-th i64)) -> i64
+    (ent/entropy-secret-end s i min-len hex-th b64-th))
+  (def high-entropy-secret? ((s str) (min-len i64) (hex-th i64) (b64-th i64)) -> bool
+    (ent/high-entropy-secret? s min-len hex-th b64-th))
+
+  (def STREAM-DEFAULT-WINDOW () -> i64 (stm/STREAM-DEFAULT-WINDOW))
+  (def streamstate-carry ((st stm/StreamState)) -> str (stm/streamstate-carry st))
+  (def streamstate-window ((st stm/StreamState)) -> i64 (stm/streamstate-window st))
+  (def streamstep-out ((st stm/StreamStep)) -> str (stm/streamstep-out st))
+  (def streamstep-state ((st stm/StreamStep)) -> stm/StreamState (stm/streamstep-state st)))

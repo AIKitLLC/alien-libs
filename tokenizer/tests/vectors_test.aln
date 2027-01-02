@@ -1,22 +1,59 @@
-;;; tests/vectors_test.aln -- Same ids as Hugging Face `tokenizers` for three small tokenizers, and decoding back.
+;;; tests/vectors_test.aln -- Hugging Face parity vectors (gpt2, qwen, llama3) + comprehensive unit/edge/mutation tests.
 ;;; vectors/<name>.txt: one case per line, "<text in hex>|<ids separated by spaces>".
 (import tokenizer :as tk)
 (import unicode_norm :as un)
 (import result :as res)
 
 (def- nib ((b i64)) -> i64 (if (fx>= b 97) (fx- b 87) (fx- b 48)))
+
 (def- unhex ((s str) (i i64) (e i64) (sb !strbuf)) -> str
-  (if (fx>= i e) (strbuf-to-str sb)
+  (if (fx>= i e)
+    (strbuf-to-str sb)
     (unhex s (fx+ i 2) e (strbuf-push-byte! sb (fx+ (fx* 16 (nib (byte s i))) (nib (byte s (fx+ i 1))))))))
-(def- find ((s str) (i i64) (c i64)) -> i64 (if (or (fx>= i (len s)) (fx= (byte s i) c)) i (find s (fx+ i 1) c)))
+
+(def- hex-str ((h str)) -> str
+  (unhex h 0 (len h) (strbuf-new 64)))
+
+(def- find ((s str) (i i64) (c i64)) -> i64
+  (if (or (fx>= i (len s)) (fx= (byte s i) c)) i (find s (fx+ i 1) c)))
+
 (def- join ((xs (list i64)) (sb !strbuf)) -> str
-  (cond ((null xs) (strbuf-to-str sb))
-        ((null (cdr xs)) (strbuf-to-str (strbuf-push-str! sb (str (car xs)))))
-        (t (join (cdr xs) (strbuf-push-str! (strbuf-push-str! sb (str (car xs))) " ")))))
+  (cond
+    ((null xs) (strbuf-to-str sb))
+    ((null (cdr xs)) (strbuf-to-str (strbuf-push-str! sb (str (car xs)))))
+    (t (join (cdr xs) (strbuf-push-str! (strbuf-push-str! sb (str (car xs))) " ")))))
+
 (def- nfc ((s str)) -> str (match (un/normalize s 0) ((res/Ok r) r) (_ s)))
 
+(def- check-bool ((label str) (ok bool)) -> i64 !io
+  (if ok 0 (progn (print (cat "[FAIL] " label)) 1)))
+
+(def- check-eq-i64 ((label str) (got i64) (want i64)) -> i64 !io
+  (if (fx= got want)
+    0
+    (progn (print (cat "[FAIL] " label " got=" (str got) " want=" (str want))) 1)))
+
+(def- check-eq-str ((label str) (got str) (want str)) -> i64 !io
+  (if (equal got want)
+    0
+    (progn (print (cat "[FAIL] " label " got=\"" got "\" want=\"" want "\"")) 1)))
+
+(def- check-ids ((label str) (ids (list i64)) (want str)) -> i64 !io
+  (check-eq-str label (join ids (strbuf-new 64)) want))
+
+(def- check-err-has ((label str) (needle str) (f (fn () i64))) -> i64 (!io !try)
+  (let ((r (xa-try f)))
+    (if (not (eq (at r 0) 'ok))
+      (let ((msg (str (at r 1))))
+        (if (fx>= (string-find msg needle 0) 0)
+          0
+          (progn (print (cat "[FAIL] " label " err=\"" msg "\" missing=\"" needle "\"")) 1)))
+      (progn (print (cat "[FAIL] " label " expected error")) 1))))
+
 (def- one ((tok tk/Tokenizer) (name str) (text str) (want str) (norm bool)) -> i64 !io
-  (let* ((ids (tk/tokenizer-encode tok text)) (got (join ids (strbuf-new 64))) (back (tk/tokenizer-decode tok ids)))
+  (let* ((ids (tk/tokenizer-encode tok text))
+         (got (join ids (strbuf-new 64)))
+         (back (tk/tokenizer-decode tok ids)))
     (if (and (equal got want) (equal back (if norm (nfc text) text)))
       0
       (progn (print (cat "[FAIL] " name " \"" text "\" got=" got " want=" want)) 1))))
@@ -34,13 +71,686 @@
     (progn (print (cat name ": " (str (car r)) " cases, " (str (cdr r)) " wrong"))
            (if (fx< (car r) 100) (error "tokenizer: vectors are missing" name) (cdr r)))))
 
-;; A Split regex this package does not know must be refused, not approximated.
-(def- unknown-refused? () -> bool !try
-  (not (eq (at (xa-try (lambda () -> i64
-    (tk/tokenizer-vocab-size
-      (tk/tokenizer-from-json
-        "{\"model\":{\"type\":\"BPE\",\"vocab\":{\"a\":0},\"merges\":[]},\"pre_tokenizer\":{\"type\":\"Split\",\"pattern\":{\"Regex\":\"x+\"}}}")))) 0) 'ok)))
+;; ---- Helper: repeat a string k times ----
+(def- rep-str ((s str) (k i64) (sb !strbuf)) -> str
+  (if (fx<= k 0) (strbuf-to-str sb) (rep-str s (fx- k 1) (strbuf-push-str! sb s))))
+
+;; ---- Helper: build single-byte lookup check across all 256 raw bytes on gpt2.json ----
+(def- check-all-256-bytes ((tok tk/Tokenizer) (b i64) (bad i64)) -> i64 !io
+  (if (fx>= b 256)
+    bad
+    (let* ((s (strbuf-to-str (strbuf-push-byte! (strbuf-new 1) b)))
+           (ids (tk/tokenizer-encode tok s))
+           (dec (tk/tokenizer-decode tok ids))
+           (ok (and (fx= (len ids) 1) (fx= (len dec) 1) (fx= (byte dec 0) b))))
+      (check-all-256-bytes tok (fx+ b 1) (fx+ bad (if ok 0 (progn (print (cat "[FAIL] byte " (str b))) 1)))))))
+
+;; ---- 1. JSON Schema & Error Handling Tests ----
+(def- test-json-schema () -> i64 (!io !try)
+  (let* ((b0 (check-err-has "invalid-json" "invalid tokenizer.json" (lambda () -> i64 (tk/tokenizer-vocab-size (tk/tokenizer-from-json "{bad")))))
+         (b1 (fx+ b0 (check-err-has "non-obj-root" "missing \"model\" object" (lambda () -> i64 (tk/tokenizer-vocab-size (tk/tokenizer-from-json "[1,2]"))))))
+         (b2 (fx+ b1 (check-err-has "missing-model" "missing \"model\" object" (lambda () -> i64 (tk/tokenizer-vocab-size (tk/tokenizer-from-json "{}"))))))
+         (b3 (fx+ b2 (check-err-has "non-obj-model" "missing \"model.vocab\" object" (lambda () -> i64 (tk/tokenizer-vocab-size (tk/tokenizer-from-json "{\"model\":42}"))))))
+         (b4 (fx+ b3 (check-err-has "missing-vocab" "missing \"model.vocab\" object" (lambda () -> i64 (tk/tokenizer-vocab-size (tk/tokenizer-from-json "{\"model\":{\"type\":\"BPE\"}}"))))))
+         (b5 (fx+ b4 (check-err-has "non-obj-vocab" "model.vocab must be a JSON object" (lambda () -> i64 (tk/tokenizer-vocab-size (tk/tokenizer-from-json "{\"model\":{\"vocab\":[1]}}"))))))
+         (b6 (fx+ b5 (check-err-has "tid-neg" "out of supported range" (lambda () -> i64 (tk/tokenizer-vocab-size (tk/tokenizer-from-json "{\"model\":{\"vocab\":{\"a\":-1}}}"))))))
+         (b7 (fx+ b6 (check-err-has "tid-1m" "out of supported range" (lambda () -> i64 (tk/tokenizer-vocab-size (tk/tokenizer-from-json "{\"model\":{\"vocab\":{\"a\":1048576}}}"))))))
+         (b8 (fx+ b7 (check-err-has "tid-str" "out of supported range" (lambda () -> i64 (tk/tokenizer-vocab-size (tk/tokenizer-from-json "{\"model\":{\"vocab\":{\"a\":\"0\"}}}"))))))
+         (b9 (fx+ b8 (check-err-has "tid-float" "out of supported range" (lambda () -> i64 (tk/tokenizer-vocab-size (tk/tokenizer-from-json "{\"model\":{\"vocab\":{\"a\":1.5}}}"))))))
+         (b10 (fx+ b9 (check-err-has "tid-bigint" "out of supported range" (lambda () -> i64 (tk/tokenizer-vocab-size (tk/tokenizer-from-json "{\"model\":{\"vocab\":{\"a\":999999999999999999999999999}}}"))))))
+         (b11 (fx+ b10 (check-err-has "split-no-pattern" "Split has no pattern" (lambda () -> i64 (tk/tokenizer-vocab-size (tk/tokenizer-from-json "{\"model\":{\"vocab\":{\"a\":0}},\"pre_tokenizer\":{\"type\":\"Split\"}}"))))))
+         (b12 (fx+ b11 (check-err-has "split-non-regex" "unsupported Split pattern" (lambda () -> i64 (tk/tokenizer-vocab-size (tk/tokenizer-from-json "{\"model\":{\"vocab\":{\"a\":0}},\"pre_tokenizer\":{\"type\":\"Split\",\"pattern\":{\"String\":\"x\"}}}"))))))
+         (b13 (fx+ b12 (check-err-has "split-bad-regex" "unsupported Split regex" (lambda () -> i64 (tk/tokenizer-vocab-size (tk/tokenizer-from-json "{\"model\":{\"vocab\":{\"a\":0}},\"pre_tokenizer\":{\"type\":\"Split\",\"pattern\":{\"Regex\":\"x+\"}}}"))))))
+         (b14 (fx+ b13 (check-err-has "split-null-pat" "unsupported Split pattern" (lambda () -> i64 (tk/tokenizer-vocab-size (tk/tokenizer-from-json "{\"model\":{\"vocab\":{\"a\":0}},\"pre_tokenizer\":{\"type\":\"Split\",\"pattern\":null}}"))))))
+         ;; Empty vocab should construct cleanly with vsize=0 and encode without crashing
+         (te (tk/tokenizer-from-json "{\"model\":{\"vocab\":{},\"merges\":null},\"added_tokens\":null,\"pre_tokenizer\":null,\"decoder\":null,\"normalizer\":null}"))
+         (b15 (fx+ b14 (check-eq-i64 "empty-vocab-size" (tk/tokenizer-vocab-size te) 0)))
+         (b16 (fx+ b15 (check-ids "empty-vocab-enc" (tk/tokenizer-encode te "ab") "0 0")))
+         (b17 (fx+ b16 (check-eq-i64 "empty-bos" (tk/tokenizer-bos-id te) -1)))
+         (b18 (fx+ b17 (check-eq-i64 "empty-eos" (tk/tokenizer-eos-id te) -1)))
+         ;; Non-vec pretokenizers, Sequence([null, ByteLevel, Digits]) middle index, and Sequence without ByteLevel (returns nil)
+         (t-dec-bl (tk/tokenizer-from-json "{\"model\":{\"vocab\":{\"!\":0,\"a\":1,\"b\":2,\"Ġ\":3,\"Ġa\":4},\"merges\":[\"Ġ a\"]},\"decoder\":{\"type\":\"ByteLevel\"},\"pre_tokenizer\":{\"type\":\"Sequence\",\"pretokenizers\":123}}"))
+         (b19 (fx+ b18 (check-ids "dec-only-bl" (tk/tokenizer-encode t-dec-bl " a") "4")))
+         (t-seq-bl (tk/tokenizer-from-json "{\"model\":{\"vocab\":{\"a\":0,\"b\":1,\"Ġ\":2,\"Ġb\":3},\"merges\":[\"Ġ b\"]},\"pre_tokenizer\":{\"type\":\"Sequence\",\"pretokenizers\":[null,{\"type\":\"ByteLevel\"},{\"type\":\"Digits\",\"individual_digits\":false}]}}"))
+         (b20 (fx+ b19 (check-ids "seq-bl" (tk/tokenizer-encode t-seq-bl " b") "3")))
+         (t-seq-nobl (tk/tokenizer-from-json "{\"model\":{\"vocab\":{\"a\":0,\"Ġ\":1,\"b\":2,\"Ġb\":3},\"merges\":[\"Ġ b\"]},\"pre_tokenizer\":{\"type\":\"Sequence\",\"pretokenizers\":[{\"type\":\"Digits\",\"individual_digits\":false}]}}"))
+         (b20b (fx+ b20 (check-ids "seq-no-bl" (tk/tokenizer-encode t-seq-nobl " b") "0 2")))
+         ;; Split directly at top-level pre_tokenizer (Qwen 1-digit) and in Sequence after non-Split (Llama3 3-digit splits 1234 -> 123 + 4!)
+         (t-top-q (tk/tokenizer-from-json "{\"model\":{\"vocab\":{\"1\":0,\"2\":1,\"12\":2},\"merges\":[\"1 2\"]},\"decoder\":{\"type\":\"ByteLevel\"},\"pre_tokenizer\":{\"type\":\"Split\",\"pattern\":{\"Regex\":\"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\\\r\\\\n\\\\p{L}\\\\p{N}]?\\\\p{L}+|\\\\p{N}| ?[^\\\\s\\\\p{L}\\\\p{N}]+[\\\\r\\\\n]*|\\\\s*[\\\\r\\\\n]+|\\\\s+(?!\\\\S)|\\\\s+\"}}}"))
+         (b21 (fx+ b20b (check-ids "top-split-qwen" (tk/tokenizer-encode t-top-q "12") "0 1")))
+         (t-seq-l (tk/tokenizer-from-json "{\"model\":{\"vocab\":{\"1\":0,\"2\":1,\"3\":2,\"4\":3,\"12\":4,\"123\":5,\"1234\":6},\"merges\":[\"1 2\",\"12 3\",\"123 4\"]},\"pre_tokenizer\":{\"type\":\"Sequence\",\"pretokenizers\":[{\"type\":\"ByteLevel\"},{\"type\":\"Split\",\"pattern\":{\"Regex\":\"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\\\r\\\\n\\\\p{L}\\\\p{N}]?\\\\p{L}+|\\\\p{N}{1,3}| ?[^\\\\s\\\\p{L}\\\\p{N}]+[\\\\r\\\\n]*|\\\\s*[\\\\r\\\\n]+|\\\\s+(?!\\\\S)|\\\\s+\"}}]}}"))
+         (b22 (fx+ b21 (check-ids "seq-split-llama" (tk/tokenizer-encode t-seq-l "1234") "5 3")))
+         ;; Sequence with no Split returns digits=0 (plain ByteLevel merges all 4 digits into 1234 -> 6!)
+         (t-seq-nosp (tk/tokenizer-from-json "{\"model\":{\"vocab\":{\"1\":0,\"2\":1,\"3\":2,\"4\":3,\"12\":4,\"123\":5,\"1234\":6},\"merges\":[\"1 2\",\"12 3\",\"123 4\"]},\"pre_tokenizer\":{\"type\":\"Sequence\",\"pretokenizers\":[{\"type\":\"ByteLevel\"}]}}"))
+         (b23 (fx+ b22 (check-ids "seq-no-split" (tk/tokenizer-encode t-seq-nosp "1234") "6"))))
+    b23))
+
+;; ---- 2. SpecialTrie Direct & Integration Tests ----
+(def- test-special-trie () -> i64 !io
+  (let* ((empty (tk/special-trie-build nil))
+         (m0 (tk/special-trie-match empty "abc" 0 3))
+         (b0 (check-bool "trie-empty" (and (fx= (car m0) 0) (fx= (cdr m0) -1))))
+         ;; Build complex trie: empty token skipped, edge split (internal -1 + prefix terminal),
+         ;; 1-byte token (empty edge), duplicate override, multiple roots/slots
+         (items (list (cons "" 99)
+                      (cons "<|im_start|>" 0)
+                      (cons "<|im_end|>" 1)
+                      (cons "<|im_" 2)
+                      (cons "<" 3)
+                      (cons "<|>" 4)
+                      (cons "<|im_end|>" 7)
+                      (cons "<a>" 10)
+                      (cons "<b>" 11)
+                      (cons "x" 500)
+                      (cons "xy" 501)
+                      (cons "xz" 502)))
+         (tr (tk/special-trie-build items))
+         (b1 (fx+ b0 (check-bool "trie-neg-i" (and (fx= (car (tk/special-trie-match tr "x" -1 1)) 0) (fx= (cdr (tk/special-trie-match tr "x" -1 1)) -1)))))
+         (b2 (fx+ b1 (check-bool "trie-eof-i" (and (fx= (car (tk/special-trie-match tr "x" 1 1)) 0) (fx= (cdr (tk/special-trie-match tr "x" 1 1)) -1)))))
+         (b3 (fx+ b2 (check-bool "trie-unseen" (and (fx= (car (tk/special-trie-match tr "zzz" 0 3)) 0) (fx= (cdr (tk/special-trie-match tr "zzz" 0 3)) -1)))))
+         (m-st (tk/special-trie-match tr "<|im_start|>" 0 12))
+         (b4 (fx+ b3 (check-bool "trie-start" (and (fx= (car m-st) 12) (fx= (cdr m-st) 0)))))
+         ;; Duplicate override: <|im_end|> became 7
+         (m-en (tk/special-trie-match tr "zz<|im_end|>yy" 2 14))
+         (b5 (fx+ b4 (check-bool "trie-end-off" (and (fx= (car m-en) 10) (fx= (cdr m-en) 7)))))
+         ;; Exact prefix terminal <|im_ at EOF (pos == n with internal node having child slots!)
+         (m-pf (tk/special-trie-match tr "<|im_" 0 5))
+         (b6 (fx+ b5 (check-bool "trie-prefix-eof" (and (fx= (car m-pf) 5) (fx= (cdr m-pf) 2)))))
+         ;; Backtrack from failed edge to shorter terminal <|im_
+         (m-bt (tk/special-trie-match tr "<|im_foo" 0 8))
+         (b7 (fx+ b6 (check-bool "trie-backtrack" (and (fx= (car m-bt) 5) (fx= (cdr m-bt) 2)))))
+         ;; Sub-slice n < (len text): pos1 + elen > n rejects <|im_start|> and returns <|im_
+         (m-sub (tk/special-trie-match tr "<|im_start|>" 0 11))
+         (b8 (fx+ b7 (check-bool "trie-subslice" (and (fx= (car m-sub) 5) (fx= (cdr m-sub) 2)))))
+         ;; 1-byte token (empty edge) at EOF and before unseen char
+         (m-1a (tk/special-trie-match tr "<" 0 1))
+         (m-1b (tk/special-trie-match tr "<q" 0 2))
+         (b9 (fx+ b8 (check-bool "trie-1byte" (and (fx= (car m-1a) 1) (fx= (cdr m-1a) 3) (fx= (car m-1b) 1) (fx= (cdr m-1b) 3)))))
+         ;; Multi-slot children under 'x' and '<'
+         (m-x0 (tk/special-trie-match tr "x" 0 1))
+         (m-xy (tk/special-trie-match tr "xy" 0 2))
+         (m-xz (tk/special-trie-match tr "xz" 0 2))
+         (m-a (tk/special-trie-match tr "<a>" 0 3))
+         (m-b (tk/special-trie-match tr "<b>" 0 3))
+         (m-p (tk/special-trie-match tr "<|>" 0 3))
+         (b10 (fx+ b9 (check-bool "trie-multi-slot"
+                                  (and (fx= (car m-x0) 1) (fx= (cdr m-x0) 500)
+                                       (fx= (car m-xy) 2) (fx= (cdr m-xy) 501)
+                                       (fx= (car m-xz) 2) (fx= (cdr m-xz) 502)
+                                       (fx= (car m-a) 3) (fx= (cdr m-a) 10)
+                                       (fx= (car m-b) 3) (fx= (cdr m-b) 11)
+                                       (fx= (car m-p) 3) (fx= (cdr m-p) 4)))))
+         ;; Match on node whose child fails edge match with NO earlier terminal (best=0 -> (0 . -1))
+         (tr2 (tk/special-trie-build (list (cons "<|abc|>" 5) (cons "<|abd|>" 6))))
+         (m-no (tk/special-trie-match tr2 "<|ax" 0 4))
+         (m-no2 (tk/special-trie-match tr2 "<|ab" 0 4))
+         (b11 (fx+ b10 (check-bool "trie-no-term"
+                                   (and (fx= (car m-no) 0) (fx= (cdr m-no) -1)
+                                        (fx= (car m-no2) 0) (fx= (cdr m-no2) -1))))))
+    b11))
+
+;; ---- 3. Added Tokens, BOS/EOS Priority, Accessors, Special Skip & Raw-Byte Collisions ----
+(def- test-added-and-accessors () -> i64 (!io !try)
+  (let* (;; BOS: <s> at 0 (boundary bos==0!), <|im_start|> must NOT override 0, <|begin_of_text|> MUST override to 4!
+         ;; EOS: </s> at 0? Put </s> at 5 -> no, put </s> at 0 in a second tokenizer to test eos==0 boundary!
+         (t1 (tk/tokenizer-from-json
+               "{\"model\":{\"vocab\":{\"a\":1,\"b\":2,\"Ġ\":6,\"!\":7},\"merges\":[]},\"decoder\":{\"type\":\"ByteLevel\"},\"added_tokens\":[null,{\"id\":3},{\"content\":\"x\"},{\"id\":3,\"content\":null},{\"id\":9,\"content\":\"\"},{\"id\":0,\"content\":\"<s>\"},{\"id\":3,\"content\":\"<|im_start|>\"},{\"id\":4,\"content\":\"<|begin_of_text|>\"},{\"id\":5,\"content\":\"<|endoftext|>\"},{\"id\":6,\"content\":\"Ġ\"},{\"id\":8,\"content\":\"<|eot_id|>\"}]}"))
+         (b0 (check-eq-i64 "vsize-from-empty-added" (tk/tokenizer-vocab-size t1) 10))
+         (b1 (fx+ b0 (check-eq-i64 "bos-override" (tk/tokenizer-bos-id t1) 4)))
+         (b2 (fx+ b1 (check-eq-i64 "eos-primary-override" (tk/tokenizer-eos-id t1) 8)))
+         ;; Special token 6 ("Ġ") must NOT hijack raw byte 32 (' '): encoding " " falls back to 0 (not 6)!
+         (b3 (fx+ b2 (check-ids "special-no-hijack" (tk/tokenizer-encode t1 " ") "0")))
+         ;; Second tokenizer testing bos==0 kept vs <|im_start|>, eos==0 kept vs <|end_of_text|> and </s>
+         (t2 (tk/tokenizer-from-json
+               "{\"model\":{\"vocab\":{\"a\":10},\"merges\":[]},\"added_tokens\":[{\"id\":0,\"content\":\"<s>\"},{\"id\":1,\"content\":\"<|im_start|>\"},{\"id\":2,\"content\":\"<|end_of_text|>\"},{\"id\":3,\"content\":\"</s>\"}]}"))
+         (b4 (fx+ b3 (check-eq-i64 "bos-0-kept" (tk/tokenizer-bos-id t2) 0)))
+         (b5 (fx+ b4 (check-eq-i64 "eos-fallback-kept" (tk/tokenizer-eos-id t2) 2)))
+         ;; Third tokenizer: eos==0 kept vs <|endoftext|>, bos set by <|im_start|>, primary <|im_end|>
+         (t3 (tk/tokenizer-from-json
+               "{\"model\":{\"vocab\":{\"a\":10},\"merges\":[]},\"added_tokens\":[{\"id\":0,\"content\":\"</s>\"},{\"id\":1,\"content\":\"<|endoftext|>\"},{\"id\":2,\"content\":\"<|im_start|>\"}]}"))
+         (b6 (fx+ b5 (check-eq-i64 "bos-im-start" (tk/tokenizer-bos-id t3) 2)))
+         (b7 (fx+ b6 (check-eq-i64 "eos-0-kept" (tk/tokenizer-eos-id t3) 0)))
+         (t4 (tk/tokenizer-from-json
+               "{\"model\":{\"vocab\":{\"a\":1},\"merges\":[]},\"added_tokens\":[{\"id\":0,\"content\":\"<|endoftext|>\"},{\"id\":2,\"content\":\"<|im_end|>\"}]}"))
+         (b8 (fx+ b7 (check-eq-i64 "eos-im-end" (tk/tokenizer-eos-id t4) 2)))
+         ;; Accessor boundaries: token-to-id, id-to-token, is-special?
+         (b9 (fx+ b8 (check-eq-i64 "tok2id-found" (tk/tokenizer-token-to-id t1 "a") 1)))
+         (b10 (fx+ b9 (check-eq-i64 "tok2id-sp" (tk/tokenizer-token-to-id t1 "<s>") 0)))
+         (b11 (fx+ b10 (check-eq-i64 "tok2id-miss" (tk/tokenizer-token-to-id t1 "nope") -1)))
+         (b12 (fx+ b11 (check-eq-str "id2tok-neg" (tk/tokenizer-id-to-token t1 -1) "")))
+         (b13 (fx+ b12 (check-eq-str "id2tok-0" (tk/tokenizer-id-to-token t1 0) "<s>")))
+         (b14 (fx+ b13 (check-eq-str "id2tok-last" (tk/tokenizer-id-to-token t1 9) "")))
+         (b15 (fx+ b14 (check-eq-str "id2tok-oob" (tk/tokenizer-id-to-token t1 10) "")))
+         (b16 (fx+ b15 (check-bool "is-sp-neg" (not (tk/tokenizer-is-special? t1 -1)))))
+         (b17 (fx+ b16 (check-bool "is-sp-0" (tk/tokenizer-is-special? t1 0))))
+         (b18 (fx+ b17 (check-bool "is-sp-norm" (not (tk/tokenizer-is-special? t1 1)))))
+         (b18b (fx+ b18 (check-bool "is-sp-empty-added" (not (tk/tokenizer-is-special? t1 9)))))
+         (b18c (fx+ b18b (check-eq-i64 "tok2id-empty-added" (tk/tokenizer-token-to-id t1 "") -1)))
+         (b19 (fx+ b18c (check-bool "is-sp-oob" (not (tk/tokenizer-is-special? t1 10)))))
+         ;; Encode / decode i64-vec & skip-special & out-of-range checks
+         (b20 (fx+ b19 (check-ids "enc-empty" (tk/tokenizer-encode t1 "") "")))
+         (ev0 (tk/tokenizer-encode-i64-vec t1 ""))
+         (b21 (fx+ b20 (check-eq-i64 "enc-vec-empty" (i64-vec-len ev0) 0)))
+         (ev1 (tk/tokenizer-encode-i64-vec t1 "<s>ab<|eot_id|>"))
+         (b22 (fx+ b21 (check-eq-i64 "enc-vec-len" (i64-vec-len ev1) 4)))
+         (b23 (fx+ b22 (check-eq-str "dec-vec" (tk/tokenizer-decode-i64-vec t1 ev1) "<s>ab<|eot_id|>")))
+         (b24 (fx+ b23 (check-eq-str "dec-vec-empty" (tk/tokenizer-decode-i64-vec t1 ev0) "")))
+         (ids1 (tk/tokenizer-encode t1 "<s>ab<|eot_id|>"))
+         (b25 (fx+ b24 (check-eq-str "dec-skip-sp" (tk/tokenizer-decode-skip-special t1 ids1) "ab")))
+         (b26 (fx+ b25 (check-eq-str "dec-empty" (tk/tokenizer-decode t1 nil) "")))
+         (b27 (fx+ b26 (check-err-has "dec-neg" "token id out of range" (lambda () -> i64 (len (tk/tokenizer-decode t1 (list -1)))))))
+         (b28 (fx+ b27 (check-err-has "dec-oob" "token id out of range" (lambda () -> i64 (len (tk/tokenizer-decode t1 (list 10)))))))
+         (b29 (fx+ b28 (check-err-has "dec-vec-neg" "token id out of range" (lambda () -> i64 (len (tk/tokenizer-decode-i64-vec t1 (i64-vec-make 1 -1)))))))
+         (b30 (fx+ b29 (check-err-has "dec-vec-oob" "token id out of range" (lambda () -> i64 (len (tk/tokenizer-decode-i64-vec t1 (i64-vec-make 1 10)))))))
+         ;; Deterministic min-tid in maybe-set-byte-id with ADJACENT IDs (0 vs 1, 2 vs 3)
+         (t5 (tk/tokenizer-from-json "{\"model\":{\"vocab\":{\" \":0,\"Ġ\":1,\"\\t\":3,\"ĉ\":2,\"a\":4},\"merges\":[]},\"decoder\":{\"type\":\"ByteLevel\"}}"))
+         (b31 (fx+ b30 (check-ids "byte-id-min-0" (tk/tokenizer-encode t5 " ") "0")))
+         (b32 (fx+ b31 (check-ids "byte-id-min-2" (tk/tokenizer-encode t5 "\t") "2")))
+         ;; bpe-str->raw with non-GPT2 unicode chars in vocab: cp=160 (NBSP), cp=173 (SHY), cp=323 ('Ń'->173), cp=324 ('ń'->pass), 3-byte '中', 4-byte '😀'
+         (t6 (tk/tokenizer-from-json "{\"model\":{\"vocab\":{\"\\u00a0\":0,\"\\u00ad\":1,\"Ń\":2,\"ń\":3,\"中\":4,\"😀\":5,\"\\t\":6},\"merges\":[]},\"decoder\":{\"type\":\"ByteLevel\"}}"))
+         (b33 (fx+ b32 (check-eq-str "raw-nbsp" (tk/tokenizer-id-to-token t6 0) (hex-str "c2a0"))))
+         (b34 (fx+ b33 (check-eq-str "raw-shy" (tk/tokenizer-id-to-token t6 1) (hex-str "c2ad"))))
+         (b35 (fx+ b34 (check-eq-str "raw-323" (tk/tokenizer-id-to-token t6 2) (hex-str "ad"))))
+         (b36 (fx+ b35 (check-eq-str "raw-324" (tk/tokenizer-id-to-token t6 3) (hex-str "c584"))))
+         (b37 (fx+ b36 (check-eq-str "raw-cjk" (tk/tokenizer-id-to-token t6 4) "中")))
+         (b38 (fx+ b37 (check-eq-str "raw-emoji" (tk/tokenizer-id-to-token t6 5) "😀")))
+         (b39 (fx+ b38 (check-eq-str "raw-tab" (tk/tokenizer-id-to-token t6 6) "\t"))))
+    b39))
+
+;; ---- 4. CSR MergeTable, BPE 1/2/3/4+ & Long >64, Non-Byte-Level BPE ----
+(def- test-bpe-and-merges () -> i64 !io
+  (let* (;; Synthetic ByteLevel tokenizer exercising:
+         ;; - string merges & array merges & invalid merges (empty, no space, leading space, trailing space, short vec, non-str vec, missing vocab)
+         ;; - duplicate merges (first rank wins: "a b" rank 0 beats "b c" rank 2 even though "a b" reappears at rank 9!)
+         ;; - out-of-order ib insertion under ia='a' ('e','c','d','b','a') exercising shift-right-kv & bsearch-ib!
+         ;; - 2-byte merge, 3-byte left-wins (with & without 2nd merge), 3-byte right-wins (with & without 2nd merge), 3-byte tie "aaa"
+         ;; - 4+ byte overlapping "aaaaa", mid-piece merge + untouched cached rank copy "xababyz", trailing 'a' "xaba", long 80-byte periodic & mixed
+         (js "{\"model\":{\"vocab\":{\"a\":0,\"b\":1,\"c\":2,\"d\":3,\"e\":4,\"x\":5,\"y\":6,\"z\":7,\"ab\":8,\"bc\":9,\"abc\":10,\"aa\":11,\"ae\":12,\"ac\":13,\"ad\":14,\"yz\":15,\"xb\":16,\"xbc\":17,\"abx\":18,\"aaaa\":19},\"merges\":[\"\", \"ab\", \" b\", \"a \", [\"a\"], [1,\"b\"], [\"a\",2], 99, [\"missing\",\"a\"], [\"a\",\"missing\"], [\"x\",\"z\"], \"a b\", \"a e\", \"b c\", [\"a\",\"c\"], [\"a\",\"d\"], [\"a\",\"a\"], [\"a\",\"b\"], [\"ab\",\"c\"], [\"x\",\"bc\"], [\"y\",\"z\"], [\"aa\",\"aa\"]]},\"decoder\":{\"type\":\"ByteLevel\"},\"pre_tokenizer\":{\"type\":\"ByteLevel\"}}")
+         (tok (tk/tokenizer-from-json js))
+         ;; 1-byte
+         (b0 (check-ids "bpe-1b" (tk/tokenizer-encode tok "a") "0"))
+         ;; 2-byte: merge & no-merge & bsearch left/mid/right/miss
+         (b1 (fx+ b0 (check-ids "bpe-2b-ab" (tk/tokenizer-encode tok "ab") "8")))
+         (b2 (fx+ b1 (check-ids "bpe-2b-aa" (tk/tokenizer-encode tok "aa") "11")))
+         (b3 (fx+ b2 (check-ids "bpe-2b-ac" (tk/tokenizer-encode tok "ac") "13")))
+         (b4 (fx+ b3 (check-ids "bpe-2b-ad" (tk/tokenizer-encode tok "ad") "14")))
+         (b5 (fx+ b4 (check-ids "bpe-2b-ae" (tk/tokenizer-encode tok "ae") "12")))
+         (b6 (fx+ b5 (check-ids "bpe-2b-miss-hi" (tk/tokenizer-encode tok "az") "0 7")))
+         (b7 (fx+ b6 (check-ids "bpe-2b-miss-lo" (tk/tokenizer-encode tok "ba") "1 0")))
+         ;; 3-byte: no merge, left-only, left+2nd, right-only, right+2nd, tie "aaa" -> [aa, a] (NOT [a, aa]!)
+         (b8 (fx+ b7 (check-ids "bpe-3b-none" (tk/tokenizer-encode tok "xyz") "5 15")))
+         (b9 (fx+ b8 (check-ids "bpe-3b-none2" (tk/tokenizer-encode tok "zyx") "7 6 5")))
+         (b10 (fx+ b9 (check-ids "bpe-3b-left1" (tk/tokenizer-encode tok "abz") "8 7")))
+         (b11 (fx+ b10 (check-ids "bpe-3b-left2" (tk/tokenizer-encode tok "abc") "10")))
+         (b12 (fx+ b11 (check-ids "bpe-3b-right1" (tk/tokenizer-encode tok "zbc") "7 9")))
+         (b13 (fx+ b12 (check-ids "bpe-3b-right2" (tk/tokenizer-encode tok "xbc") "17")))
+         (b14 (fx+ b13 (check-ids "bpe-3b-tie" (tk/tokenizer-encode tok "aaa") "11 0")))
+         ;; 4+ byte: overlapping aaaaa -> [aaaa, a], mid-merge + untouched cached rank copy xababyz, trailing 'a' xaba
+         (b15 (fx+ b14 (check-ids "bpe-5a" (tk/tokenizer-encode tok "aaaaa") "19 0")))
+         (b16 (fx+ b15 (check-ids "bpe-mid-copy" (tk/tokenizer-encode tok "xababyz") "5 8 8 15")))
+         (b17 (fx+ b16 (check-ids "bpe-trail-a" (tk/tokenizer-encode tok "xaba") "5 8 0")))
+         ;; Unknown byte fallback -> 0
+         (b18 (fx+ b17 (check-ids "bpe-unk-byte" (tk/tokenizer-encode tok "q") "0")))
+         ;; Long >64 byte piece (80 bytes periodic "aaaa..." -> 20x "aaaa" = id 19)
+         (s80a (rep-str "aaaa" 20 (strbuf-new 80)))
+         (ids80a (tk/tokenizer-encode tok s80a))
+         (b19 (fx+ b18 (check-bool "bpe-80a" (and (fx= (len ids80a) 20) (equal (tk/tokenizer-decode tok ids80a) s80a)))))
+         ;; Long >64 byte piece (81 bytes "abab...a" -> 40x "ab" + "a")
+         (s81ab (cat (rep-str "ab" 40 (strbuf-new 81)) "a"))
+         (ids81ab (tk/tokenizer-encode tok s81ab))
+         (b20 (fx+ b19 (check-bool "bpe-81ab" (and (fx= (len ids81ab) 41) (equal (tk/tokenizer-decode tok ids81ab) s81ab)))))
+         ;; Duplicate merge priority test: rank 0 ("a b") beats "b c" (rank 1) even though "a b" reappears at rank 2
+         (t-dup (tk/tokenizer-from-json "{\"model\":{\"vocab\":{\"a\":0,\"b\":1,\"c\":2,\"ab\":3,\"bc\":4},\"merges\":[\"a b\",\"b c\",\"a b\"]},\"decoder\":{\"type\":\"ByteLevel\"}}"))
+         (b21 (fx+ b20 (check-ids "bpe-dup-rank" (tk/tokenizer-encode t-dup "abc") "3 2")))
+         ;; Collect-merges-loop & extract-merge-pair edge tests:
+         ;; - t-mchk: vocab has "ab":0 (iab==0), "a":1, "b":2, "aab":3, "x":4, "z":5, "missinga":6, "amissing":7, "y":8 (vsize-1!)
+         ;;   so invalid merge ["missing","a"] (ia=-1) would wrap into y's CSR bucket and falsely merge "ya" -> 6 if unguarded!
+         (t-mchk (tk/tokenizer-from-json "{\"model\":{\"vocab\":{\"ab\":0,\"a\":1,\"b\":2,\"aab\":3,\"x\":4,\"z\":5,\"missinga\":6,\"amissing\":7,\"y\":8},\"merges\":[\"ab\",\" b\",\"a \",[\"missing\",\"a\"],[\"a\",\"missing\"],[\"x\",\"z\"],\"a b\"]},\"decoder\":{\"type\":\"ByteLevel\"},\"pre_tokenizer\":{\"type\":\"ByteLevel\"}}"))
+         (b21b (fx+ b21 (check-ids "mchk-iab0" (tk/tokenizer-encode t-mchk "ab") "0")))
+         (b21c (fx+ b21b (check-ids "mchk-no-aab" (tk/tokenizer-encode t-mchk "aab") "1 0")))
+         (b21d (fx+ b21c (check-ids "mchk-no-xz" (tk/tokenizer-encode t-mchk "xz") "4 5")))
+         (b21d2 (fx+ b21d (check-ids "mchk-no-ya" (tk/tokenizer-encode t-mchk "ya") "8 1")))
+         ;; Separate test where "" has tid=0 (same as unset-byte fallback for 'q'): ["","a"] and ["a",""] MUST be ignored!
+         (t-emp-m (tk/tokenizer-from-json "{\"model\":{\"vocab\":{\"\":0,\"a\":1},\"merges\":[[\"\",\"a\"],[\"a\",\"\"]]},\"decoder\":{\"type\":\"ByteLevel\"},\"pre_tokenizer\":{\"type\":\"ByteLevel\"}}"))
+         (b21d3 (fx+ b21d2 (check-ids "mchk-no-empty-l" (tk/tokenizer-encode t-emp-m "qa") "0 1")))
+         (b21d4 (fx+ b21d3 (check-ids "mchk-no-empty-r" (tk/tokenizer-encode t-emp-m "aq") "1 0")))
+         ;; apply-merge-cached r+1 < plen boundary: 5-byte "xybbb" with x+y->xy (rank 0) then b+b->bb (rank 1)
+         ;; After round 1: buf=[xy, b, b, b | b] (plen=4, stale buf[4]=b). Round 2 MUST produce [xy, bb, b] (NOT [xy, bb, bb]!)
+         (t-bnd5 (tk/tokenizer-from-json "{\"model\":{\"vocab\":{\"x\":0,\"y\":1,\"b\":2,\"xy\":3,\"bb\":4},\"merges\":[\"x y\",\"b b\"]},\"decoder\":{\"type\":\"ByteLevel\"},\"pre_tokenizer\":{\"type\":\"ByteLevel\"}}"))
+         (b21e (fx+ b21d4 (check-ids "bpe-xybbb" (tk/tokenizer-encode t-bnd5 "xybbb") "3 4 2")))
+         ;; Non-byte-level BPE (UTF-8 char vocab, 1-char, multi-char, missing char fallback, invalid UTF-8 byte, >64 chars, AND special tokens for cnt==0!)
+         (t-char (tk/tokenizer-from-json "{\"added_tokens\":[{\"id\":10,\"content\":\"<sp>\"},{\"id\":11,\"content\":\"!\"}],\"model\":{\"vocab\":{\"h\":0,\"é\":1,\"l\":2,\"o\":3,\"hé\":4,\"ll\":5,\"héll\":6,\"héllo\":7,\"a\":8,\"aa\":9,\"<sp>\":10,\"!\":11},\"merges\":[\"h é\",\"l l\",\"hé ll\",\"héll o\",\"a a\"]}}"))
+         (b22 (fx+ b21e (check-ids "char-1-ascii" (tk/tokenizer-encode t-char "h") "0")))
+         (b23 (fx+ b22 (check-ids "char-1-utf8" (tk/tokenizer-encode t-char "é") "1")))
+         (b24 (fx+ b23 (check-ids "char-merge" (tk/tokenizer-encode t-char "héllo") "7")))
+         (b25 (fx+ b24 (check-eq-str "char-dec" (tk/tokenizer-decode t-char (list 7)) "héllo")))
+         (b26 (fx+ b25 (check-ids "char-unk" (tk/tokenizer-encode t-char "z") "0")))
+         (b27 (fx+ b26 (check-ids "char-bad-utf8" (tk/tokenizer-encode t-char (cat (hex-str "ff") "a")) "0 8")))
+         (b27b (fx+ b27 (check-ids "char-sp-edges" (tk/tokenizer-encode t-char "<sp>h<sp>") "10 0 10")))
+         (s70c (rep-str "aa" 35 (strbuf-new 70)))
+         (b28 (fx+ b27b (check-eq-i64 "char-70" (len (tk/tokenizer-encode t-char s70c)) 35)))
+         ;; >64-token bpe-long + O(L log L) bpe-merge-heap regression coverage:
+         ;; 1. Unmergeable periodic >64 bytes ("zxzx..." 66 bytes -> 66 tokens, periodic early exit)
+         ;;    plus yx-only periodic ("zyzy..." 66 bytes -> [z, 32x yz, y] = 34 tokens via heap)
+         (s66zx (rep-str "zx" 33 (strbuf-new 66)))
+         (s66zy (rep-str "zy" 33 (strbuf-new 66)))
+         (b29 (fx+ b28 (check-bool "bpe-66-periodic-nomerge"
+                         (and (fx= (len (tk/tokenizer-encode tok s66zx)) 66)
+                              (fx= (tk/tokenizer-count-tokens tok s66zx) 66)
+                              (fx= (len (tk/tokenizer-encode tok s66zy)) 34)
+                              (fx= (tk/tokenizer-count-tokens tok s66zy) 34)))))
+         ;; 2. Non-periodic >64-byte mixed piece exercising bpe-merge-heap (edge-up, edge-down, set-edge delete/update, ties)
+         (s72mix (cat "xababyz" (rep-str "abcxbczyx" 7 (strbuf-new 70)) "aaaaa"))
+         (ids72mix (tk/tokenizer-encode tok s72mix))
+         (b30 (fx+ b29 (check-bool "bpe-72-heap-mixed"
+                         (and (equal (tk/tokenizer-decode tok ids72mix) s72mix)
+                              (fx= (tk/tokenizer-count-tokens tok s72mix) (len ids72mix))
+                              (fx= (len ids72mix) 41)))))
+         ;; 3. Periodic piece where (y, x) beats (x, y) -> must NOT collapse (x, y), must fall through to bpe-merge-heap!
+         (t-rev (tk/tokenizer-from-json "{\"model\":{\"vocab\":{\"a\":0,\"b\":1,\"ba\":2,\"ab\":3},\"merges\":[\"b a\",\"a b\"]},\"decoder\":{\"type\":\"ByteLevel\"},\"pre_tokenizer\":{\"type\":\"ByteLevel\"}}"))
+         (s66ab (rep-str "ab" 33 (strbuf-new 66)))
+         (ids66rev (tk/tokenizer-encode t-rev s66ab))
+         (b31 (fx+ b30 (check-bool "bpe-66-heap-competing-yx"
+                         (and (fx= (len ids66rev) 34)
+                              (fx= (car ids66rev) 0)
+                              (fx= (tk/tokenizer-count-tokens t-rev s66ab) 34)))))
+         ;; 4. Non-periodic >64-char piece on char-level tokenizer (bpe-encode-ids & bpe-count-ids >64 heap path)
+         (s72char (cat "héllo" (rep-str "hélloaahé" 8 (strbuf-new 96))))
+         (ids72c (tk/tokenizer-encode t-char s72char))
+         (b32 (fx+ b31 (check-bool "char-72-heap"
+                         (and (equal (tk/tokenizer-decode t-char ids72c) s72char)
+                              (fx= (tk/tokenizer-count-tokens t-char s72char) (len ids72c))
+                              (fx= (len ids72c) 25))))))
+    b32))
+
+;; ---- 5. Pre-Tokenizer Boundaries, Unicode Classes, Invalid UTF-8, Digits, NFC ----
+(def- test-pretok-and-unicode ((tg tk/Tokenizer) (tq tk/Tokenizer) (tl tk/Tokenizer)) -> i64 !io
+  (let* (;; Check all 256 raw bytes round-trip on gpt2
+         (b0 (check-all-256-bytes tg 0 0))
+         ;; Single-char vocab byte-level tokenizer with NO merges lets us verify exact piece boundaries via special/digits/pre-tok!
+         ;; Better: use a ByteLevel tokenizer with merges for pairs across class boundaries -> merge only happens INSIDE a single piece!
+         ;; Pair merges that would fire if boundaries were wrong: "@ A", "Z [", "` a", "z {", "/ 0", "9 :", "\x08 \t", "\r \x0e", "!  "
+         (t-bnd (tk/tokenizer-from-json
+                  "{\"model\":{\"vocab\":{\"@\":0,\"A\":1,\"Z\":2,\"[\":3,\"`\":4,\"a\":5,\"z\":6,\"{\":7,\"/\":8,\"0\":9,\"9\":10,\":\":11,\"\\b\":12,\"ĉ\":13,\"č\":14,\"\\u000e\":15,\"Ġ\":16,\"!\":17,\"'\":18,\"s\":19,\"t\":20,\"m\":21,\"d\":22,\"r\":23,\"v\":24,\"l\":25,\"e\":26,\"S\":27,\"x\":28,\"@A\":29,\"Z[\":30,\"`a\":31,\"z{\":32,\"/0\":33,\"9:\":34,\"\\bĉ\":35,\"č\\u000e\":36,\"AZ\":37,\"az\":38,\"09\":39,\"ĉč\":40,\"'s\":41,\"'t\":42,\"'m\":43,\"'d\":44,\"'r\":45,\"'re\":46,\"'v\":47,\"'ve\":48,\"'l\":49,\"'ll\":50,\"'S\":51,\"''\":52,\"Ġa\":53,\"Ġ0\":54,\"Ġ!\":55,\"ĠĠ\":56,\"Ġĉ\":57},\"merges\":[\"@ A\",\"Z [\",\"` a\",\"z {\",\"/ 0\",\"9 :\",\"\\b ĉ\",\"č \\u000e\",\"A Z\",\"a z\",\"0 9\",\"ĉ č\",\"' s\",\"' t\",\"' m\",\"' d\",\"' r\",\"'r e\",\"' v\",\"'v e\",\"' l\",\"'l l\",\"' S\",\"' '\",\"Ġ a\",\"Ġ 0\",\"Ġ !\",\"Ġ Ġ\",\"Ġ ĉ\"]},\"pre_tokenizer\":{\"type\":\"ByteLevel\"},\"decoder\":{\"type\":\"ByteLevel\"}}"))
+         ;; Verify ASCII class boundaries: @/A, Z/[, `/a, z/{, //0, 9/:, \x08/\t, \r/\x0e MUST NOT merge; AZ, az, 09, \t\r MUST merge!
+         (b1 (fx+ b0 (check-ids "bnd-at-A" (tk/tokenizer-encode t-bnd "@A") "0 1")))
+         (b2 (fx+ b1 (check-ids "bnd-Z-lb" (tk/tokenizer-encode t-bnd "Z[") "2 3")))
+         (b3 (fx+ b2 (check-ids "bnd-bt-a" (tk/tokenizer-encode t-bnd "`a") "4 5")))
+         (b4 (fx+ b3 (check-ids "bnd-z-lc" (tk/tokenizer-encode t-bnd "z{") "6 7")))
+         (b5 (fx+ b4 (check-ids "bnd-AZ" (tk/tokenizer-encode t-bnd "AZ") "37")))
+         (b6 (fx+ b5 (check-ids "bnd-az" (tk/tokenizer-encode t-bnd "az") "38")))
+         (b7 (fx+ b6 (check-ids "bnd-sl-0" (tk/tokenizer-encode t-bnd "/0") "8 9")))
+         (b8 (fx+ b7 (check-ids "bnd-9-co" (tk/tokenizer-encode t-bnd "9:") "10 11")))
+         (b9 (fx+ b8 (check-ids "bnd-09" (tk/tokenizer-encode t-bnd "09") "39")))
+         (b10 (fx+ b9 (check-ids "bnd-bs-tab" (tk/tokenizer-encode t-bnd (hex-str "0809")) "12 13")))
+         (b11 (fx+ b10 (check-ids "bnd-cr-so" (tk/tokenizer-encode t-bnd (hex-str "0d0e")) "14 15")))
+         (b12 (fx+ b11 (check-ids "bnd-tab-cr" (tk/tokenizer-encode t-bnd (hex-str "090d")) "40")))
+         ;; GPT-2 contractions: all 7 lowercase + uppercase 'S rejected + truncated ' / 'r / 'rx + double ''s
+         (b13 (fx+ b12 (check-ids "ctr-s" (tk/tokenizer-encode t-bnd "'s") "41")))
+         (b14 (fx+ b13 (check-ids "ctr-t" (tk/tokenizer-encode t-bnd "'t") "42")))
+         (b15 (fx+ b14 (check-ids "ctr-m" (tk/tokenizer-encode t-bnd "'m") "43")))
+         (b16 (fx+ b15 (check-ids "ctr-d" (tk/tokenizer-encode t-bnd "'d") "44")))
+         (b17 (fx+ b16 (check-ids "ctr-re" (tk/tokenizer-encode t-bnd "'re") "46")))
+         (b18 (fx+ b17 (check-ids "ctr-ve" (tk/tokenizer-encode t-bnd "'ve") "48")))
+         (b19 (fx+ b18 (check-ids "ctr-ll" (tk/tokenizer-encode t-bnd "'ll") "50")))
+         (b20 (fx+ b19 (check-ids "ctr-S-no" (tk/tokenizer-encode t-bnd "'S") "18 27")))
+         (b21 (fx+ b20 (check-ids "ctr-eof" (tk/tokenizer-encode t-bnd "'") "18")))
+         (b22 (fx+ b21 (check-ids "ctr-r-eof" (tk/tokenizer-encode t-bnd "'r") "18 23")))
+         (b23 (fx+ b22 (check-ids "ctr-rx-no" (tk/tokenizer-encode t-bnd "'rx") "18 23 28")))
+         (b24 (fx+ b23 (check-ids "ctr-apos2" (tk/tokenizer-encode t-bnd "''s") "52 19")))
+         ;; GPT-2 space & ws rules: " ", "  ", "   a", " a", " 0", " !", "\t\ra" (backs off \r!), "\t\r" at EOF
+         (b25 (fx+ b24 (check-ids "sp-1" (tk/tokenizer-encode t-bnd " ") "16")))
+         (b26 (fx+ b25 (check-ids "sp-2-eof" (tk/tokenizer-encode t-bnd "  ") "56")))
+         (b27 (fx+ b26 (check-ids "sp-3-a" (tk/tokenizer-encode t-bnd "   a") "56 53")))
+         (b28 (fx+ b27 (check-ids "sp-a" (tk/tokenizer-encode t-bnd " a") "53")))
+         (b29 (fx+ b28 (check-ids "sp-0" (tk/tokenizer-encode t-bnd " 0") "54")))
+         (b30 (fx+ b29 (check-ids "sp-bang" (tk/tokenizer-encode t-bnd " !") "55")))
+         (b31 (fx+ b30 (check-ids "ws-tab-a" (tk/tokenizer-encode t-bnd "\ta") "13 5")))
+         (b32 (fx+ b31 (check-ids "ws-tab-cr-a" (tk/tokenizer-encode t-bnd "\t\ra") "13 14 5")))
+         (b33 (fx+ b32 (check-ids "ws-sp-tab-a" (tk/tokenizer-encode t-bnd " \ta") "16 13 5")))
+         (b34 (fx+ b33 (check-ids "ws-sp-tab-eof" (tk/tokenizer-encode t-bnd " \t") "57")))
+         ;; Non-ASCII Unicode General_Category exact boundaries (g=3,5,9,10,12,13,15,16,26,27,29, cp=133, SMP L/N/So):
+         ;; Build a tokenizer whose merges detect whether two adjacent chars share a piece!
+         ;; Specifically: if a non-ASCII char has class 1 (L), it stays in SAME piece as ASCII 'a';
+         ;; if class 2 (N), it stays in SAME piece as ASCII '0';
+         ;; if class 3 (S), it joins space ' ' in ws run (NOT " <char>");
+         ;; if class 0 (P), it stays in SAME piece as ASCII '!'.
+         ;; Verify on gpt2/qwen/llama3 using lossless round-trip AND exact class-split checks on t-uni!
+         (t-uni (tk/tokenizer-from-json
+                  "{\"model\":{\"vocab\":{\"a\":0,\"0\":1,\"!\":2,\"Ġ\":3,\"Ã\":4,\"©\":5,\"É\":6,\"\\u0089\":7,\"\\u0085\":8,\"Â\":9,\"\\u00a0\":10,\"²\":11,\"à\":12,\"¤\":13,\"\\u0083\":14,\"¥\":15,\"¦\":16,\"Ì\":17,\"\\u0081\":18,\"â\":19,\"\\u0080\":20,\"¿\":21,\"¨\":22,\"\":23,\"î\":24,\"ð\":25,\"\\u0090\":26,\"\\u009d\":27,\"\\u009f\":28,\"\\u008e\":29,\"\\u0098\":30,\"Ā\":31,\"aÃ\":32,\"0Â\":33,\"!î\":34,\"aÉ\":35,\"!à\":36,\"!Ì\":37,\"0à\":38,\"!â\":39,\"ĠÂ\":40,\"Ġâ\":41,\"að\":42,\"0ð\":43,\"!ð\":44,\"Ã©\":45,\"aÃ©\":46,\"Ã\\u0089\":47,\"aÃ\\u0089\":48,\"Â\\u0085\":49,\"ĠÂ\\u0085\":50,\"²0\":51},\"merges\":[\"a Ã\",\"0 Â\",\"! î\",\"! à\",\"! Ì\",\"0 à\",\"! â\",\"Ġ Â\",\"Ġ â\",\"a ð\",\"0 ð\",\"! ð\",\"² 0\"]},\"pre_tokenizer\":{\"type\":\"ByteLevel\"},\"decoder\":{\"type\":\"ByteLevel\"}}"))
+         ;; Class 1 (Ll g=5: U+00E9 'é' = c3 a9; Lu g=9: U+00C9 'É' = c3 89; SMP Lo g=7: U+10000 = f0 90 80 80): merges with 'a'!
+         (b35 (fx+ b34 (check-bool "uni-Ll-5" (fx= (car (tk/tokenizer-encode t-uni (cat "a" (hex-str "c3a9")))) 32))))
+         (b36 (fx+ b35 (check-bool "uni-Lu-9" (fx= (car (tk/tokenizer-encode t-uni (cat "a" (hex-str "c389")))) 32))))
+         (b37 (fx+ b36 (check-bool "uni-smp-L" (fx= (car (tk/tokenizer-encode t-uni (cat "a" (hex-str "f0908080")))) 42))))
+         ;; Class 0 boundaries: Co g=3 (U+E000 = ee 80 80), Mc g=10 (U+0903 = e0 a4 83), Mn g=12 (U+0301 = cc 81), Pc g=16 (U+203F = e2 80 bf), So g=26 (U+2600 = e2 98 80), SMP So (U+1F600 = f0 9f 98 80): merge with '!', NOT 'a'/'0'!
+         (b38 (fx+ b37 (check-bool "uni-Co-3" (and (fx= (car (tk/tokenizer-encode t-uni (cat "!" (hex-str "ee8080")))) 34) (fx= (car (tk/tokenizer-encode t-uni (cat "a" (hex-str "ee8080")))) 0)))))
+         (b39 (fx+ b38 (check-bool "uni-Mc-10" (and (fx= (car (tk/tokenizer-encode t-uni (cat "!" (hex-str "e0a483")))) 36) (fx= (car (tk/tokenizer-encode t-uni (cat "a" (hex-str "e0a483")))) 0)))))
+         (b40 (fx+ b39 (check-bool "uni-Mn-12" (and (fx= (car (tk/tokenizer-encode t-uni (cat "!" (hex-str "cc81")))) 37) (fx= (car (tk/tokenizer-encode t-uni (cat "0" (hex-str "cc81")))) 1)))))
+         (b41 (fx+ b40 (check-bool "uni-Pc-16" (and (fx= (car (tk/tokenizer-encode t-uni (cat "!" (hex-str "e280bf")))) 39) (fx= (car (tk/tokenizer-encode t-uni (cat "0" (hex-str "e280bf")))) 1)))))
+         (b42 (fx+ b41 (check-bool "uni-So-26" (and (fx= (car (tk/tokenizer-encode t-uni (cat "!" (hex-str "e29880")))) 39) (fx= (car (tk/tokenizer-encode t-uni (cat " " (hex-str "e29880")))) 41)))))
+         (b43 (fx+ b42 (check-bool "uni-smp-So" (and (fx= (car (tk/tokenizer-encode t-uni (cat "!" (hex-str "f09f9880")))) 44) (fx= (car (tk/tokenizer-encode t-uni (cat "a" (hex-str "f09f9880")))) 0)))))
+         ;; Class 2 (Nd g=13: U+0966 = e0 a5 a6; No g=15: U+00B2 = c2 b2; SMP Nd: U+1D7CE = f0 9d 9f 8e): merge with '0'!
+         (b44 (fx+ b43 (check-bool "uni-Nd-13" (fx= (car (tk/tokenizer-encode t-uni (cat "0" (hex-str "e0a5a6")))) 38))))
+         (b45 (fx+ b44 (check-bool "uni-No-15" (fx= (car (tk/tokenizer-encode t-uni (cat "0" (hex-str "c2b2")))) 33))))
+         ;; Piece starting directly with byte 194 (0xC2: U+00B2 '²' = class 2 digit) followed by '0': merges "² 0" -> 51 (kills compute-start-kind >=194 vs >194!)
+         (b45b (fx+ b45 (check-ids "uni-start-194" (tk/tokenizer-encode t-uni (cat (hex-str "c2b2") "0")) "9 51")))
+         (b46 (fx+ b45b (check-bool "uni-smp-N" (fx= (car (tk/tokenizer-encode t-uni (cat "0" (hex-str "f09d9f8e")))) 43))))
+         ;; Class 3 whitespace: Zl g=27 (U+2028 = e2 80 a8), Zs g=29 (U+00A0 = c2 a0), NEL cp=133 (U+0085 = c2 85):
+         ;; In " <ws>a", GPT-2 backs off 1 ws cp -> " " is its own piece (id 3), NOT merged with <ws> (40/41)!
+         ;; Whereas in " <ws>" at EOF, " <ws>" stays together -> merges to 40/41!
+         ;; And starting directly with non-ASCII ws "<ws><ws>a" vs "<ws><ws>" tests next-piece-non-ascii c==3!
+         (b47 (fx+ b46 (check-bool "uni-Zl-27" (and (fx= (car (tk/tokenizer-encode t-uni (cat " " (hex-str "e280a8") "a"))) 3) (fx= (car (tk/tokenizer-encode t-uni (cat " " (hex-str "e280a8")))) 41)))))
+         (b48 (fx+ b47 (check-bool "uni-Zs-29" (and (fx= (car (tk/tokenizer-encode t-uni (cat " " (hex-str "c2a0") "a"))) 3) (fx= (car (tk/tokenizer-encode t-uni (cat " " (hex-str "c2a0")))) 40)))))
+         (b49 (fx+ b48 (check-bool "uni-NEL-133" (and (fx= (car (tk/tokenizer-encode t-uni (cat " " (hex-str "c285") "a"))) 3) (fx= (car (tk/tokenizer-encode t-uni (cat " " (hex-str "c285")))) 40)))))
+         ;; Non-ASCII ws at start of string: "<NBSP> " merges into ws run, "<NBSP> a" splits "<NBSP>" and " a"
+         (b50 (fx+ b49 (check-eq-str "uni-nbsp-start" (tk/tokenizer-decode tg (tk/tokenizer-encode tg (cat (hex-str "c2a0") " a"))) (cat (hex-str "c2a0") " a"))))
+         ;; Invalid / truncated / out-of-range UTF-8 (must NOT crash gc-of or swallow ASCII 'a'!)
+         (bad1 (cat (hex-str "80") "a"))
+         (bad2 (cat (hex-str "c0af") "a"))
+         (bad3 (hex-str "c2"))
+         (bad4 (cat (hex-str "c2") "a"))
+         (bad5 (hex-str "e280"))
+         (bad6 (hex-str "eda080"))
+         (bad7 (hex-str "f09f98"))
+         (bad8 (hex-str "f5808080"))
+         (bad9 (cat (hex-str "ffffffff") "a"))
+         (b51 (fx+ b50 (check-bool "bad-utf8-rt"
+                                   (and (equal (tk/tokenizer-decode tg (tk/tokenizer-encode tg bad1)) bad1)
+                                        (equal (tk/tokenizer-decode tg (tk/tokenizer-encode tg bad2)) bad2)
+                                        (equal (tk/tokenizer-decode tg (tk/tokenizer-encode tg bad3)) bad3)
+                                        (equal (tk/tokenizer-decode tg (tk/tokenizer-encode tg bad4)) bad4)
+                                        (equal (tk/tokenizer-decode tg (tk/tokenizer-encode tg bad5)) bad5)
+                                        (equal (tk/tokenizer-decode tg (tk/tokenizer-encode tg bad6)) bad6)
+                                        (equal (tk/tokenizer-decode tg (tk/tokenizer-encode tg bad7)) bad7)
+                                        (equal (tk/tokenizer-decode tg (tk/tokenizer-encode tg bad8)) bad8)
+                                        (equal (tk/tokenizer-decode tg (tk/tokenizer-encode tg bad9)) bad9)
+                                        ;; Also verify invalid UTF-8 on NFC tokenizer (qwen) preserves raw bytes cleanly!
+                                        (equal (tk/tokenizer-decode tq (tk/tokenizer-encode tq bad8)) bad8)))))
+         ;; Verify \x80 does NOT swallow 'a': in t-bnd-like check on gpt2, encode("\x80hello") MUST still merge "hello" (id 387)!
+         (ids-sw (tk/tokenizer-encode tg (cat (hex-str "80") "hello")))
+         (b52 (fx+ b51 (check-bool "bad-utf8-no-swallow" (and (fx= (len ids-sw) 2) (fx= (car (cdr ids-sw)) 387)))))
+         ;; Digits(individual_digits=true) direct & in Sequence (ASCII + multi-byte Unicode digits, text before/between/after, digits-only, no-digits)
+         (t-dig1 (tk/tokenizer-from-json "{\"model\":{\"vocab\":{\"0\":0,\"1\":1,\"2\":2,\"a\":3,\"Ġ\":4,\"12\":5,\"ĠĠ\":6,\"Ġa\":7,\"à\":8,\"¥\":9,\"¦\":10,\"à¥\":11},\"merges\":[\"1 2\",\"Ġ Ġ\",\"Ġ a\",\"à ¥\"]},\"pre_tokenizer\":{\"type\":\"Digits\",\"individual_digits\":true},\"decoder\":{\"type\":\"ByteLevel\"}}"))
+         (b53 (fx+ b52 (check-ids "dig-direct" (tk/tokenizer-encode t-dig1 "  12 a") "6 1 2 7")))
+         (b54 (fx+ b53 (check-ids "dig-only" (tk/tokenizer-encode t-dig1 "12") "1 2")))
+         (b55 (fx+ b54 (check-ids "dig-none" (tk/tokenizer-encode t-dig1 " a") "7")))
+         (b56 (fx+ b55 (check-ids "dig-uni" (tk/tokenizer-encode t-dig1 (cat (hex-str "e0a5a6") "1")) "11 10 1")))
+         (t-dig2 (tk/tokenizer-from-json "{\"model\":{\"vocab\":{\"1\":0,\"2\":1,\"a\":2,\"12\":3},\"merges\":[\"1 2\"]},\"pre_tokenizer\":{\"type\":\"Sequence\",\"pretokenizers\":[{\"type\":\"Digits\"},{\"type\":\"Digits\",\"individual_digits\":false},{\"type\":\"Digits\",\"individual_digits\":true},{\"type\":\"ByteLevel\"}]}}"))
+         (b57 (fx+ b56 (check-ids "dig-seq" (tk/tokenizer-encode t-dig2 "a12a") "2 0 1 2")))
+         ;; NFC tokenizer WITH and WITHOUT special tokens: decomposed "e\u0301" -> composed "é", special token untouched!
+         (t-nfc (tk/tokenizer-from-json "{\"normalizer\":{\"type\":\"NFC\"},\"pre_tokenizer\":{\"type\":\"ByteLevel\"},\"decoder\":{\"type\":\"ByteLevel\"},\"added_tokens\":[{\"id\":0,\"content\":\"<sp>\"}],\"model\":{\"vocab\":{\"<sp>\":0,\"e\":1,\"Ì\":2,\"\\u0081\":3,\"Ã\":4,\"©\":5,\"Ã©\":6},\"merges\":[\"Ã ©\"]}}"))
+         (b58 (fx+ b57 (check-ids "nfc-with-sp" (tk/tokenizer-encode t-nfc (cat "<sp>" "e" (hex-str "cc81") "<sp>")) "0 6 0")))
+         (t-nfc-nosp (tk/tokenizer-from-json "{\"normalizer\":{\"type\":\"NFC\"},\"pre_tokenizer\":{\"type\":\"ByteLevel\"},\"decoder\":{\"type\":\"ByteLevel\"},\"model\":{\"vocab\":{\"e\":0,\"Ã\":1,\"©\":2,\"Ã©\":3},\"merges\":[\"Ã ©\"]}}"))
+         (b59 (fx+ b58 (check-ids "nfc-no-sp" (tk/tokenizer-encode t-nfc-nosp (cat "e" (hex-str "cc81"))) "3")))
+         ;; Split regex edge cases on qwen (digits=1) & llama3 (digits=3):
+         ;; case-insensitive contractions, newlines, spaces+newlines at EOF, tab+letter, tab+digit, tab+punct, cr+letter, lf+letter, punct+newlines
+         (t-sp (tk/tokenizer-from-json
+                 "{\"model\":{\"vocab\":{\"a\":0,\"b\":1,\"1\":2,\"2\":3,\"3\":4,\"!\":5,\"'\":6,\"S\":7,\"T\":8,\"M\":9,\"D\":10,\"R\":11,\"E\":12,\"V\":13,\"L\":14,\"Ġ\":15,\"ĉ\":16,\"Ċ\":17,\"č\":18,\"'S\":19,\"'T\":20,\"'M\":21,\"'D\":22,\"'R\":23,\"'RE\":24,\"'V\":25,\"'VE\":26,\"'L\":27,\"'LL\":28,\"'a\":29,\"ĉa\":30,\"Ċa\":31,\"ča\":32,\"Ġ!\":33,\"!Ċ\":34,\"Ġ!Ċ\":35,\"ĠĊ\":36,\"ĊĠ\":37,\"ĠĠ\":38,\"12\":39,\"123\":40,\"čĊ\":41,\"!č\":42,\"!čĊ\":43,\"ĉ!\":44,\"'Sa\":45},\"merges\":[\"' S\",\"' T\",\"' M\",\"' D\",\"' R\",\"'R E\",\"' V\",\"'V E\",\"' L\",\"'L L\",\"' a\",\"ĉ a\",\"Ċ a\",\"č a\",\"Ġ !\",\"! Ċ\",\"Ġ! Ċ\",\"Ġ Ċ\",\"Ċ Ġ\",\"Ġ Ġ\",\"1 2\",\"12 3\",\"! č\",\"!č Ċ\",\"č Ċ\",\"ĉ !\",\"'S a\"]},\"pre_tokenizer\":{\"type\":\"Sequence\",\"pretokenizers\":[{\"type\":\"Split\",\"pattern\":{\"Regex\":\"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\\\r\\\\n\\\\p{L}\\\\p{N}]?\\\\p{L}+|\\\\p{N}{1,3}| ?[^\\\\s\\\\p{L}\\\\p{N}]+[\\\\r\\\\n]*|\\\\s*[\\\\r\\\\n]+|\\\\s+(?!\\\\S)|\\\\s+\"}},{\"type\":\"ByteLevel\"}]},\"decoder\":{\"type\":\"ByteLevel\"}}"))
+         (b60 (fx+ b59 (check-ids "sp-ci-S" (tk/tokenizer-encode t-sp "'Sa") "19 0")))
+         (b61 (fx+ b60 (check-ids "sp-ci-T" (tk/tokenizer-encode t-sp "'T") "20")))
+         (b62 (fx+ b61 (check-ids "sp-ci-M" (tk/tokenizer-encode t-sp "'M") "21")))
+         (b63 (fx+ b62 (check-ids "sp-ci-D" (tk/tokenizer-encode t-sp "'D") "22")))
+         (b64 (fx+ b63 (check-ids "sp-ci-RE" (tk/tokenizer-encode t-sp "'RE") "24")))
+         (b65 (fx+ b64 (check-ids "sp-ci-VE" (tk/tokenizer-encode t-sp "'VE") "26")))
+         (b66 (fx+ b65 (check-ids "sp-ci-LL" (tk/tokenizer-encode t-sp "'LL") "28")))
+         (b67 (fx+ b66 (check-ids "sp-apos-a" (tk/tokenizer-encode t-sp "'a") "29")))
+         (b68 (fx+ b67 (check-ids "sp-tab-a" (tk/tokenizer-encode t-sp "\ta") "30")))
+         (b69 (fx+ b68 (check-ids "sp-lf-a" (tk/tokenizer-encode t-sp "\na") "17 0")))
+         (b70 (fx+ b69 (check-ids "sp-cr-a" (tk/tokenizer-encode t-sp "\ra") "18 0")))
+         (b71 (fx+ b70 (check-ids "sp-bang-crlf" (tk/tokenizer-encode t-sp "!\r\n") "43")))
+         (b72 (fx+ b71 (check-ids "sp-sp-bang-lf" (tk/tokenizer-encode t-sp " !\n") "35")))
+         (b73 (fx+ b72 (check-ids "sp-tab-bang" (tk/tokenizer-encode t-sp "\t!") "16 5")))
+         (b74 (fx+ b73 (check-ids "sp-tab-1" (tk/tokenizer-encode t-sp "\t1") "16 2")))
+         (b75 (fx+ b74 (check-ids "sp-nl-trail-sp" (tk/tokenizer-encode t-sp " \n  ") "36 38")))
+         (b75b (fx+ b75 (check-ids "sp-lead-nl-2sp" (tk/tokenizer-encode t-sp "\n  ") "17 38")))
+         (b76 (fx+ b75b (check-ids "sp-nl-before-1" (tk/tokenizer-encode t-sp " \n 1") "36 15 2")))
+         (b77 (fx+ b76 (check-ids "sp-3sp-1" (tk/tokenizer-encode t-sp "   1") "38 15 2")))
+         (b78 (fx+ b77 (check-ids "sp-2sp-eof" (tk/tokenizer-encode t-sp "  ") "38")))
+         (b79 (fx+ b78 (check-ids "sp-digits-3" (tk/tokenizer-encode t-sp "12312") "40 39")))
+         ;; Also test Llama-3/Qwen special-token scan with false-positive '<', adjacent specials, trailing text, leading text
+         (b80 (fx+ b79 (check-eq-str "scan-mixed" (tk/tokenizer-decode tl (tk/tokenizer-encode tl "<|im_start|><foo><|im_end|>bar")) "<|im_start|><foo><|im_end|>bar"))))
+    b80))
+
+;; ---- 6. Chat Template Tests ----
+(def- test-chat-templates () -> i64 (!io !try)
+  (let* ((c0 (tk/apply-chat-template "chatml" nil))
+         (b0 (check-eq-str "chatml-0" c0 "<|im_start|>assistant\n"))
+         (c1 (tk/format-chat-single "chatml" "" "hi"))
+         (b1 (fx+ b0 (check-eq-str "chatml-nosys" c1 "<|im_start|>user\nhi<|im_end|>\n<|im_start|>assistant\n")))
+         (c2 (tk/format-chat-single "chatml" "sys" "hi"))
+         (b2 (fx+ b1 (check-eq-str "chatml-sys" c2 "<|im_start|>system\nsys<|im_end|>\n<|im_start|>user\nhi<|im_end|>\n<|im_start|>assistant\n")))
+         (l0 (tk/apply-chat-template "llama3" nil))
+         (b3 (fx+ b2 (check-eq-str "llama3-0" l0 "<|begin_of_text|><|start_header_id|>assistant<|end_header_id|>\n\n")))
+         (l1 (tk/format-chat-single "llama3" "" "hi"))
+         (b4 (fx+ b3 (check-eq-str "llama3-nosys" l1 "<|begin_of_text|><|start_header_id|>user<|end_header_id|>\n\nhi<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n")))
+         (l2 (tk/format-chat-single "llama3" "sys" "hi"))
+         (b5 (fx+ b4 (check-eq-str "llama3-sys" l2 "<|begin_of_text|><|start_header_id|>system<|end_header_id|>\n\nsys<|eot_id|><|start_header_id|>user<|end_header_id|>\n\nhi<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n")))
+         (b6 (fx+ b5 (check-err-has "chat-bad" "unsupported chat template" (lambda () -> i64 (len (tk/apply-chat-template "bogus" nil)))))))
+    b6))
+
+;; ---- 7. Fast Token Count, Byte Offsets & Early-Stopping Truncation Tests ----
+(def- check-off ((o tk/TokenOffset) (id i64) (st i64) (en i64)) -> bool
+  (and (fx= (tk/tokenoffset-id o) id)
+       (fx= (tk/tokenoffset-start o) st)
+       (fx= (tk/tokenoffset-end o) en)))
+
+(def- offsets-ids-loop ((os (vec tk/TokenOffset)) (i i64) (n i64) (acc (list i64))) -> (list i64)
+  (if (fx>= i n) (reverse acc) (offsets-ids-loop os (fx+ i 1) n (cons (tk/tokenoffset-id (at os i)) acc))))
+
+(def- check-offsets-contiguous ((os (vec tk/TokenOffset)) (i i64) (n i64) (prev-end i64) (total-len i64)) -> bool
+  (if (fx>= i n)
+    (fx= prev-end total-len)
+    (let* ((o (at os i))
+           (st (tk/tokenoffset-start o))
+           (en (tk/tokenoffset-end o)))
+      (and (fx= st prev-end) (fx< st en) (check-offsets-contiguous os (fx+ i 1) n en total-len)))))
+
+(def- check-take-ids ((xs (list i64)) (k i64)) -> (list i64)
+  (if (or (fx<= k 0) (null xs)) nil (cons (car xs) (check-take-ids (cdr xs) (fx- k 1)))))
+
+(def- test-count-offsets-trunc ((tg tk/Tokenizer) (tq tk/Tokenizer) (tl tk/Tokenizer)) -> i64 !io
+  (let* (;; Synthetic ByteLevel tokenizer with 1/2/3/4+ merges (same as test-bpe-and-merges)
+         (tb (tk/tokenizer-from-json
+               "{\"model\":{\"vocab\":{\"a\":0,\"b\":1,\"c\":2,\"d\":3,\"e\":4,\"x\":5,\"y\":6,\"z\":7,\"ab\":8,\"bc\":9,\"abc\":10,\"aa\":11,\"ae\":12,\"ac\":13,\"ad\":14,\"yz\":15,\"xb\":16,\"xbc\":17,\"abx\":18,\"aaaa\":19},\"merges\":[\"a b\",\"a e\",\"b c\",\"a c\",\"a d\",\"a a\",\"ab c\",\"x bc\",\"y z\",\"aa aa\"]},\"decoder\":{\"type\":\"ByteLevel\"},\"pre_tokenizer\":{\"type\":\"ByteLevel\"}}"))
+         ;; Tokenizer with special tokens + ByteLevel
+         (ts (tk/tokenizer-from-json
+               "{\"added_tokens\":[{\"id\":8,\"content\":\"<sp>\"}],\"model\":{\"vocab\":{\"a\":0,\"b\":1,\"c\":2,\"<\":3,\"f\":4,\"o\":5,\"ab\":6,\"bc\":7,\"<sp>\":8},\"merges\":[\"a b\",\"b c\"]},\"decoder\":{\"type\":\"ByteLevel\"},\"pre_tokenizer\":{\"type\":\"ByteLevel\"}}"))
+         ;; Digits(individual_digits=true)
+         (td (tk/tokenizer-from-json
+               "{\"model\":{\"vocab\":{\"0\":0,\"1\":1,\"2\":2,\"a\":3,\"Ġ\":4,\"12\":5,\"ĠĠ\":6,\"Ġa\":7},\"merges\":[\"1 2\",\"Ġ Ġ\",\"Ġ a\"]},\"pre_tokenizer\":{\"type\":\"Digits\",\"individual_digits\":true},\"decoder\":{\"type\":\"ByteLevel\"}}"))
+         ;; NFC with & without special tokens, plus non-NFC counterpart for NFC-guard mutation tests
+         (tn (tk/tokenizer-from-json
+               "{\"normalizer\":{\"type\":\"NFC\"},\"pre_tokenizer\":{\"type\":\"ByteLevel\"},\"decoder\":{\"type\":\"ByteLevel\"},\"added_tokens\":[{\"id\":0,\"content\":\"<sp>\"}],\"model\":{\"vocab\":{\"<sp>\":0,\"e\":1,\"Ì\":2,\"\\u0081\":3,\"Ã\":4,\"©\":5,\"Ã©\":6,\"a\":7,\"b\":8},\"merges\":[\"Ã ©\"]}}"))
+         (tn-off (tk/tokenizer-from-json
+                   "{\"pre_tokenizer\":{\"type\":\"ByteLevel\"},\"decoder\":{\"type\":\"ByteLevel\"},\"model\":{\"vocab\":{\"e\":1,\"Ì\":2,\"\\u0081\":3,\"Ã\":4,\"©\":5,\"Ã©\":6},\"merges\":[\"Ã ©\"]}}"))
+         ;; Asymmetric 3-byte tie ("a a" + "aa a" -> 1 token, whereas right-first "a aa" does NOT merge -> 2 tokens)
+         (t-aaa (tk/tokenizer-from-json
+                  "{\"model\":{\"vocab\":{\"a\":0,\"aa\":1,\"aaa\":2},\"merges\":[\"a a\",\"aa a\"]},\"decoder\":{\"type\":\"ByteLevel\"},\"pre_tokenizer\":{\"type\":\"ByteLevel\"}}"))
+         ;; Stale-tail boundary witness for apply-merge-offsets ("xybbb" -> [xy, bb, b], NOT [xy, bb, bb])
+         (t-bnd5 (tk/tokenizer-from-json
+                   "{\"model\":{\"vocab\":{\"x\":0,\"y\":1,\"b\":2,\"xy\":3,\"bb\":4},\"merges\":[\"x y\",\"b b\"]},\"decoder\":{\"type\":\"ByteLevel\"},\"pre_tokenizer\":{\"type\":\"ByteLevel\"}}"))
+         ;; Char-level BPE with special tokens
+         (tc (tk/tokenizer-from-json
+               "{\"added_tokens\":[{\"id\":10,\"content\":\"<sp>\"}],\"model\":{\"vocab\":{\"h\":0,\"é\":1,\"l\":2,\"o\":3,\"hé\":4,\"ll\":5,\"héll\":6,\"héllo\":7,\"a\":8,\"aa\":9,\"<sp>\":10},\"merges\":[\"h é\",\"l l\",\"hé ll\",\"héll o\",\"a a\"]}}"))
+         ;; Split regex tokenizer (Llama-3 style 3-digit)
+         (tsp (tk/tokenizer-from-json
+                "{\"model\":{\"vocab\":{\"a\":0,\"b\":1,\"1\":2,\"2\":3,\"3\":4,\"Ġ\":5,\"12\":6,\"123\":7,\"ab\":8,\"Ġa\":9},\"merges\":[\"1 2\",\"12 3\",\"a b\",\"Ġ a\"]},\"pre_tokenizer\":{\"type\":\"Sequence\",\"pretokenizers\":[{\"type\":\"Split\",\"pattern\":{\"Regex\":\"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\\\r\\\\n\\\\p{L}\\\\p{N}]?\\\\p{L}+|\\\\p{N}{1,3}| ?[^\\\\s\\\\p{L}\\\\p{N}]+[\\\\r\\\\n]*|\\\\s*[\\\\r\\\\n]+|\\\\s+(?!\\\\S)|\\\\s+\"}},{\"type\":\"ByteLevel\"}]},\"decoder\":{\"type\":\"ByteLevel\"}}"))
+         ;; 1. Fast token count across all piece lengths (0,1,2,3,4+, ties, right-wins, left-wins, special, digits, nfc, split, char)
+         (b0 (check-bool "cnt-all-modes"
+               (and (fx= (tk/tokenizer-count-tokens tb "") 0)
+                    (fx= (tk/tokenizer-count-tokens tb "a") 1)
+                    (fx= (tk/tokenizer-count-tokens tb "ab") 1)
+                    (fx= (tk/tokenizer-count-tokens tb "az") 2)
+                    (fx= (tk/tokenizer-count-tokens tb "zyx") 3)
+                    (fx= (tk/tokenizer-count-tokens tb "abz") 2)
+                    (fx= (tk/tokenizer-count-tokens tb "abc") 1)
+                    (fx= (tk/tokenizer-count-tokens tb "zbc") 2)
+                    (fx= (tk/tokenizer-count-tokens tb "xbc") 1)
+                    (fx= (tk/tokenizer-count-tokens tb "aaa") 2)
+                    (fx= (tk/tokenizer-count-tokens t-aaa "aaa") 1)
+                    (fx= (tk/tokenizer-count-tokens tn-off (cat "e" (hex-str "cc81"))) 3)
+                    (fx= (tk/tokenizer-count-tokens tb "aaaaa") 2)
+                    (fx= (tk/tokenizer-count-tokens tb "xababyz") 4)
+                    (fx= (tk/tokenizer-count-tokens ts "<foo><sp>abc<sp>") (len (tk/tokenizer-encode ts "<foo><sp>abc<sp>")))
+                    (fx= (tk/tokenizer-count-tokens td "  12 a") 4)
+                    (fx= (tk/tokenizer-count-tokens td " a") 1)
+                    (fx= (tk/tokenizer-count-tokens tn (cat "<sp>e" (hex-str "cc81") "<sp>ab")) 5)
+                    (fx= (tk/tokenizer-count-tokens tc "héllo") 1)
+                    (fx= (tk/tokenizer-count-tokens tc "<sp>h<sp>") 3)
+                    (fx= (tk/tokenizer-count-tokens tc "<sp><sp>") 2)
+                    (fx= (tk/tokenizer-count-tokens tsp "12312 ab") 4)
+                    (fx= (tk/tokenizer-count-tokens tg "The quick brown fox jumps over the lazy dog 12345!")
+                         (len (tk/tokenizer-encode tg "The quick brown fox jumps over the lazy dog 12345!")))
+                    (fx= (tk/tokenizer-count-tokens tq "<|im_start|>user\nCafé 2026<|im_end|>")
+                         (len (tk/tokenizer-encode tq "<|im_start|>user\nCafé 2026<|im_end|>")))
+                    (fx= (tk/tokenizer-count-tokens tl "<|im_start|><foo><|im_end|>12345")
+                         (len (tk/tokenizer-encode tl "<|im_start|><foo><|im_end|>12345"))))))
+         ;; 2. Exact byte-offset mapping across all piece lengths & modes
+         (o-emp (tk/tokenizer-encode-offsets tb ""))
+         (o-1 (tk/tokenizer-encode-offsets tb "a"))
+         (o-2m (tk/tokenizer-encode-offsets tb "ab"))
+         (o-2u (tk/tokenizer-encode-offsets tb "az"))
+         (o-3n (tk/tokenizer-encode-offsets tb "zyx"))
+         (o-3l1 (tk/tokenizer-encode-offsets tb "abz"))
+         (o-3l2 (tk/tokenizer-encode-offsets tb "abc"))
+         (o-3r1 (tk/tokenizer-encode-offsets tb "zbc"))
+         (o-3r2 (tk/tokenizer-encode-offsets tb "xbc"))
+         (o-3t (tk/tokenizer-encode-offsets tb "aaa"))
+         (o-5a (tk/tokenizer-encode-offsets tb "aaaaa"))
+         (o-mid (tk/tokenizer-encode-offsets tb "xababyz"))
+         (o-sp (tk/tokenizer-encode-offsets ts "<foo><sp>ab<sp>"))
+         (o-dig (tk/tokenizer-encode-offsets td "  12 a"))
+         (o-spl (tk/tokenizer-encode-offsets tsp "12312 a"))
+         (o-nfc-eq (tk/tokenizer-encode-offsets tn "ab"))
+         (o-nfc-ch (tk/tokenizer-encode-offsets tn (cat "<sp>e" (hex-str "cc81") "<sp>")))
+         (o-non-nfc (tk/tokenizer-encode-with-offsets tn-off (cat "e" (hex-str "cc81"))))
+         (o-bl-utf8 (tk/tokenizer-encode-with-offsets tn-off "é"))
+         (o-bnd5 (tk/tokenizer-encode-with-offsets t-bnd5 "xybbb"))
+         (o-chr (tk/tokenizer-encode-offsets tc "<sp>héllo<sp>z"))
+         (o-chr-e (tk/tokenizer-encode-offsets tc "<sp><sp>"))
+         (o-tg (tk/tokenizer-encode-offsets tg "Hello, world! 2026"))
+         (b1 (fx+ b0 (check-bool "offsets-all-modes"
+                       (and (check-off (tk/make-tokenoffset 7 2 9) 7 2 9)
+                            (fx= (len o-emp) 0)
+                            (fx= (len o-1) 1) (check-off (at o-1 0) 0 0 1)
+                            (fx= (len o-2m) 1) (check-off (at o-2m 0) 8 0 2)
+                            (fx= (len o-2u) 2) (check-off (at o-2u 0) 0 0 1) (check-off (at o-2u 1) 7 1 2)
+                            (fx= (len o-3n) 3) (check-off (at o-3n 0) 7 0 1) (check-off (at o-3n 1) 6 1 2) (check-off (at o-3n 2) 5 2 3)
+                            (fx= (len o-3l1) 2) (check-off (at o-3l1 0) 8 0 2) (check-off (at o-3l1 1) 7 2 3)
+                            (fx= (len o-3l2) 1) (check-off (at o-3l2 0) 10 0 3)
+                            (fx= (len o-3r1) 2) (check-off (at o-3r1 0) 7 0 1) (check-off (at o-3r1 1) 9 1 3)
+                            (fx= (len o-3r2) 1) (check-off (at o-3r2 0) 17 0 3)
+                            (fx= (len o-3t) 2) (check-off (at o-3t 0) 11 0 2) (check-off (at o-3t 1) 0 2 3)
+                            (fx= (len o-5a) 2) (check-off (at o-5a 0) 19 0 4) (check-off (at o-5a 1) 0 4 5)
+                            (fx= (len o-mid) 4)
+                            (check-off (at o-mid 0) 5 0 1)
+                            (check-off (at o-mid 1) 8 1 3)
+                            (check-off (at o-mid 2) 8 3 5)
+                            (check-off (at o-mid 3) 15 5 7)
+                            ;; Special tokens + false-positive '<foo>'
+                            (check-offsets-contiguous o-sp 0 (len o-sp) 0 15)
+                            (equal (offsets-ids-loop o-sp 0 (len o-sp) nil) (tk/tokenizer-encode ts "<foo><sp>ab<sp>"))
+                            (check-off (at o-sp 5) 8 5 9)
+                            (check-off (at o-sp 6) 6 9 11)
+                            (check-off (at o-sp 7) 8 11 15)
+                            ;; Digits(individual_digits=true)
+                            (fx= (len o-dig) 4)
+                            (check-off (at o-dig 0) 6 0 2)
+                            (check-off (at o-dig 1) 1 2 3)
+                            (check-off (at o-dig 2) 2 3 4)
+                            (check-off (at o-dig 3) 7 4 6)
+                            ;; Split regex
+                            (fx= (len o-spl) 3)
+                            (check-off (at o-spl 0) 7 0 3)
+                            (check-off (at o-spl 1) 6 3 5)
+                            (check-off (at o-spl 2) 9 5 7)
+                            ;; NFC unchanged vs changed
+                            (fx= (len o-nfc-eq) 2)
+                            (check-off (at o-nfc-eq 0) 7 0 1)
+                            (check-off (at o-nfc-eq 1) 8 1 2)
+                            (fx= (len o-nfc-ch) 3)
+                            (check-off (at o-nfc-ch 0) 0 0 4)
+                            (check-off (at o-nfc-ch 1) 6 4 7)
+                            (check-off (at o-nfc-ch 2) 0 7 11)
+                            ;; Non-NFC decomposed e+U+0301 stays 3 raw bytes; ByteLevel multi-byte "é" merges [Ã, ©] -> 6
+                            (fx= (len o-non-nfc) 3)
+                            (check-off (at o-non-nfc 0) 1 0 1)
+                            (check-off (at o-non-nfc 1) 2 1 2)
+                            (check-off (at o-non-nfc 2) 0 2 3)
+                            (fx= (len o-bl-utf8) 1)
+                            (check-off (at o-bl-utf8 0) 6 0 2)
+                            ;; apply-merge-offsets stale-tail boundary witness ("xybbb" -> [xy, bb, b])
+                            (fx= (len o-bnd5) 3)
+                            (check-off (at o-bnd5 0) 3 0 2)
+                            (check-off (at o-bnd5 1) 4 2 4)
+                            (check-off (at o-bnd5 2) 2 4 5)
+                            ;; Char-level BPE with multi-byte UTF-8, unknown char, and empty segments
+                            (fx= (len o-chr) 4)
+                            (check-off (at o-chr 0) 10 0 4)
+                            (check-off (at o-chr 1) 7 4 10)
+                            (check-off (at o-chr 2) 10 10 14)
+                            (check-off (at o-chr 3) 0 14 15)
+                            (fx= (len o-chr-e) 2)
+                            (check-off (at o-chr-e 0) 10 0 4)
+                            (check-off (at o-chr-e 1) 10 4 8)
+                            ;; Real GPT-2 parity + exact contiguous byte coverage
+                            (check-offsets-contiguous o-tg 0 (len o-tg) 0 18)
+                            (equal (offsets-ids-loop o-tg 0 (len o-tg) nil) (tk/tokenizer-encode tg "Hello, world! 2026"))))))
+         ;; 3. Early-stopping prefix truncation across all modes & boundary k values
+         (full-tg (tk/tokenizer-encode tg "Hello, world! Pure Alien BPE tokenizer test."))
+         (full-ts (tk/tokenizer-encode ts "<foo><sp>abc<sp>ab"))
+         (full-td (tk/tokenizer-encode td "  12 a 12"))
+         (full-tsp (tk/tokenizer-encode tsp "12312 ab a"))
+         (full-tn (tk/tokenizer-encode tn (cat "<sp>e" (hex-str "cc81") "<sp>ab")))
+         (full-tc (tk/tokenizer-encode tc "a h"))
+         (b2 (fx+ b1 (check-bool "trunc-all-modes"
+                       (and (null (tk/tokenizer-encode-truncated tb "" 5))
+                            (null (tk/tokenizer-encode-truncated tb "abc" 0))
+                            (null (tk/tokenizer-encode-truncated tb "abc" -3))
+                            ;; Mid-piece truncation (zyx -> [7,6,5]), exact, and > len
+                            (equal (tk/tokenizer-encode-truncated tb "zyx" 1) (list 7))
+                            (equal (tk/tokenizer-encode-truncated tb "zyx" 2) (list 7 6))
+                            (equal (tk/tokenizer-encode-truncated tb "zyx" 3) (list 7 6 5))
+                            (equal (tk/tokenizer-encode-truncated tb "zyx" 10) (list 7 6 5))
+                            ;; Special tokens: stop before, on, and after special token
+                            (equal (tk/tokenizer-encode-truncated ts "<foo><sp>abc<sp>ab" 2) (check-take-ids full-ts 2))
+                            (equal (tk/tokenizer-encode-truncated ts "<foo><sp>abc<sp>ab" 5) (check-take-ids full-ts 5))
+                            (equal (tk/tokenizer-encode-truncated ts "<foo><sp>abc<sp>ab" 6) (check-take-ids full-ts 6))
+                            (equal (tk/tokenizer-encode-truncated ts "<foo><sp>abc<sp>ab" 8) (check-take-ids full-ts 8))
+                            (equal (tk/tokenizer-encode-truncated ts "<foo><sp>abc<sp>ab" 50) full-ts)
+                            ;; Digits(individual_digits=true): stop before digit, on digit, after digit, and all
+                            (equal (tk/tokenizer-encode-truncated td "  12 a 12" 1) (check-take-ids full-td 1))
+                            (equal (tk/tokenizer-encode-truncated td "  12 a 12" 2) (check-take-ids full-td 2))
+                            (equal (tk/tokenizer-encode-truncated td "  12 a 12" 3) (check-take-ids full-td 3))
+                            (equal (tk/tokenizer-encode-truncated td "  12 a 12" 4) (check-take-ids full-td 4))
+                            (equal (tk/tokenizer-encode-truncated td "  12 a 12" 20) full-td)
+                            ;; Split regex: mid-piece, boundary, and full
+                            (equal (tk/tokenizer-encode-truncated tsp "12312 ab a" 1) (check-take-ids full-tsp 1))
+                            (equal (tk/tokenizer-encode-truncated tsp "12312 ab a" 2) (check-take-ids full-tsp 2))
+                            (equal (tk/tokenizer-encode-truncated tsp "12312 ab a" 3) (check-take-ids full-tsp 3))
+                            (equal (tk/tokenizer-encode-truncated tsp "12312 ab a" 20) full-tsp)
+                            ;; NFC + special
+                            (equal (tk/tokenizer-encode-truncated tn (cat "<sp>e" (hex-str "cc81") "<sp>ab") 1) (check-take-ids full-tn 1))
+                            (equal (tk/tokenizer-encode-truncated tn (cat "<sp>e" (hex-str "cc81") "<sp>ab") 2) (check-take-ids full-tn 2))
+                            (equal (tk/tokenizer-encode-truncated tn (cat "<sp>e" (hex-str "cc81") "<sp>ab") 4) (check-take-ids full-tn 4))
+                            ;; Char-level: added >= rem and added < rem
+                            (equal (tk/tokenizer-encode-truncated tc "a h" 1) (check-take-ids full-tc 1))
+                            (equal (tk/tokenizer-encode-truncated tc "a h" 2) (check-take-ids full-tc 2))
+                            (equal (tk/tokenizer-encode-truncated tc "a h" 10) full-tc)
+                            ;; Real GPT-2
+                            (equal (tk/tokenizer-encode-truncated tg "Hello, world! Pure Alien BPE tokenizer test." 4)
+                                   (check-take-ids full-tg 4))
+                            (equal (tk/tokenizer-encode-truncated tg "Hello, world! Pure Alien BPE tokenizer test." 99)
+                                   full-tg))))))
+    b2))
 
 (def xa-cli-main () -> i64 (!io !fs-ro !try)
-  (let ((bad (fx+ (fx+ (run "gpt2" nil) (run "qwen" t)) (fx+ (run "llama3" nil) (if (unknown-refused?) 0 1)))))
+  (let* ((tg (tk/tokenizer-from-json (read-file "vectors/gpt2.json")))
+         (tq (tk/tokenizer-from-json (read-file "vectors/qwen.json")))
+         (tl (tk/tokenizer-from-json (read-file "vectors/llama3.json")))
+         (b1 (fx+ (fx+ (run "gpt2" nil) (run "qwen" t)) (run "llama3" nil)))
+         (b2 (fx+ (fx+ (test-json-schema) (test-special-trie)) (test-added-and-accessors)))
+         (b3 (fx+ (fx+ (test-bpe-and-merges) (test-pretok-and-unicode tg tq tl))
+                  (fx+ (test-chat-templates) (test-count-offsets-trunc tg tq tl))))
+         (bad (fx+ b1 (fx+ b2 b3))))
     (if (fx= bad 0) (progn (print "[PASS] tokenizer") 0) (error "tokenizer: tests failed" bad))))

@@ -28,7 +28,7 @@
   (def- v4-loop ((s str) (i i64) (n i64) (k i64) (pad bool)) -> i64
     (let ((e (octet-end s i n pad)))
       (cond
-        ((fx< e 0) -1)
+        ((fx= e -1) -1)
         ((fx= k 4) e)
         ((not (fx= (peek s e n) 46)) -1)
         (t (v4-loop s (fx+ e 1) n (fx+ k 1) pad)))))
@@ -36,12 +36,11 @@
   ;; End of the dotted quad starting at i, or -1. Does not check what follows it.
   (def ipv4-end ((s str) (i i64)) -> i64 (v4-loop s i (len s) 1 nil))
 
-  (def ipv4-valid? ((s str)) -> bool
-    (and (fx> (len s) 0) (fx= (ipv4-end s 0) (len s))))
+  (def ipv4-valid? ((s str)) -> bool (fx= (ipv4-end s 0) (len s)))
 
-  ;; End of at most five hex digits (five means the group is too long).
-  (def- hex-end ((s str) (i i64) (n i64) (k i64)) -> i64
-    (if (or (fx>= k 5) (not (hex? (peek s i n)))) i (hex-end s (fx+ i 1) n (fx+ k 1))))
+  ;; End of a hex digit run.
+  (def- hex-end ((s str) (i i64) (n i64)) -> i64
+    (if (hex? (peek s i n)) (hex-end s (fx+ i 1) n) i))
 
   ;; Exactly 8 groups, or fewer than 8 when one "::" stands for the rest.
   (def- groups-ok? ((g i64) (dc bool)) -> bool (if dc (fx<= g 7) (fx= g 8)))
@@ -49,10 +48,10 @@
   ;; Parse groups in s[p..b); g groups were read, dc is true after "::".
   (def- v6-loop ((s str) (p i64) (b i64) (g i64) (dc bool)) -> bool
     (if (fx= p b)
-      (and dc (groups-ok? g dc))
-      (let* ((h (hex-end s p b 0)) (c (peek s h b)))
+      (and dc (fx<= g 7))
+      (let* ((h (hex-end s p b)) (c (peek s h b)))
         (cond
-          ((or (fx= h p) (fx>= g 8)) nil)
+          ((fx= h p) nil)
           ((fx= c 46) (and (fx= (v4-loop s p b 1 nil) b) (groups-ok? (fx+ g 2) dc)))
           ((fx> (fx- h p) 4) nil)
           ((fx= h b) (groups-ok? (fx+ g 1) dc))
@@ -64,7 +63,7 @@
   (def- v6-range? ((s str) (a i64) (b i64)) -> bool
     (if (and (fx= (peek s a b) 58) (fx= (peek s (fx+ a 1) b) 58))
       (v6-loop s (fx+ a 2) b 0 t)
-      (and (fx< a b) (v6-loop s a b 0 nil))))
+      (v6-loop s a b 0 nil)))
 
   (def ipv6-valid? ((s str)) -> bool (v6-range? s 0 (len s)))
 
@@ -82,7 +81,7 @@
   (def- trim-end ((s str) (a i64) (e i64)) -> i64
     (let ((c (peek s (fx- e 1) e)))
       (cond
-        ((fx<= e a) e)
+        ((fx= e a) e)
         ((fx= c 46) (trim-end s a (fx- e 1)))
         ((and (fx= c 58) (not (fx= (peek s (fx- e 2) e) 58))) (trim-end s a (fx- e 1)))
         (t e))))
@@ -93,7 +92,7 @@
 
   (def- v4-end-bounded ((s str) (i i64) (n i64)) -> i64
     (let* ((e (v4-loop s i n 1 t)) (c (peek s e n)))
-      (if (or (fx< e 0) (word? c) (and (fx= c 46) (digit? (peek s (fx+ e 1) n)))) -1 e)))
+      (if (or (fx= e -1) (word? c) (and (fx= c 46) (digit? (peek s (fx+ e 1) n)))) -1 e)))
 
   ;; End of a non-local IP address starting exactly at i on a token boundary, or -1.
   (def ip-end ((s str) (i i64)) -> i64
@@ -101,5 +100,5 @@
       (if (or (not (or (hex? b) (fx= b 58))) (word? p) (fx= p 46))
         -1
         (let* ((e6 (if (fx= p 58) -1 (v6-end s i n)))
-               (e (if (fx>= e6 0) e6 (if (digit? b) (v4-end-bounded s i n) -1))))
-          (if (or (fx< e 0) (ip-local? (sub s i e))) -1 e))))))
+               (e (if (not (fx= e6 -1)) e6 (v4-end-bounded s i n))))
+          (if (or (fx= e -1) (ip-local? (sub s i e))) -1 e))))))

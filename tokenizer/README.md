@@ -16,7 +16,16 @@ Turns text into token ids and back, giving the same ids as Hugging Face `tokeniz
 - Three splitting rules: GPT-2, Qwen 2/3 and Llama 3. A `Split` regex that is none of these is an error. It is never
   approximated, because wrong ids give bad output without any warning.
 - NFC normalization when the file asks for it.
+- Zero-output-alloc token counting (`tokenizer-count-tokens`), prefix truncation (`tokenizer-encode-truncated`), and exact `[start, end)` byte-offset span mapping (`tokenizer-encode-with-offsets` / `tokenizer-encode-offsets`).
 - ChatML formatting with `apply-chat-template` and `format-chat-single`. It does not run the file's Jinja template.
+
+## Leaf Modules
+
+- `lib/tokenizer/trie.aln` — Zero-import compressed `SpecialTrie` prefix matcher.
+- `lib/tokenizer/bpe.aln` — Zero-import CSR `MergeTable`, cached-rank BPE merge, zero-output-alloc counter, and byte-offset span merger.
+- `lib/tokenizer/chat.aln` — Zero-import ChatML template formatting.
+- `lib/tokenizer/utf8_cls.aln` — Stdlib-only (`unicode_data_prop`, `unicode_utf8`) pre-tokenizer and GPT-2/Qwen/Llama-3 splitting rules.
+- `lib/tokenizer.aln` — Thin `tokenizer.json` parser & codec facade preserving all exported APIs.
 
 It does not cover WordPiece, Unigram, or adding BOS/EOS from `post_processor`.
 

@@ -1,0 +1,610 @@
+;;; lib/tokenizer/bpe.aln -- Compact CSR MergeTable, cached-rank BPE merge, fast token counter, and byte-offset mapper.
+;;; Standalone leaf (--caps none --strict-types, zero imports).
+
+(module tokenizer.bpe
+  (export MergeTable make-MergeTable MergeTable-starts MergeTable-ends MergeTable-kv
+          TokenOffset make-tokenoffset tokenoffset-id tokenoffset-start tokenoffset-end
+          pack-merge-val merge-table-empty merge-table-from-triples merge-table-get
+          bpe-encode-piece-bytes bpe-encode-ids
+          bpe-count-piece-bytes bpe-count-ids
+          bpe-encode-piece-bytes-offsets bpe-encode-ids-offsets)
+
+  ;; Compact CSR sorted merge table indexed by first token id `ia`.
+  ;; Token `ia` owns sorted `(ib, val)` pairs at `kv[2*p .. 2*p+1]` for `p` in `[starts[ia], ends[ia])`,
+  ;; where `val = (rank << 20) | merged_id`.
+  (struct MergeTable
+    (starts i32-vec)
+    (ends i32-vec)
+    (kv i64-vec))
+
+  ;; One encoded token together with its half-open byte span `[start, end)` in the input string.
+  (struct TokenOffset
+    (id i64)
+    (start i64)
+    (end i64))
+
+  ;; ---- Compact Single-Array CSR Sorted BPE MergeTable ----
+
+  ;; Packs merge result (rank, merged_id) into a 50-bit integer value: (rank << 20) | merged_id.
+  (def pack-merge-val ((rank i64) (mid i64)) -> i64
+    (fxor (fxshl rank 20) mid))
+
+  ;; First pair index in [lo, hi) whose `ib` key at `kv[2*idx]` is >= target `ib`, or `hi`.
+  (def- lower-bound ((kv &i64-vec) (lo i64) (hi i64) (ib i64)) -> i64
+    (if (fx>= lo hi)
+      lo
+      (let* ((mid (fxshr (fx+ lo hi) 1))
+             (cur (i64-vec-ref kv (fxshl mid 1))))
+        (if (fx< cur ib)
+          (lower-bound kv (fx+ mid 1) hi ib)
+          (lower-bound kv lo mid ib)))))
+
+  ;; Early-exit binary search in sorted CSR slice kv[2*lo .. 2*hi) for second token `ib`.
+  (def- bsearch-ib ((kv i64-vec) (lo i64) (hi i64) (ib i64) (default i64)) -> i64
+    (if (fx>= lo hi)
+      default
+      (let* ((mid (fxshr (fx+ lo hi) 1))
+             (off (fxshl mid 1))
+             (cur (i64-vec-ref kv off)))
+        (cond
+          ((fx< cur ib) (bsearch-ib kv (fx+ mid 1) hi ib default))
+          ((fx> cur ib) (bsearch-ib kv lo mid ib default))
+          (t (i64-vec-ref kv (fx+ off 1)))))))
+
+  (def merge-table-get ((mt MergeTable) (ia i64) (ib i64) (default i64)) -> i64
+    (bsearch-ib (MergeTable-kv mt)
+                (i32-vec-ref (MergeTable-starts mt) ia)
+                (i32-vec-ref (MergeTable-ends mt) ia)
+                ib default))
+
+  (def merge-table-empty () -> MergeTable
+    (make-MergeTable (i32-vec-make 1 0) (i32-vec-make 1 0) (i64-vec-make 0 0)))
+
+  (def- prefix-sum-offs ((i i64) (vsize i64) (acc i64) (offs !i32-vec)) -> i32-vec
+    (if (fx>= i vsize)
+      offs
+      (let ((deg (i32-vec-ref offs i)))
+        (prefix-sum-offs (fx+ i 1) vsize (fx+ acc deg) (i32-vec-set offs i acc)))))
+
+  (def- copy-i32-loop ((src i32-vec) (dst !i32-vec) (i i64) (n i64)) -> !i32-vec
+    (if (fx>= i n)
+      dst
+      (copy-i32-loop src (i32-vec-set dst i (i32-vec-ref src i)) (fx+ i 1) n)))
+
+  (def- shift-right-kv ((kv !i64-vec) (j i64) (dst i64)) -> !i64-vec
+    (if (fx= j dst)
+      kv
+      (let* ((off (fxshl j 1))
+             (poff (fxshl (fx- j 1) 1))
+             (pib (i64-vec-ref kv poff))
+             (pval (i64-vec-ref kv (fx+ poff 1)))
+             ((kv1 !i64-vec) (i64-vec-set (i64-vec-set kv off pib) (fx+ off 1) pval)))
+        (shift-right-kv kv1 (fx- j 1) dst))))
+
+  (def- scatter-merges-loop ((tmp i64-vec) (i i64) (cnt i64) (starts i32-vec) (ends !i32-vec) (kv !i64-vec))
+    -> MergeTable
+    (if (fx>= i cnt)
+      (make-MergeTable starts ends kv)
+      (let* ((base (fx* i 3))
+             (ia (i64-vec-ref tmp base))
+             (ib (i64-vec-ref tmp (fx+ base 1)))
+             (val (i64-vec-ref tmp (fx+ base 2)))
+             (lo (i32-vec-ref starts ia))
+             (pos (i32-vec-ref ends ia))
+             (idx (lower-bound kv lo pos ib)))
+        (if (and (fx< idx pos) (fx= (i64-vec-ref kv (fxshl idx 1)) ib))
+          (scatter-merges-loop tmp (fx+ i 1) cnt starts ends kv)
+          (let* (((kv1 !i64-vec) (shift-right-kv kv pos idx))
+                 (off (fxshl idx 1))
+                 ((kv2 !i64-vec) (i64-vec-set (i64-vec-set kv1 off ib) (fx+ off 1) val))
+                 ((ends1 !i32-vec) (i32-vec-set ends ia (fx+ pos 1))))
+            (scatter-merges-loop tmp (fx+ i 1) cnt starts ends1 kv2))))))
+
+  ;; Builds CSR MergeTable from `cnt` packed `(ia, ib, val)` triples and per-`ia` degree counts `raw-offs`.
+  (def merge-table-from-triples ((tmp i64-vec) (cnt i64) (raw-offs i32-vec) (vsize i64)) -> MergeTable
+    (let* ((starts (prefix-sum-offs 0 vsize 0 (copy-i32-loop raw-offs (i32-vec-make vsize 0) 0 vsize)))
+           ((ends0 !i32-vec) (copy-i32-loop starts (i32-vec-make vsize 0) 0 vsize)))
+      (scatter-merges-loop tmp 0 cnt starts ends0 (i64-vec-make (fxshl cnt 1) 0))))
+
+  ;; ---- Cached-Rank O(L)-Lookup Priority BPE Merging ----
+
+  ;; Sentinel rank strictly larger than any valid packed `(rank << 20) | merged_id`.
+  (def- bpe-inf () -> i64 1125899906842624)
+
+  (def- init-ranks-loop ((buf !i64-vec) (k i64) (lim i64) (cap i64) (merges MergeTable) (inf i64)) -> !i64-vec
+    (if (fx= k lim)
+      buf
+      (let ((rk (merge-table-get merges (i64-vec-ref buf k) (i64-vec-ref buf (fx+ k 1)) inf)))
+        (init-ranks-loop (i64-vec-set buf (fx+ cap k) rk) (fx+ k 1) lim cap merges inf))))
+
+  (def- best-rank-scan ((buf &i64-vec) (cap i64) (k i64) (lim i64) (bi i64) (br i64)) -> i64
+    (if (fx>= k lim)
+      bi
+      (let ((r (i64-vec-ref buf (fx+ cap k))))
+        (if (fx< r br)
+          (best-rank-scan buf cap (fx+ k 1) lim k r)
+          (best-rank-scan buf cap (fx+ k 1) lim bi br)))))
+
+  (def- update-prev-rank ((buf !i64-vec) (w i64) (r i64) (cap i64) (tok i64)
+                          (recompute bool) (merges MergeTable) (inf i64)) -> !i64-vec
+    (if (fx<= w 0)
+      buf
+      (let ((rk (if recompute
+                  (merge-table-get merges (i64-vec-ref buf (fx- w 1)) tok inf)
+                  (i64-vec-ref buf (fx+ cap (fx- r 1))))))
+        (i64-vec-set buf (fx+ cap (fx- w 1)) rk))))
+
+  (def- apply-merge-cached ((buf !i64-vec) (r i64) (w i64) (plen i64) (cap i64)
+                            (a i64) (b i64) (mid i64) (prev-merged bool)
+                            (merges MergeTable) (inf i64)) -> !i64-vec
+    (if (fx>= r plen)
+      (i64-vec-set buf (fxshl cap 1) w)
+      (let ((t0 (i64-vec-ref buf r)))
+        (if (and (fx< (fx+ r 1) plen) (fx= t0 a) (fx= (i64-vec-ref buf (fx+ r 1)) b))
+          (let* (((b1 !i64-vec) (i64-vec-set buf w mid))
+                 ((b2 !i64-vec) (update-prev-rank b1 w r cap mid t merges inf)))
+            (apply-merge-cached b2 (fx+ r 2) (fx+ w 1) plen cap a b mid t merges inf))
+          (let* (((b1 !i64-vec) (i64-vec-set buf w t0))
+                 ((b2 !i64-vec) (update-prev-rank b1 w r cap t0 prev-merged merges inf)))
+            (apply-merge-cached b2 (fx+ r 1) (fx+ w 1) plen cap a b mid nil merges inf))))))
+
+  (def- bpe-merge-loop ((buf !i64-vec) (plen i64) (cap i64) (merges MergeTable) (inf i64)) -> !i64-vec
+    (let ((bi (best-rank-scan buf cap 0 (fx- plen 1) -1 inf)))
+      (if (fx< bi 0)
+        (i64-vec-set buf (fxshl cap 1) plen)
+        (let* ((a (i64-vec-ref buf bi))
+               (b (i64-vec-ref buf (fx+ bi 1)))
+               (mid (fxand (i64-vec-ref buf (fx+ cap bi)) 1048575))
+               ((b1 !i64-vec) (apply-merge-cached buf bi bi plen cap a b mid nil merges inf))
+               (n1 (i64-vec-ref b1 (fxshl cap 1))))
+          (bpe-merge-loop b1 n1 cap merges inf)))))
+
+  (def- bpe-merge-vec ((buf !i64-vec) (plen i64) (cap i64) (merges MergeTable)) -> !i64-vec
+    (let* ((inf (bpe-inf))
+           ((b0 !i64-vec) (init-ranks-loop buf 0 (fx- plen 1) cap merges inf)))
+      (bpe-merge-loop b0 plen cap merges inf)))
+
+  ;; ---- O(L log L) Doubly-Linked List + Binary Min-Heap BPE Merging (for large pieces L > 64) ----
+  ;; Indexed heap for long pieces. The first four spans contain token,
+  ;; next, prev and heap slot by original left position (-1 if absent).
+  ;; The final 2*plen slots hold (packed rank, left position) pairs.
+  ;; Each live edge has at most one entry. No stale generations.
+  (def- bpe-hsz-slot ((plen i64)) -> i64 (fx* plen 6))
+
+  (def- earlier? ((u i64) (l i64) (v i64) (r i64)) -> bool
+    (or (fx< u v) (and (fx= u v) (fx< l r))))
+
+  ;; Store absolute offsets to avoid decoding a heap index on updates.
+  (def- place-edge ((a !i64-vec) (pos i64) (slot i64) (key i64) (l i64)) -> !i64-vec
+    (i64-vec-set (i64-vec-set (i64-vec-set a slot key) (fx+ slot 1) l) (fx+ pos l) slot))
+
+  (def- edge-up ((a !i64-vec) (pos i64) (base i64) (i i64) (key i64) (l i64)) -> !i64-vec
+    (if (fx= i base)
+      (place-edge a pos i key l)
+      (let* ((par (fx+ base (fxand -2 (fxshr (fx- (fx- i base) 2) 1))))
+             (pk (i64-vec-ref a par))
+             (pl (i64-vec-ref a (fx+ par 1))))
+        (if (earlier? key l pk pl)
+          (edge-up (place-edge a pos i pk pl) pos base par key l)
+          (place-edge a pos i key l)))))
+
+  (def- edge-down ((a !i64-vec) (pos i64) (base i64) (end i64) (i i64)
+                   (key i64) (l i64)) -> !i64-vec
+    (let ((child (fx+ (fx- (fxshl i 1) base) 2)))
+      (if (fx>= child end)
+        (place-edge a pos i key l)
+        (let* ((right (fx+ child 2))
+               (ck (i64-vec-ref a child))
+               (cl (i64-vec-ref a (fx+ child 1)))
+               (use-right (and (fx< right end)
+                            (earlier? (i64-vec-ref a right) (i64-vec-ref a (fx+ right 1)) ck cl)))
+               (j (if use-right right child))
+               (k (if use-right (i64-vec-ref a j) ck))
+               (left (if use-right (i64-vec-ref a (fx+ j 1)) cl)))
+          (if (earlier? k left key l)
+            (edge-down (place-edge a pos i k left) pos base end j key l)
+            (place-edge a pos i key l))))))
+
+  ;; Replace an existing edge, insert a new one, or remove it. The last
+  ;; entry fills a deletion hole and can move in either direction.
+  (def- set-edge ((a !i64-vec) (n i64) (l i64) (key i64) (inf i64)) -> !i64-vec
+    (let* ((pos (fx* n 3))
+           (base (fxshl n 2))
+           (size (bpe-hsz-slot n))
+           (end (i64-vec-ref a size))
+           (i (i64-vec-ref a (fx+ pos l))))
+      (cond
+        ((fx< i 0)
+         (if (fx>= key inf) a
+           (edge-up (i64-vec-set a size (fx+ end 2)) pos base end key l)))
+        ((fx>= key inf)
+         (let* ((last (fx- end 2))
+                ((a1 !i64-vec) (i64-vec-set (i64-vec-set a size last) (fx+ pos l) -1)))
+           (if (fx= i last) a1
+             (let ((k (i64-vec-ref a1 last)) (left (i64-vec-ref a1 (fx+ last 1))))
+               (if (earlier? k left (i64-vec-ref a1 i) l)
+                 (edge-up a1 pos base i k left)
+                 (edge-down a1 pos base last i k left))))))
+        ((fx< key (i64-vec-ref a i)) (edge-up a pos base i key l))
+        (t (edge-down a pos base end i key l)))))
+
+  ;; Bottom-up heap construction is linear in the number of candidates.
+  (def- heapify-edges ((a !i64-vec) (pos i64) (base i64) (end i64) (i i64)) -> !i64-vec
+    (if (fx< i base) a
+      (let ((key (i64-vec-ref a i)) (l (i64-vec-ref a (fx+ i 1))))
+        (heapify-edges (edge-down a pos base end i key l) pos base end (fx- i 2)))))
+
+  (def- init-edges ((a !i64-vec) (i i64) (n i64) (end i64) (merges MergeTable) (inf i64)) -> !i64-vec
+    (let* ((r (if (fx< (fx+ i 1) n) (fx+ i 1) -1))
+           (pos (fx* n 3))
+           (key (if (fx< r 0) inf (merge-table-get merges (i64-vec-ref a i) (i64-vec-ref a r) inf)))
+           ((a1 !i64-vec) (i64-vec-set (i64-vec-set a (fx+ n i) r) (fx+ (fx* n 2) i) (fx- i 1)))
+           ((a2 !i64-vec) (if (fx< key inf) (place-edge a1 pos end key i)
+                            (i64-vec-set a1 (fx+ pos i) -1))))
+      (if (fx< r 0)
+        (let* ((base (fxshl n 2))
+               (last-parent (fx+ base (fx- (fxshl (fxshr (fx- end base) 2) 1) 2))))
+          (heapify-edges (i64-vec-set a2 (bpe-hsz-slot n) end) pos base end last-parent))
+        (init-edges a2 r n (if (fx< key inf) (fx+ end 2) end) merges inf))))
+
+  (def- bpe-heap-merge-loop! ((a !i64-vec) (n i64) (merges MergeTable) (inf i64)) -> !i64-vec
+    (let ((base (fxshl n 2)))
+      (if (fx= (i64-vec-ref a (bpe-hsz-slot n)) base) a
+        (let* ((l (i64-vec-ref a (fx+ base 1)))
+               (mid (fxand (i64-vec-ref a base) 1048575))
+               (r (i64-vec-ref a (fx+ n l)))
+               (prev (fxshl n 1))
+               (lp (i64-vec-ref a (fx+ prev l)))
+               (rn (i64-vec-ref a (fx+ n r)))
+               (rk (if (fx< rn 0) inf (merge-table-get merges mid (i64-vec-ref a rn) inf)))
+               ((a1 !i64-vec) (set-edge a n r inf inf))
+               ((a2 !i64-vec) (set-edge a1 n l rk inf))
+               ((a3 !i64-vec) (i64-vec-set (i64-vec-set a2 l mid) (fx+ n l) rn))
+               ((a4 !i64-vec) (if (fx>= rn 0) (i64-vec-set a3 (fx+ prev rn) l) a3))
+               ((a5 !i64-vec) (if (fx< lp 0) a4
+                                (let ((pk (merge-table-get merges (i64-vec-ref a4 lp) mid inf)))
+                                  (set-edge a4 n lp pk inf)))))
+          (bpe-heap-merge-loop! a5 n merges inf)))))
+
+  (def- bpe-compact-dll! ((a !i64-vec) (k i64) (w i64) (plen i64)) -> !i64-vec
+    (if (fx< k 0)
+      (i64-vec-set a (fxshl plen 1) w)
+      (let ((t0 (i64-vec-ref a k))
+            (nk (i64-vec-ref a (fx+ plen k))))
+        (bpe-compact-dll! (i64-vec-set a w t0) nk (fx+ w 1) plen))))
+
+  (def- bpe-merge-heap ((arena !i64-vec) (plen i64) (merges MergeTable)) -> !i64-vec
+    (let* ((inf (bpe-inf))
+           ((a1 !i64-vec) (init-edges arena 0 plen (fxshl plen 2) merges inf))
+           ((a2 !i64-vec) (bpe-heap-merge-loop! a1 plen merges inf)))
+      (bpe-compact-dll! a2 0 0 plen)))
+
+  ;; A periodic piece can collapse an entire merge round at once. Check
+  ;; the competing (b,a) edge and both new boundaries before doing so,
+  ;; even for vocabularies whose rules are not in topological order.
+  (def- period-two? ((a &i64-vec) (i i64) (n i64) (x i64) (y i64)) -> bool
+    (cond
+      ((fx>= i n) t)
+      ((not (fx= (i64-vec-ref a i) x)) nil)
+      ((fx= (fx+ i 1) n) t)
+      ((not (fx= (i64-vec-ref a (fx+ i 1)) y)) nil)
+      (t (period-two? a (fx+ i 2) n x y))))
+
+  (def- repeat-id ((a !i64-vec) (i i64) (n i64) (id i64)) -> !i64-vec
+    (if (fx>= i n) a
+      (repeat-id (i64-vec-set a i id) (fx+ i 1) n id)))
+
+  (def- bpe-long ((a !i64-vec) (n i64) (cap i64) (merges MergeTable)) -> !i64-vec
+    (if (fx<= n 1) (i64-vec-set a (fxshl cap 1) n)
+      (let* ((x (i64-vec-ref a 0))
+             (y (i64-vec-ref a 1))
+             (inf (bpe-inf))
+             (periodic (period-two? a 2 n x y))
+             (key (if periodic (merge-table-get merges x y inf) inf))
+             (mid (fxand key 1048575)))
+        (cond
+          ((and periodic (fx= key inf) (fx= (merge-table-get merges y x inf) inf))
+           (i64-vec-set a (fxshl cap 1) n))
+          ((and (fx< key inf)
+                (not (fx< (merge-table-get merges y x inf) key))
+                (fx> (merge-table-get merges mid x inf) key)
+                (fx> (merge-table-get merges mid mid inf) key))
+           (let* ((pairs (fxshr n 1))
+                  (odd (fxand n 1))
+                  ((b !i64-vec) (repeat-id a 0 pairs mid))
+                  ((c !i64-vec) (if (fx= odd 0) b (i64-vec-set b pairs x))))
+             (bpe-long c (fx+ pairs odd) cap merges)))
+          (t
+           (let* (((out !i64-vec) (bpe-merge-heap a n merges))
+                  (size (i64-vec-ref out (fxshl n 1))))
+             (i64-vec-set out (fxshl cap 1) size)))))))
+
+  (def- fill-piece-bytes ((s str) (start i64) (k i64) (plen i64) (b2i i64-vec) (buf !i64-vec)) -> !i64-vec
+    (if (fx>= k plen)
+      buf
+      (fill-piece-bytes s start (fx+ k 1) plen b2i
+                        (i64-vec-set buf k (i64-vec-ref b2i (byte s (fx+ start k)))))))
+
+  (def- push-buf-onto ((buf &i64-vec) (k i64) (plen i64) (acc (list i64))) -> (list i64)
+    (if (fx>= k plen) acc (push-buf-onto buf (fx+ k 1) plen (cons (i64-vec-ref buf k) acc))))
+
+  (def- fill-bytes-ranks ((s str) (start i64) (k i64) (plen i64) (prev i64)
+                          (b2i i64-vec) (merges MergeTable) (inf i64) (buf !i64-vec)) -> !i64-vec
+    (if (fx>= k plen)
+      buf
+      (let* ((tk (i64-vec-ref b2i (byte s (fx+ start k))))
+             (rk (merge-table-get merges prev tk inf))
+             ((b1 !i64-vec) (i64-vec-set (i64-vec-set buf k tk) (fx+ plen (fx- k 1)) rk)))
+        (fill-bytes-ranks s start (fx+ k 1) plen tk b2i merges inf b1))))
+
+  (def- fill-list-into-vec ((xs (list i64)) (k i64) (buf !i64-vec)) -> !i64-vec
+    (if (null xs) buf (fill-list-into-vec (cdr xs) (fx+ k 1) (i64-vec-set buf k (car xs)))))
+
+  ;; Zero-alloc fast path for 2-byte pieces in byte-level BPE.
+  (def- encode-piece-2bytes ((b2i i64-vec) (merges MergeTable) (s str) (start i64) (acc (list i64))) -> (list i64)
+    (let* ((inf (bpe-inf))
+           (t0 (i64-vec-ref b2i (byte s start)))
+           (t1 (i64-vec-ref b2i (byte s (fx+ start 1))))
+           (mv (merge-table-get merges t0 t1 inf)))
+      (if (fx< mv inf)
+        (cons (fxand mv 1048575) acc)
+        (cons t1 (cons t0 acc)))))
+
+  ;; Zero-alloc fast path for 3-byte pieces in byte-level BPE.
+  (def- encode-piece-3bytes ((b2i i64-vec) (merges MergeTable) (s str) (start i64) (acc (list i64))) -> (list i64)
+    (let* ((inf (bpe-inf))
+           (t0 (i64-vec-ref b2i (byte s start)))
+           (t1 (i64-vec-ref b2i (byte s (fx+ start 1))))
+           (t2 (i64-vec-ref b2i (byte s (fx+ start 2))))
+           (r0 (merge-table-get merges t0 t1 inf))
+           (r1 (merge-table-get merges t1 t2 inf)))
+      (cond
+        ((and (fx= r0 inf) (fx= r1 inf)) (cons t2 (cons t1 (cons t0 acc))))
+        ((fx<= r0 r1)
+         (let* ((m0 (fxand r0 1048575))
+                (m02 (merge-table-get merges m0 t2 inf)))
+           (if (fx< m02 inf) (cons (fxand m02 1048575) acc) (cons t2 (cons m0 acc)))))
+        (t
+         (let* ((m1 (fxand r1 1048575))
+                (m01 (merge-table-get merges t0 m1 inf)))
+           (if (fx< m01 inf) (cons (fxand m01 1048575) acc) (cons m1 (cons t0 acc))))))))
+
+  ;; Byte-level piece encoding with zero-alloc 1/2/3-byte fast paths and O(L log L) heap for L > 64.
+  (def bpe-encode-piece-bytes ((b2i i64-vec) (merges MergeTable) (s str) (start i64) (plen i64) (acc (list i64)))
+    -> (list i64)
+    (cond
+      ((fx= plen 1)
+       (cons (i64-vec-ref b2i (byte s start)) acc))
+      ((fx= plen 2)
+       (encode-piece-2bytes b2i merges s start acc))
+      ((fx= plen 3)
+       (encode-piece-3bytes b2i merges s start acc))
+      ((fx> plen 64)
+       (let* (((a0 !i64-vec) (fill-piece-bytes s start 0 plen b2i (i64-vec-make (fx+ (bpe-hsz-slot plen) 1) 0)))
+              ((a1 !i64-vec) (bpe-long a0 plen plen merges))
+              (out-len (i64-vec-ref a1 (fxshl plen 1))))
+         (push-buf-onto a1 0 out-len acc)))
+      (t
+       (let* ((inf (bpe-inf))
+              (t0 (i64-vec-ref b2i (byte s start)))
+              ((buf0 !i64-vec) (i64-vec-set (i64-vec-make (fx+ (fxshl plen 1) 1) 0) 0 t0))
+              ((buf1 !i64-vec) (fill-bytes-ranks s start 1 plen t0 b2i merges inf buf0))
+              ((buf2 !i64-vec) (bpe-merge-loop buf1 plen plen merges inf))
+              (out-len (i64-vec-ref buf2 (fxshl plen 1))))
+         (push-buf-onto buf2 0 out-len acc)))))
+
+  ;; Runs priority BPE merges on a pre-tokenized list of initial IDs, prepending results (reversed) onto acc.
+  (def bpe-encode-ids ((merges MergeTable) (ids (list i64)) (acc (list i64))) -> (list i64)
+    (let ((cnt (len ids)))
+      (cond
+        ((fx= cnt 0) acc)
+        ((fx> cnt 64)
+         (let* (((a0 !i64-vec) (fill-list-into-vec ids 0 (i64-vec-make (fx+ (bpe-hsz-slot cnt) 1) 0)))
+                ((a1 !i64-vec) (bpe-long a0 cnt cnt merges))
+                (out-len (i64-vec-ref a1 (fxshl cnt 1))))
+           (push-buf-onto a1 0 out-len acc)))
+        (t
+         (let* (((buf0 !i64-vec) (fill-list-into-vec ids 0 (i64-vec-make (fx+ (fxshl cnt 1) 1) 0)))
+                ((buf1 !i64-vec) (bpe-merge-vec buf0 cnt cnt merges))
+                (out-len (i64-vec-ref buf1 (fxshl cnt 1))))
+           (push-buf-onto buf1 0 out-len acc))))))
+
+  ;; ---- Fast Zero-Output-Alloc Token Counter ----
+
+  (def- count-piece-3bytes ((b2i i64-vec) (merges MergeTable) (s str) (start i64)) -> i64
+    (let* ((inf (bpe-inf))
+           (t0 (i64-vec-ref b2i (byte s start)))
+           (t1 (i64-vec-ref b2i (byte s (fx+ start 1))))
+           (t2 (i64-vec-ref b2i (byte s (fx+ start 2))))
+           (r0 (merge-table-get merges t0 t1 inf))
+           (r1 (merge-table-get merges t1 t2 inf)))
+      (cond
+        ((and (fx= r0 inf) (fx= r1 inf)) 3)
+        ((fx<= r0 r1)
+         (if (fx< (merge-table-get merges (fxand r0 1048575) t2 inf) inf) 1 2))
+        (t
+         (if (fx< (merge-table-get merges t0 (fxand r1 1048575) inf) inf) 1 2)))))
+
+  ;; Counts exact BPE tokens for byte-level piece s[start..start+plen) without allocating output list nodes.
+  (def bpe-count-piece-bytes ((b2i i64-vec) (merges MergeTable) (s str) (start i64) (plen i64)) -> i64
+    (cond
+      ((fx= plen 1) 1)
+      ((fx= plen 2)
+       (let* ((inf (bpe-inf))
+              (t0 (i64-vec-ref b2i (byte s start)))
+              (t1 (i64-vec-ref b2i (byte s (fx+ start 1)))))
+         (if (fx< (merge-table-get merges t0 t1 inf) inf) 1 2)))
+      ((fx= plen 3) (count-piece-3bytes b2i merges s start))
+      ((fx> plen 64)
+       (let* (((a0 !i64-vec) (fill-piece-bytes s start 0 plen b2i (i64-vec-make (fx+ (bpe-hsz-slot plen) 1) 0)))
+              ((a1 !i64-vec) (bpe-long a0 plen plen merges)))
+         (i64-vec-ref a1 (fxshl plen 1))))
+      (t
+       (let* ((inf (bpe-inf))
+              (t0 (i64-vec-ref b2i (byte s start)))
+              ((buf0 !i64-vec) (i64-vec-set (i64-vec-make (fx+ (fxshl plen 1) 1) 0) 0 t0))
+              ((buf1 !i64-vec) (fill-bytes-ranks s start 1 plen t0 b2i merges inf buf0))
+              ((buf2 !i64-vec) (bpe-merge-loop buf1 plen plen merges inf)))
+         (i64-vec-ref buf2 (fxshl plen 1))))))
+
+  ;; Counts exact BPE tokens for a list of initial IDs without allocating output list nodes.
+  (def bpe-count-ids ((merges MergeTable) (ids (list i64))) -> i64
+    (let ((cnt (len ids)))
+      (cond
+        ((fx= cnt 0) 0)
+        ((fx> cnt 64)
+         (let* (((a0 !i64-vec) (fill-list-into-vec ids 0 (i64-vec-make (fx+ (bpe-hsz-slot cnt) 1) 0)))
+                ((a1 !i64-vec) (bpe-long a0 cnt cnt merges)))
+           (i64-vec-ref a1 (fxshl cnt 1))))
+        (t
+         (let* (((buf0 !i64-vec) (fill-list-into-vec ids 0 (i64-vec-make (fx+ (fxshl cnt 1) 1) 0)))
+                ((buf1 !i64-vec) (bpe-merge-vec buf0 cnt cnt merges)))
+           (i64-vec-ref buf1 (fxshl cnt 1)))))))
+
+  ;; ---- Exact Byte-Offset BPE Merging (3-Lane Single-Buffer In-Place Merge) ----
+  ;; Buffer layout (length 3*cap + 1):
+  ;;   [0 .. plen)             = token IDs
+  ;;   [cap .. cap + plen - 1) = cached pair ranks
+  ;;   [2*cap .. 2*cap + plen) = packed byte spans: (start << 30) | end
+  ;;   [3*cap]                 = final merged length
+
+  (def- pack-span ((st i64) (en i64)) -> i64
+    (fxor (fxshl st 30) en))
+
+  (def- merge-packed-spans ((left i64) (right i64)) -> i64
+    (fxor (fxshl (fxshr left 30) 30) (fxand right 1073741823)))
+
+  (def- apply-merge-offsets ((buf !i64-vec) (r i64) (w i64) (plen i64) (cap i64)
+                             (a i64) (b i64) (mid i64) (prev-merged bool)
+                             (merges MergeTable) (inf i64)) -> !i64-vec
+    (let ((sbase (fxshl cap 1)))
+      (if (fx>= r plen)
+        (i64-vec-set buf (fx+ sbase cap) w)
+        (let ((t0 (i64-vec-ref buf r)))
+          (if (and (fx< (fx+ r 1) plen) (fx= t0 a) (fx= (i64-vec-ref buf (fx+ r 1)) b))
+            (let* ((mspan (merge-packed-spans (i64-vec-ref buf (fx+ sbase r))
+                                              (i64-vec-ref buf (fx+ sbase (fx+ r 1)))))
+                   ((b1 !i64-vec) (i64-vec-set (i64-vec-set buf w mid) (fx+ sbase w) mspan))
+                   ((b2 !i64-vec) (update-prev-rank b1 w r cap mid t merges inf)))
+              (apply-merge-offsets b2 (fx+ r 2) (fx+ w 1) plen cap a b mid t merges inf))
+            (let* ((sp0 (i64-vec-ref buf (fx+ sbase r)))
+                   ((b1 !i64-vec) (i64-vec-set (i64-vec-set buf w t0) (fx+ sbase w) sp0))
+                   ((b2 !i64-vec) (update-prev-rank b1 w r cap t0 prev-merged merges inf)))
+              (apply-merge-offsets b2 (fx+ r 1) (fx+ w 1) plen cap a b mid nil merges inf)))))))
+
+  (def- bpe-merge-offsets-loop ((buf !i64-vec) (plen i64) (cap i64) (merges MergeTable) (inf i64)) -> !i64-vec
+    (let ((bi (best-rank-scan buf cap 0 (fx- plen 1) -1 inf)))
+      (if (fx< bi 0)
+        (i64-vec-set buf (fx* cap 3) plen)
+        (let* ((a (i64-vec-ref buf bi))
+               (b (i64-vec-ref buf (fx+ bi 1)))
+               (mid (fxand (i64-vec-ref buf (fx+ cap bi)) 1048575))
+               ((b1 !i64-vec) (apply-merge-offsets buf bi bi plen cap a b mid nil merges inf))
+               (n1 (i64-vec-ref b1 (fx* cap 3))))
+          (bpe-merge-offsets-loop b1 n1 cap merges inf)))))
+
+  (def- fill-bytes-ranks-spans ((s str) (start i64) (k i64) (plen i64) (prev i64)
+                                (b2i i64-vec) (merges MergeTable) (inf i64) (buf !i64-vec)) -> !i64-vec
+    (if (fx>= k plen)
+      buf
+      (let* ((off (fx+ start k))
+             (tk (i64-vec-ref b2i (byte s off)))
+             (rk (merge-table-get merges prev tk inf))
+             (sp (pack-span off (fx+ off 1)))
+             ((b1 !i64-vec) (i64-vec-set buf k tk))
+             ((b2 !i64-vec) (i64-vec-set b1 (fx+ plen (fx- k 1)) rk))
+             ((b3 !i64-vec) (i64-vec-set b2 (fx+ (fxshl plen 1) k) sp)))
+        (fill-bytes-ranks-spans s start (fx+ k 1) plen tk b2i merges inf b3))))
+
+  (def- push-buf-offsets-onto ((buf &i64-vec) (k i64) (plen i64) (sbase i64)
+                               (acc (list TokenOffset))) -> (list TokenOffset)
+    (if (fx>= k plen)
+      acc
+      (let ((sp (i64-vec-ref buf (fx+ sbase k))))
+        (push-buf-offsets-onto buf (fx+ k 1) plen sbase
+                               (cons (make-tokenoffset (i64-vec-ref buf k)
+                                                       (fxshr sp 30)
+                                                       (fxand sp 1073741823))
+                                     acc)))))
+
+  (def- encode-piece-2bytes-offsets ((b2i i64-vec) (merges MergeTable) (s str) (start i64)
+                                     (acc (list TokenOffset))) -> (list TokenOffset)
+    (let* ((inf (bpe-inf))
+           (t0 (i64-vec-ref b2i (byte s start)))
+           (t1 (i64-vec-ref b2i (byte s (fx+ start 1))))
+           (mv (merge-table-get merges t0 t1 inf)))
+      (if (fx< mv inf)
+        (cons (make-tokenoffset (fxand mv 1048575) start (fx+ start 2)) acc)
+        (cons (make-tokenoffset t1 (fx+ start 1) (fx+ start 2))
+              (cons (make-tokenoffset t0 start (fx+ start 1)) acc)))))
+
+  (def- encode-piece-3bytes-offsets ((b2i i64-vec) (merges MergeTable) (s str) (start i64)
+                                     (acc (list TokenOffset))) -> (list TokenOffset)
+    (let* ((inf (bpe-inf))
+           (t0 (i64-vec-ref b2i (byte s start)))
+           (t1 (i64-vec-ref b2i (byte s (fx+ start 1))))
+           (t2 (i64-vec-ref b2i (byte s (fx+ start 2))))
+           (r0 (merge-table-get merges t0 t1 inf))
+           (r1 (merge-table-get merges t1 t2 inf)))
+      (cond
+        ((and (fx= r0 inf) (fx= r1 inf))
+         (cons (make-tokenoffset t2 (fx+ start 2) (fx+ start 3))
+               (cons (make-tokenoffset t1 (fx+ start 1) (fx+ start 2))
+                     (cons (make-tokenoffset t0 start (fx+ start 1)) acc))))
+        ((fx<= r0 r1)
+         (let* ((m0 (fxand r0 1048575))
+                (m02 (merge-table-get merges m0 t2 inf)))
+           (if (fx< m02 inf)
+             (cons (make-tokenoffset (fxand m02 1048575) start (fx+ start 3)) acc)
+             (cons (make-tokenoffset t2 (fx+ start 2) (fx+ start 3))
+                   (cons (make-tokenoffset m0 start (fx+ start 2)) acc)))))
+        (t
+         (let* ((m1 (fxand r1 1048575))
+                (m01 (merge-table-get merges t0 m1 inf)))
+           (if (fx< m01 inf)
+             (cons (make-tokenoffset (fxand m01 1048575) start (fx+ start 3)) acc)
+             (cons (make-tokenoffset m1 (fx+ start 1) (fx+ start 3))
+                   (cons (make-tokenoffset t0 start (fx+ start 1)) acc))))))))
+
+  ;; Byte-level piece encoding with exact byte offsets `[start, end)` per output token.
+  (def bpe-encode-piece-bytes-offsets ((b2i i64-vec) (merges MergeTable) (s str) (start i64)
+                                       (plen i64) (acc (list TokenOffset))) -> (list TokenOffset)
+    (cond
+      ((fx= plen 1)
+       (cons (make-tokenoffset (i64-vec-ref b2i (byte s start)) start (fx+ start 1)) acc))
+      ((fx= plen 2)
+       (encode-piece-2bytes-offsets b2i merges s start acc))
+      ((fx= plen 3)
+       (encode-piece-3bytes-offsets b2i merges s start acc))
+      (t
+       (let* ((inf (bpe-inf))
+              (t0 (i64-vec-ref b2i (byte s start)))
+              (sbase (fxshl plen 1))
+              ((buf0 !i64-vec) (i64-vec-make (fx+ (fx* plen 3) 1) 0))
+              ((buf1 !i64-vec) (i64-vec-set (i64-vec-set buf0 0 t0) sbase (pack-span start (fx+ start 1))))
+              ((buf2 !i64-vec) (fill-bytes-ranks-spans s start 1 plen t0 b2i merges inf buf1))
+              ((buf3 !i64-vec) (bpe-merge-offsets-loop buf2 plen plen merges inf))
+              (out-len (i64-vec-ref buf3 (fx* plen 3))))
+         (push-buf-offsets-onto buf3 0 out-len sbase acc)))))
+
+  (def- fill-tokoffs-into-vec ((xs (list TokenOffset)) (k i64) (sbase i64) (buf !i64-vec)) -> !i64-vec
+    (if (null xs)
+      buf
+      (let* ((x (car xs))
+             ((b1 !i64-vec) (i64-vec-set buf k (tokenoffset-id x)))
+             ((b2 !i64-vec) (i64-vec-set b1 (fx+ sbase k) (pack-span (tokenoffset-start x) (tokenoffset-end x)))))
+        (fill-tokoffs-into-vec (cdr xs) (fx+ k 1) sbase b2))))
+
+  ;; Runs priority BPE merges on initial TokenOffset entries, preserving merged `[start, end)` spans.
+  (def bpe-encode-ids-offsets ((merges MergeTable) (items (list TokenOffset))
+                               (acc (list TokenOffset))) -> (list TokenOffset)
+    (let ((cnt (len items)))
+      (if (fx= cnt 0)
+        acc
+        (let* ((sbase (fxshl cnt 1))
+               (inf (bpe-inf))
+               ((buf0 !i64-vec) (fill-tokoffs-into-vec items 0 sbase (i64-vec-make (fx+ (fx* cnt 3) 1) 0)))
+               ((buf1 !i64-vec) (init-ranks-loop buf0 0 (fx- cnt 1) cnt merges inf))
+               ((buf2 !i64-vec) (bpe-merge-offsets-loop buf1 cnt cnt merges inf))
+               (out-len (i64-vec-ref buf2 (fx* cnt 3))))
+          (push-buf-offsets-onto buf2 0 out-len sbase acc))))))

@@ -8,9 +8,20 @@
 ;;; bytes past the end of the file are errors, never guesses.
 
 (module safetensors
+  (import safetensors.dtypes :as dt)
+  (import safetensors.metadata :as md)
   (export Entry Entry-name Entry-dtype Entry-dims Entry-begin Entry-end
           header-size parse-index find-entry entry-bytes entry-elems dtype-bytes
-          decode-f32 encode-f32)
+          decode-f32 encode-f32
+          f64->f16-bits f64->bf16-bits
+          encode-f16-bytes encode-bf16-bytes encode-f64-bytes encode-i8-bytes encode-u8-bytes
+          decode-f64 decode-i8 decode-u8
+          encode-tensor-f16 encode-tensor-bf16 encode-tensor-f64 encode-tensor-i8 encode-tensor-u8
+          encode-f16 encode-bf16 encode-f64 encode-i8 encode-u8
+          make-meta-pair meta-pair-key meta-pair-val
+          json-escape-str parse-metadata get-metadata-value has-metadata-key?
+          encode-with-metadata slice-tensor-bytes
+          tensor-slice-begin tensor-slice-end tensor-slice-nbytes)
 
   ;; One tensor. `begin` and `end` are absolute file offsets.
   (struct Entry (name str) (dtype str) (dims (list i64)) (begin i64) (end i64))
@@ -28,10 +39,11 @@
 
   (def entry-bytes ((e Entry)) -> i64 (fx- (Entry-end e) (Entry-begin e)))
 
-  ;; Product of dims; stops with an error before it can overflow.
+  ;; Product of dims; stops with an error before it can overflow or on negative dims.
   (def- dims-product ((ds (list i64)) (acc i64)) -> i64
     (cond
       ((null ds) acc)
+      ((fx< (car ds) 0) (error "safetensors: negative dimension" (car ds)))
       ((fx= (car ds) 0) (dims-product (cdr ds) 0))
       ((fx> acc (fx/ 1125899906842624 (car ds))) (error "safetensors: shape is too large"))
       (t (dims-product (cdr ds) (fx* acc (car ds))))))
@@ -43,7 +55,7 @@
 
   ;; Header length from the first 8 bytes of a file of `file-size` bytes.
   (def header-size ((prefix str) (file-size i64)) -> i64
-    (if (or (fx< (len prefix) 8) (fx< file-size 8))
+    (if (fx< (len prefix) 8)
       (error "safetensors: file is shorter than 8 bytes")
       (let ((n (le-loop prefix 0 3 0)) (hi (le-loop prefix 4 3 0)))
         (if (or (fx> hi 0) (fx> n (max-header)) (fx< n 2) (fx> (fx+ n 8) file-size))
@@ -80,7 +92,7 @@
         ((fx< c 32) (cons "" (bad "a closed string" i)))
         ((fx= c 92)
          (let ((e (escape-byte (peek s (fx+ i 1)))))
-           (if (fx< e 0) (cons "" (bad "a simple escape" i)) (str-loop s (fx+ i 2) (strbuf-push-byte! sb e)))))
+           (if (fx= e -1) (cons "" (bad "a simple escape" i)) (str-loop s (fx+ i 2) (strbuf-push-byte! sb e)))))
         (t (str-loop s (fx+ i 1) (strbuf-push-byte! sb c))))))
 
   (def- p-str ((s str) (i i64)) -> (pair str i64)
@@ -139,7 +151,7 @@
       (let* ((b (car (Raw-offs r))) (e (car (cdr (Raw-offs r)))) (w (dtype-bytes (Raw-dtype r))))
         (cond
           ((fx= w 0) (error "safetensors: unknown dtype" (Raw-dtype r)))
-          ((or (fx> b e) (fx> (fx+ base e) size)) (error "safetensors: offsets are outside the file" name))
+          ((fx> (fx+ base e) size) (error "safetensors: offsets are outside the file" name))
           ((not (fx= (fx- e b) (fx* w (dims-product (Raw-dims r) 1))))
            (error "safetensors: size does not match shape" name))
           (t (make-Entry name (Raw-dtype r) (Raw-dims r) (fx+ base b) (fx+ base e)))))))
@@ -151,26 +163,33 @@
 
   ;; MLX writes null when there is no metadata.
   (def- p-meta ((s str) (i i64)) -> i64
-    (if (and (fx<= (fx+ i 4) (len s)) (string-eq-at s i "null"))
+    (if (string-eq-at s i "null")
       (ws s (fx+ i 4))
       (let ((j (eat s i 123 "{"))) (if (fx= (peek s j) 125) (ws s (fx+ j 1)) (skip-meta s j)))))
 
-  (def- entries-loop ((s str) (i i64) (base i64) (size i64) (acc (list Entry))) -> (pair (list Entry) i64)
-    (let* ((k (p-str s i)) (v (eat s (cdr k) 58 ":")) (meta (equal (car k) "__metadata__"))
-           (r (if meta (make-Raw "" nil nil 0 (p-meta s v)) (fields-loop s (eat s v 123 "{") (make-Raw "" nil nil 0 0))))
+  (def- entries-loop ((s str) (i i64) (base i64) (size i64) (has-meta bool) (acc (list Entry)))
+    -> (pair (list Entry) i64)
+    (let* ((k (p-str s i))
+           (v (eat s (cdr k) 58 ":"))
+           (meta (equal (car k) "__metadata__"))
+           (r (if meta
+                (if has-meta
+                  (error "safetensors: duplicate __metadata__")
+                  (make-Raw "" nil nil 0 (p-meta s v)))
+                (fields-loop s (eat s v 123 "{") (make-Raw "" nil nil 0 0))))
            (acc1 (if meta acc (cons (check-entry (car k) r base size) acc)))
            (j (Raw-next r)))
       (if (fx= (peek s j) 44)
-        (entries-loop s (fx+ j 1) base size acc1)
+        (entries-loop s (fx+ j 1) base size (or has-meta meta) acc1)
         (cons (reverse acc1) (eat s j 125 "}")))))
 
   ;; ---- Whole-file checks ----
 
-  (def- by-name ((es (list Entry)) (m (!map str i64))) -> (map str i64)
+  (def- unique-names? ((es (list Entry)) (m (!map str i64))) -> bool
     (cond
-      ((null es) m)
-      ((has m (Entry-name (car es))) (error "safetensors: duplicate name" (Entry-name (car es))))
-      (t (by-name (cdr es) (put m (Entry-name (car es)) 1)))))
+      ((null es) t)
+      ((has m (Entry-name (car es))) nil)
+      (t (unique-names? (cdr es) (put m (Entry-name (car es)) 1)))))
 
   ;; begin -> end of every entry that holds bytes. Two entries at one offset overlap.
   (def- by-begin ((es (list Entry)) (m (!map i64 i64))) -> (map i64 i64)
@@ -191,11 +210,13 @@
     (if (null es) out (to-vec (cdr es) (fx+ i 1) (vec-set out i (car es)))))
 
   (def- check-layout ((es (list Entry)) (base i64) (size i64)) -> (vec Entry)
-    (let* (((m0 (!map str i64)) (map)) (names (by-name es m0))
-           ((m1 (!map i64 i64)) (map)) (m (by-begin es m1)))
-      (if (and (fx= (len names) (len es)) (covers? m base (len m) size))
-        (to-vec es 0 (vec-make (len es) (make-Entry "" "" nil 0 0)))
-        (error "safetensors: payload has a gap or an overlap"))))
+    (let (((m0 (!map str i64)) (map)))
+      (if (not (unique-names? es m0))
+        (error "safetensors: duplicate name")
+        (let* (((m1 (!map i64 i64)) (map)) (m (by-begin es m1)))
+          (if (covers? m base (len m) size)
+            (to-vec es 0 (vec-make (len es) (make-Entry "" "" nil 0 0)))
+            (error "safetensors: payload has a gap or an overlap"))))))
 
   ;; Index of a file from its JSON header text (without the 8-byte prefix) and its total size.
   (def parse-index ((header str) (file-size i64)) -> (vec Entry)
@@ -204,7 +225,7 @@
         (if (fx= (ws header (fx+ i 1)) (len header))
           (check-layout nil base file-size)
           (error "safetensors: text after the header object" i))
-        (let ((p (entries-loop header i base file-size nil)))
+        (let ((p (entries-loop header i base file-size nil nil)))
           (if (fx= (cdr p) (len header))
             (check-layout (car p) base file-size)
             (error "safetensors: text after the header object" (cdr p)))))))
@@ -224,27 +245,27 @@
 
   (def- f32-loop ((raw str) (o i64) (i i64) (n i64) (out !f32-vec)) -> f32-vec
     (if (fx>= i n) out
-      (f32-loop raw o (fx+ i 1) n (f32-vec-set out i (bytes-f32-at raw (fx+ o (fx* i 4)))))))
+      (f32-loop raw (fx+ o 4) (fx+ i 1) n (f32-vec-set out i (bytes-f32-at raw o)))))
 
   (def- f16-loop ((raw str) (o i64) (i i64) (n i64) (out !f32-vec)) -> f32-vec
     (if (fx>= i n) out
-      (f16-loop raw o (fx+ i 1) n (f32-vec-set out i (f16-bits->f32 (half raw (fx+ o (fx* i 2))))))))
+      (f16-loop raw (fx+ o 2) (fx+ i 1) n (f32-vec-set out i (f16-bits->f32 (half raw o))))))
 
   (def- bf16-loop ((raw str) (o i64) (i i64) (n i64) (out !f32-vec)) -> f32-vec
     (if (fx>= i n) out
-      (bf16-loop raw o (fx+ i 1) n
-                 (f32-vec-set out i (f32-bits->f64 (fxshl (half raw (fx+ o (fx* i 2))) 16))))))
+      (bf16-loop raw (fx+ o 2) (fx+ i 1) n
+                 (f32-vec-set out i (f32-bits->f64 (fxshl (half raw o) 16))))))
 
   ;; n elements of `dtype` starting at byte `off` of raw. F32, F16 and BF16 only.
   (def decode-f32 ((raw str) (dtype str) (off i64) (n i64)) -> f32-vec
-    (let ((w (dtype-bytes dtype)))
+    (let ((w (cond ((equal dtype "F32") 4) ((or (equal dtype "F16") (equal dtype "BF16")) 2) (t 0))))
       (cond
-        ((or (fx< off 0) (fx< n 0) (fx> (fx+ off (fx* n w)) (len raw)))
+        ((fx= w 0) (error "safetensors: cannot decode dtype" dtype))
+        ((or (fx< off 0) (fx< n 0) (fx> off (len raw)) (fx> n (fx/ (fx- (len raw) off) w)))
          (error "safetensors: payload is shorter than its shape"))
         ((equal dtype "F32") (f32-loop raw off 0 n (f32-vec-make n 0.0)))
         ((equal dtype "F16") (f16-loop raw off 0 n (f32-vec-make n 0.0)))
-        ((equal dtype "BF16") (bf16-loop raw off 0 n (f32-vec-make n 0.0)))
-        (t (error "safetensors: cannot decode dtype" dtype)))))
+        (t (bf16-loop raw off 0 n (f32-vec-make n 0.0))))))
 
   (def- push-f32s ((sb !strbuf) (v f32-vec) (i i64) (n i64)) -> !strbuf
     (if (fx>= i n) sb (push-f32s (strbuf-push-f32! sb (f32-vec-ref v i)) v (fx+ i 1) n)))
@@ -261,14 +282,58 @@
       ((or (fx< (byte s i) 32) (fx= (byte s i) 34) (fx= (byte s i) 92)) nil)
       (t (plain-name? s (fx+ i 1)))))
 
-  (def- pad-to-8 ((s str)) -> str (if (fx= (fxmod (len s) 8) 0) s (pad-to-8 (cat s " "))))
-
   ;; A file that holds one F32 tensor. The header is padded so that the payload starts at a multiple of 8.
   (def encode-f32 ((name str) (dims (list i64)) (v f32-vec)) -> str
     (let ((n (len v)))
-      (if (or (not (plain-name? name 0)) (not (fx= n (dims-product dims 1))))
+      (if (or (equal name "__metadata__") (not (plain-name? name 0)) (not (fx= n (dims-product dims 1))))
         (error "safetensors: name or shape is not valid" name)
-        (let* ((h (pad-to-8 (cat "{\"" name "\":{\"dtype\":\"F32\",\"shape\":[" (dims-text dims)
-                                 "],\"data_offsets\":[0," (str (fx* 4 n)) "]}}"))))
-          (strbuf-to-str
-            (push-f32s (strbuf-push-str! (push-le64 (strbuf-new (fx+ 16 (fx+ (len h) (fx* 4 n)))) (len h) 0) h) v 0 n)))))))
+        (let* ((h (cat "{\"" name "\":{\"dtype\":\"F32\",\"shape\":[" (dims-text dims)
+                       "],\"data_offsets\":[0," (str (fx* 4 n)) "]}}"))
+               (pad (fxand (fx- 8 (fxand (len h) 7)) 7))
+               (hlen (fx+ (len h) pad))
+               ((sb0 !strbuf) (push-le64 (strbuf-new hlen) hlen 0))
+               ((sb1 !strbuf) (strbuf-push-str! sb0 h))
+               ((sb2 !strbuf) (strbuf-push-slice! sb1 "       " 0 pad)))
+          (strbuf-to-str (push-f32s sb2 v 0 n))))))
+
+  ;; ---- Multi-Dtype Encoders/Decoders Re-Exports (pure leaf safetensors.dtypes) ----
+
+  (def f64->f16-bits ((x f64)) -> i64 (dt/f64->f16-bits x))
+  (def f64->bf16-bits ((x f64)) -> i64 (dt/f64->bf16-bits x))
+  (def encode-f16-bytes ((v f32-vec)) -> str (dt/encode-f16-bytes v))
+  (def encode-bf16-bytes ((v f32-vec)) -> str (dt/encode-bf16-bytes v))
+  (def encode-f64-bytes ((v f64-vec)) -> str (dt/encode-f64-bytes v))
+  (def encode-i8-bytes ((v i64-vec)) -> str (dt/encode-i8-bytes v))
+  (def encode-u8-bytes ((v u8-vec)) -> str (dt/encode-u8-bytes v))
+  (def decode-f64 ((raw str) (off i64) (n i64)) -> f64-vec (dt/decode-f64 raw off n))
+  (def decode-i8 ((raw str) (off i64) (n i64)) -> i64-vec (dt/decode-i8 raw off n))
+  (def decode-u8 ((raw str) (off i64) (n i64)) -> u8-vec (dt/decode-u8 raw off n))
+  (def encode-tensor-f16 ((name str) (dims (list i64)) (v f32-vec)) -> str (dt/encode-tensor-f16 name dims v))
+  (def encode-tensor-bf16 ((name str) (dims (list i64)) (v f32-vec)) -> str (dt/encode-tensor-bf16 name dims v))
+  (def encode-tensor-f64 ((name str) (dims (list i64)) (v f64-vec)) -> str (dt/encode-tensor-f64 name dims v))
+  (def encode-tensor-i8 ((name str) (dims (list i64)) (v i64-vec)) -> str (dt/encode-tensor-i8 name dims v))
+  (def encode-tensor-u8 ((name str) (dims (list i64)) (v u8-vec)) -> str (dt/encode-tensor-u8 name dims v))
+  (def encode-f16 ((name str) (dims (list i64)) (v f32-vec)) -> str (dt/encode-f16 name dims v))
+  (def encode-bf16 ((name str) (dims (list i64)) (v f32-vec)) -> str (dt/encode-bf16 name dims v))
+  (def encode-f64 ((name str) (dims (list i64)) (v f64-vec)) -> str (dt/encode-f64 name dims v))
+  (def encode-i8 ((name str) (dims (list i64)) (v i64-vec)) -> str (dt/encode-i8 name dims v))
+  (def encode-u8 ((name str) (dims (list i64)) (v u8-vec)) -> str (dt/encode-u8 name dims v))
+
+  ;; ---- Metadata & Zero-Copy Tensor Slice Re-Exports (pure leaf safetensors.metadata) ----
+
+  (def make-meta-pair ((key str) (val str)) -> md/MetaPair (md/make-MetaPair key val))
+  (def meta-pair-key ((p md/MetaPair)) -> str (md/MetaPair-key p))
+  (def meta-pair-val ((p md/MetaPair)) -> str (md/MetaPair-val p))
+  (def json-escape-str ((s str)) -> str (md/json-escape-str s))
+  (def parse-metadata ((header str)) -> (vec md/MetaPair) (md/parse-metadata header))
+  (def get-metadata-value ((header str) (key str) (default str)) -> str (md/get-metadata-value header key default))
+  (def has-metadata-key? ((header str) (key str)) -> bool (md/has-metadata-key? header key))
+  (def encode-with-metadata ((name str) (dtype str) (dims (list i64))
+                             (payload str) (meta (list md/MetaPair))) -> str
+    (md/encode-with-metadata name dtype dims payload meta))
+  (def slice-tensor-bytes ((tensor-begin i64) (tensor-end i64) (elem-bytes i64)
+                           (start-elem i64) (count-elems i64) (file-size i64)) -> md/TensorSlice
+    (md/slice-tensor-bytes tensor-begin tensor-end elem-bytes start-elem count-elems file-size))
+  (def tensor-slice-begin ((s md/TensorSlice)) -> i64 (md/TensorSlice-begin s))
+  (def tensor-slice-end ((s md/TensorSlice)) -> i64 (md/TensorSlice-end s))
+  (def tensor-slice-nbytes ((s md/TensorSlice)) -> i64 (md/TensorSlice-nbytes s)))

@@ -1,0 +1,2276 @@
+{
+  "schema": "alien-pit-100-summary/v1",
+  "generatedAt": "2027-01-02T04:21:55.503Z",
+  "baseGitRef": "HEAD (bb8f5a3)",
+  "toolchain": {
+    "alien": "v0.1.1 / v0.1.2 (compatible with alien.sexp >=0.1.1 <0.2.0)",
+    "alienPit": "v0.3.0",
+    "mode": "parallel-stage (--kinds all, non-schemata; verified --schemata yields identical counts on topk but fails wave compile on --caps none leaves due to unbound pit-active-id)",
+    "kRuns": 2,
+    "minScoreBps": 10000,
+    "dualGcVerified": [
+      "default",
+      "--gc-size 65536"
+    ]
+  },
+  "pragmaAudit": {
+    "totalSuppressedMutants": 18,
+    "totalPragmaLines": 3,
+    "packagesWithZeroPragmas": 18,
+    "filesWithZeroPragmas": 29,
+    "approvedExceptions": [
+      {
+        "pkg": "quant",
+        "file": "lib/quant/q8.aln",
+        "lines": [
+          344,
+          387,
+          389
+        ],
+        "suppressedMutants": 18,
+        "rationale": "Independently audited 0-ULP bit-identical 4-way par-let performance dispatch predicates (par-min-macs = 524288); 0 suppressed inside all kernel bodies and all other 29 library files."
+      }
+    ]
+  },
+  "baselineTotals": {
+    "packagesTotal": 19,
+    "filesTotal": 30,
+    "totalMutants": 10452,
+    "killed": 7582,
+    "timeout": 333,
+    "killedPlusTimeout": 7915,
+    "survived": 2531,
+    "unviable": 6,
+    "suppressed": 2,
+    "scoreBps": 7577,
+    "scorePct": 75.77
+  },
+  "finalTotals": {
+    "packagesTotal": 19,
+    "packagesPassed": 19,
+    "filesTotal": 30,
+    "totalMutants": 8166,
+    "killed": 7847,
+    "timeout": 319,
+    "killedPlusTimeout": 8166,
+    "survived": 0,
+    "unviable": 0,
+    "suppressed": 18,
+    "flaky": 0,
+    "scoreBps": 10000,
+    "scorePct": 100
+  },
+  "delta": {
+    "scoreBpsGain": 2423,
+    "scorePctGain": 24.23,
+    "survivorsEliminated": 2531,
+    "unviableEliminated": 6
+  },
+  "repoWideGates": {
+    "makeJ8Test": "PASS (19/19)",
+    "alienFmtCheckAll": "PASS (53/53 .aln files)",
+    "standaloneLeafPurityCapsNoneStrictTypes": "PASS (19/19)",
+    "dualGcDefaultAnd65536": "PASS (23/23 test binaries)",
+    "zeroCrossFolderImports": "PASS (19/19, TOPIC-FOLDERS stdlib aware)",
+    "zeroHostPathLeaks": "PASS (0 leaks)",
+    "requiredMetadataAndLicenses": "PASS (19/19: LICENSE-MIT, LICENSE-APACHE, alien.sexp, README.md, Makefile)"
+  },
+  "packages": [
+    {
+      "pkg": "bitwriter",
+      "pass": true,
+      "verifiedAt": "2027-01-02T02:14:02.548Z",
+      "totalMutants": 60,
+      "killed": 55,
+      "timeout": 5,
+      "killedPlusTimeout": 60,
+      "survived": 0,
+      "unviable": 0,
+      "suppressed": 0,
+      "flaky": 0,
+      "scoreBps": 10000,
+      "scorePct": 100,
+      "gates": {
+        "alienFmt": true,
+        "capsNoneStrictTypes": true,
+        "makeTest": true,
+        "dualGcDefaultAnd65536": true,
+        "zeroCrossFolderImports": true,
+        "zeroHostPaths": true,
+        "requiredFilesPresent": true
+      },
+      "baseline": {
+        "totalMutants": 59,
+        "killedPlusTimeout": 54,
+        "survived": 5,
+        "unviable": 0,
+        "suppressed": 0,
+        "scoreBps": 9152,
+        "scorePct": 91.52
+      },
+      "files": [
+        {
+          "file": "lib/bitwriter.aln",
+          "tests": [
+            "tests/bitwriter_test.aln"
+          ],
+          "kRuns": 2,
+          "status": "KILLED_CONFIRMED",
+          "total": 60,
+          "killed": 55,
+          "timeout": 5,
+          "killedPlusTimeout": 60,
+          "survived": 0,
+          "unviable": 0,
+          "suppressed": 0,
+          "flaky": 0,
+          "scoreBps": 10000,
+          "scorePct": 100,
+          "runs": [
+            {
+              "runIndex": 1,
+              "scoreBps": 10000,
+              "total": 60,
+              "killed": 55,
+              "timeout": 5,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 30345
+            },
+            {
+              "runIndex": 2,
+              "scoreBps": 10000,
+              "total": 60,
+              "killed": 55,
+              "timeout": 5,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 30092
+            }
+          ],
+          "baseline": {
+            "total": 59,
+            "killedPlusTimeout": 54,
+            "survived": 5,
+            "unviable": 0,
+            "suppressed": 0,
+            "scoreBps": 9152,
+            "scorePct": 91.52
+          }
+        }
+      ]
+    },
+    {
+      "pkg": "easing",
+      "pass": true,
+      "verifiedAt": "2027-01-02T02:14:02.548Z",
+      "totalMutants": 51,
+      "killed": 51,
+      "timeout": 0,
+      "killedPlusTimeout": 51,
+      "survived": 0,
+      "unviable": 0,
+      "suppressed": 0,
+      "flaky": 0,
+      "scoreBps": 10000,
+      "scorePct": 100,
+      "gates": {
+        "alienFmt": true,
+        "capsNoneStrictTypes": true,
+        "makeTest": true,
+        "dualGcDefaultAnd65536": true,
+        "zeroCrossFolderImports": true,
+        "zeroHostPaths": true,
+        "requiredFilesPresent": true
+      },
+      "baseline": {
+        "totalMutants": 30,
+        "killedPlusTimeout": 27,
+        "survived": 0,
+        "unviable": 3,
+        "suppressed": 2,
+        "scoreBps": 10000,
+        "scorePct": 100
+      },
+      "files": [
+        {
+          "file": "lib/easing.aln",
+          "tests": [
+            "tests/easing_test.aln"
+          ],
+          "kRuns": 2,
+          "status": "KILLED_CONFIRMED",
+          "total": 51,
+          "killed": 51,
+          "timeout": 0,
+          "killedPlusTimeout": 51,
+          "survived": 0,
+          "unviable": 0,
+          "suppressed": 0,
+          "flaky": 0,
+          "scoreBps": 10000,
+          "scorePct": 100,
+          "runs": [
+            {
+              "runIndex": 1,
+              "scoreBps": 10000,
+              "total": 51,
+              "killed": 51,
+              "timeout": 0,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 10696
+            },
+            {
+              "runIndex": 2,
+              "scoreBps": 10000,
+              "total": 51,
+              "killed": 51,
+              "timeout": 0,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 11214
+            }
+          ],
+          "baseline": {
+            "total": 30,
+            "killedPlusTimeout": 27,
+            "survived": 0,
+            "unviable": 3,
+            "suppressed": 2,
+            "scoreBps": 10000,
+            "scorePct": 100
+          }
+        }
+      ]
+    },
+    {
+      "pkg": "fbank",
+      "pass": true,
+      "verifiedAt": "2027-01-02T02:58:11.666Z",
+      "totalMutants": 1006,
+      "killed": 999,
+      "timeout": 7,
+      "killedPlusTimeout": 1006,
+      "survived": 0,
+      "unviable": 0,
+      "suppressed": 0,
+      "flaky": 0,
+      "scoreBps": 10000,
+      "scorePct": 100,
+      "gates": {
+        "alienFmt": true,
+        "capsNoneStrictTypes": true,
+        "makeTest": true,
+        "dualGcDefaultAnd65536": true,
+        "zeroCrossFolderImports": true,
+        "zeroHostPaths": true,
+        "requiredFilesPresent": true
+      },
+      "baseline": {
+        "totalMutants": 1089,
+        "killedPlusTimeout": 894,
+        "survived": 195,
+        "unviable": 0,
+        "suppressed": 0,
+        "scoreBps": 8209,
+        "scorePct": 82.09
+      },
+      "files": [
+        {
+          "file": "lib/fbank.aln",
+          "tests": [
+            "tests/fbank_test.aln"
+          ],
+          "kRuns": 2,
+          "status": "KILLED_CONFIRMED",
+          "total": 308,
+          "killed": 307,
+          "timeout": 1,
+          "killedPlusTimeout": 308,
+          "survived": 0,
+          "unviable": 0,
+          "suppressed": 0,
+          "flaky": 0,
+          "scoreBps": 10000,
+          "scorePct": 100,
+          "runs": [
+            {
+              "runIndex": 1,
+              "scoreBps": 10000,
+              "total": 308,
+              "killed": 307,
+              "timeout": 1,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 80750
+            },
+            {
+              "runIndex": 2,
+              "scoreBps": 10000,
+              "total": 308,
+              "killed": 307,
+              "timeout": 1,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 79435
+            }
+          ],
+          "baseline": {
+            "total": 379,
+            "killedPlusTimeout": 275,
+            "survived": 104,
+            "unviable": 0,
+            "suppressed": 0,
+            "scoreBps": 7255,
+            "scorePct": 72.55
+          }
+        },
+        {
+          "file": "lib/fbank/fft.aln",
+          "tests": [
+            "tests/fbank_test.aln"
+          ],
+          "kRuns": 2,
+          "status": "KILLED_CONFIRMED",
+          "total": 424,
+          "killed": 421,
+          "timeout": 3,
+          "killedPlusTimeout": 424,
+          "survived": 0,
+          "unviable": 0,
+          "suppressed": 0,
+          "flaky": 0,
+          "scoreBps": 10000,
+          "scorePct": 100,
+          "runs": [
+            {
+              "runIndex": 1,
+              "scoreBps": 10000,
+              "total": 424,
+              "killed": 421,
+              "timeout": 3,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 106802
+            },
+            {
+              "runIndex": 2,
+              "scoreBps": 10000,
+              "total": 424,
+              "killed": 421,
+              "timeout": 3,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 92081
+            }
+          ],
+          "baseline": {
+            "total": 354,
+            "killedPlusTimeout": 337,
+            "survived": 17,
+            "unviable": 0,
+            "suppressed": 0,
+            "scoreBps": 9519,
+            "scorePct": 95.19
+          }
+        },
+        {
+          "file": "lib/fbank/math.aln",
+          "tests": [
+            "tests/fbank_test.aln"
+          ],
+          "kRuns": 2,
+          "status": "KILLED_CONFIRMED",
+          "total": 65,
+          "killed": 65,
+          "timeout": 0,
+          "killedPlusTimeout": 65,
+          "survived": 0,
+          "unviable": 0,
+          "suppressed": 0,
+          "flaky": 0,
+          "scoreBps": 10000,
+          "scorePct": 100,
+          "runs": [
+            {
+              "runIndex": 1,
+              "scoreBps": 10000,
+              "total": 65,
+              "killed": 65,
+              "timeout": 0,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 15306
+            },
+            {
+              "runIndex": 2,
+              "scoreBps": 10000,
+              "total": 65,
+              "killed": 65,
+              "timeout": 0,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 15357
+            }
+          ],
+          "baseline": {
+            "total": 67,
+            "killedPlusTimeout": 51,
+            "survived": 16,
+            "unviable": 0,
+            "suppressed": 0,
+            "scoreBps": 7611,
+            "scorePct": 76.11
+          }
+        },
+        {
+          "file": "lib/fbank/resample.aln",
+          "tests": [
+            "tests/fbank_test.aln"
+          ],
+          "kRuns": 2,
+          "status": "KILLED_CONFIRMED",
+          "total": 103,
+          "killed": 103,
+          "timeout": 0,
+          "killedPlusTimeout": 103,
+          "survived": 0,
+          "unviable": 0,
+          "suppressed": 0,
+          "flaky": 0,
+          "scoreBps": 10000,
+          "scorePct": 100,
+          "runs": [
+            {
+              "runIndex": 1,
+              "scoreBps": 10000,
+              "total": 103,
+              "killed": 103,
+              "timeout": 0,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 20088
+            },
+            {
+              "runIndex": 2,
+              "scoreBps": 10000,
+              "total": 103,
+              "killed": 103,
+              "timeout": 0,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 18582
+            }
+          ],
+          "baseline": {
+            "total": 164,
+            "killedPlusTimeout": 142,
+            "survived": 22,
+            "unviable": 0,
+            "suppressed": 0,
+            "scoreBps": 8658,
+            "scorePct": 86.58
+          }
+        },
+        {
+          "file": "lib/fbank/vad.aln",
+          "tests": [
+            "tests/fbank_test.aln"
+          ],
+          "kRuns": 2,
+          "status": "KILLED_CONFIRMED",
+          "total": 106,
+          "killed": 103,
+          "timeout": 3,
+          "killedPlusTimeout": 106,
+          "survived": 0,
+          "unviable": 0,
+          "suppressed": 0,
+          "flaky": 0,
+          "scoreBps": 10000,
+          "scorePct": 100,
+          "runs": [
+            {
+              "runIndex": 1,
+              "scoreBps": 10000,
+              "total": 106,
+              "killed": 103,
+              "timeout": 3,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 38785
+            },
+            {
+              "runIndex": 2,
+              "scoreBps": 10000,
+              "total": 106,
+              "killed": 103,
+              "timeout": 3,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 38359
+            }
+          ],
+          "baseline": {
+            "total": 125,
+            "killedPlusTimeout": 89,
+            "survived": 36,
+            "unviable": 0,
+            "suppressed": 0,
+            "scoreBps": 7120,
+            "scorePct": 71.2
+          }
+        }
+      ]
+    },
+    {
+      "pkg": "flowmatch",
+      "pass": true,
+      "verifiedAt": "2027-01-02T01:59:43.727Z",
+      "totalMutants": 66,
+      "killed": 66,
+      "timeout": 0,
+      "killedPlusTimeout": 66,
+      "survived": 0,
+      "unviable": 0,
+      "suppressed": 0,
+      "flaky": 0,
+      "scoreBps": 10000,
+      "scorePct": 100,
+      "gates": {
+        "alienFmt": true,
+        "capsNoneStrictTypes": true,
+        "makeTest": true,
+        "dualGcDefaultAnd65536": true,
+        "zeroCrossFolderImports": true,
+        "zeroHostPaths": true,
+        "requiredFilesPresent": true
+      },
+      "baseline": {
+        "totalMutants": 67,
+        "killedPlusTimeout": 57,
+        "survived": 7,
+        "unviable": 3,
+        "suppressed": 0,
+        "scoreBps": 8906,
+        "scorePct": 89.06
+      },
+      "files": [
+        {
+          "file": "lib/flowmatch.aln",
+          "tests": [
+            "tests/flowmatch_test.aln"
+          ],
+          "kRuns": 2,
+          "status": "KILLED_CONFIRMED",
+          "total": 66,
+          "killed": 66,
+          "timeout": 0,
+          "killedPlusTimeout": 66,
+          "survived": 0,
+          "unviable": 0,
+          "suppressed": 0,
+          "flaky": 0,
+          "scoreBps": 10000,
+          "scorePct": 100,
+          "runs": [
+            {
+              "runIndex": 1,
+              "scoreBps": 10000,
+              "total": 66,
+              "killed": 66,
+              "timeout": 0,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 25204
+            },
+            {
+              "runIndex": 2,
+              "scoreBps": 10000,
+              "total": 66,
+              "killed": 66,
+              "timeout": 0,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 19410
+            }
+          ],
+          "baseline": {
+            "total": 67,
+            "killedPlusTimeout": 57,
+            "survived": 7,
+            "unviable": 3,
+            "suppressed": 0,
+            "scoreBps": 8906,
+            "scorePct": 89.06
+          }
+        }
+      ]
+    },
+    {
+      "pkg": "gaussian",
+      "pass": true,
+      "verifiedAt": "2027-01-02T02:02:37.680Z",
+      "totalMutants": 63,
+      "killed": 63,
+      "timeout": 0,
+      "killedPlusTimeout": 63,
+      "survived": 0,
+      "unviable": 0,
+      "suppressed": 0,
+      "flaky": 0,
+      "scoreBps": 10000,
+      "scorePct": 100,
+      "gates": {
+        "alienFmt": true,
+        "capsNoneStrictTypes": true,
+        "makeTest": true,
+        "dualGcDefaultAnd65536": true,
+        "zeroCrossFolderImports": true,
+        "zeroHostPaths": true,
+        "requiredFilesPresent": true
+      },
+      "baseline": {
+        "totalMutants": 55,
+        "killedPlusTimeout": 25,
+        "survived": 30,
+        "unviable": 0,
+        "suppressed": 0,
+        "scoreBps": 4545,
+        "scorePct": 45.45
+      },
+      "files": [
+        {
+          "file": "lib/gaussian.aln",
+          "tests": [
+            "tests/gaussian_test.aln"
+          ],
+          "kRuns": 2,
+          "status": "KILLED_CONFIRMED",
+          "total": 63,
+          "killed": 63,
+          "timeout": 0,
+          "killedPlusTimeout": 63,
+          "survived": 0,
+          "unviable": 0,
+          "suppressed": 0,
+          "flaky": 0,
+          "scoreBps": 10000,
+          "scorePct": 100,
+          "runs": [
+            {
+              "runIndex": 1,
+              "scoreBps": 10000,
+              "total": 63,
+              "killed": 63,
+              "timeout": 0,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 20189
+            },
+            {
+              "runIndex": 2,
+              "scoreBps": 10000,
+              "total": 63,
+              "killed": 63,
+              "timeout": 0,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 24881
+            }
+          ],
+          "baseline": {
+            "total": 55,
+            "killedPlusTimeout": 25,
+            "survived": 30,
+            "unviable": 0,
+            "suppressed": 0,
+            "scoreBps": 4545,
+            "scorePct": 45.45
+          }
+        }
+      ]
+    },
+    {
+      "pkg": "goap",
+      "pass": true,
+      "verifiedAt": "2027-01-02T02:22:37.347Z",
+      "totalMutants": 272,
+      "killed": 258,
+      "timeout": 14,
+      "killedPlusTimeout": 272,
+      "survived": 0,
+      "unviable": 0,
+      "suppressed": 0,
+      "flaky": 0,
+      "scoreBps": 10000,
+      "scorePct": 100,
+      "gates": {
+        "alienFmt": true,
+        "capsNoneStrictTypes": true,
+        "makeTest": true,
+        "dualGcDefaultAnd65536": true,
+        "zeroCrossFolderImports": true,
+        "zeroHostPaths": true,
+        "requiredFilesPresent": true
+      },
+      "baseline": {
+        "totalMutants": 314,
+        "killedPlusTimeout": 253,
+        "survived": 61,
+        "unviable": 0,
+        "suppressed": 0,
+        "scoreBps": 8057,
+        "scorePct": 80.57
+      },
+      "files": [
+        {
+          "file": "lib/goap.aln",
+          "tests": [
+            "tests/goap_test.aln",
+            "tests/goap_oracle_test.aln"
+          ],
+          "kRuns": 2,
+          "status": "KILLED_CONFIRMED",
+          "total": 272,
+          "killed": 258,
+          "timeout": 14,
+          "killedPlusTimeout": 272,
+          "survived": 0,
+          "unviable": 0,
+          "suppressed": 0,
+          "flaky": 0,
+          "scoreBps": 10000,
+          "scorePct": 100,
+          "runs": [
+            {
+              "runIndex": 1,
+              "scoreBps": 10000,
+              "total": 272,
+              "killed": 258,
+              "timeout": 14,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 235894
+            },
+            {
+              "runIndex": 2,
+              "scoreBps": 10000,
+              "total": 272,
+              "killed": 258,
+              "timeout": 14,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 221300
+            }
+          ],
+          "baseline": {
+            "total": 314,
+            "killedPlusTimeout": 253,
+            "survived": 61,
+            "unviable": 0,
+            "suppressed": 0,
+            "scoreBps": 8057,
+            "scorePct": 80.57
+          }
+        }
+      ]
+    },
+    {
+      "pkg": "membudget",
+      "pass": true,
+      "verifiedAt": "2027-01-02T02:05:54.356Z",
+      "totalMutants": 128,
+      "killed": 124,
+      "timeout": 4,
+      "killedPlusTimeout": 128,
+      "survived": 0,
+      "unviable": 0,
+      "suppressed": 0,
+      "flaky": 0,
+      "scoreBps": 10000,
+      "scorePct": 100,
+      "gates": {
+        "alienFmt": true,
+        "capsNoneStrictTypes": true,
+        "makeTest": true,
+        "dualGcDefaultAnd65536": true,
+        "zeroCrossFolderImports": true,
+        "zeroHostPaths": true,
+        "requiredFilesPresent": true
+      },
+      "baseline": {
+        "totalMutants": 168,
+        "killedPlusTimeout": 97,
+        "survived": 71,
+        "unviable": 0,
+        "suppressed": 0,
+        "scoreBps": 5773,
+        "scorePct": 57.73
+      },
+      "files": [
+        {
+          "file": "lib/membudget.aln",
+          "tests": [
+            "tests/membudget_test.aln"
+          ],
+          "kRuns": 2,
+          "status": "KILLED_CONFIRMED",
+          "total": 128,
+          "killed": 124,
+          "timeout": 4,
+          "killedPlusTimeout": 128,
+          "survived": 0,
+          "unviable": 0,
+          "suppressed": 0,
+          "flaky": 0,
+          "scoreBps": 10000,
+          "scorePct": 100,
+          "runs": [
+            {
+              "runIndex": 1,
+              "scoreBps": 10000,
+              "total": 128,
+              "killed": 124,
+              "timeout": 4,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 44612
+            },
+            {
+              "runIndex": 2,
+              "scoreBps": 10000,
+              "total": 128,
+              "killed": 124,
+              "timeout": 4,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 37951
+            }
+          ],
+          "baseline": {
+            "total": 168,
+            "killedPlusTimeout": 97,
+            "survived": 71,
+            "unviable": 0,
+            "suppressed": 0,
+            "scoreBps": 5773,
+            "scorePct": 57.73
+          }
+        }
+      ]
+    },
+    {
+      "pkg": "pitcore",
+      "pass": true,
+      "verifiedAt": "2027-01-02T04:21:22.752Z",
+      "totalMutants": 2555,
+      "killed": 2386,
+      "timeout": 169,
+      "killedPlusTimeout": 2555,
+      "survived": 0,
+      "unviable": 0,
+      "suppressed": 0,
+      "flaky": 0,
+      "scoreBps": 10000,
+      "scorePct": 100,
+      "gates": {
+        "alienFmt": true,
+        "capsNoneStrictTypes": true,
+        "makeTest": true,
+        "dualGcDefaultAnd65536": true,
+        "zeroCrossFolderImports": true,
+        "zeroHostPaths": true,
+        "requiredFilesPresent": true
+      },
+      "baseline": {
+        "totalMutants": 4118,
+        "killedPlusTimeout": 2847,
+        "survived": 1271,
+        "unviable": 0,
+        "suppressed": 0,
+        "scoreBps": 6913,
+        "scorePct": 69.13
+      },
+      "files": [
+        {
+          "file": "lib/pitcore.aln",
+          "tests": [
+            "tests/pitcore_test.aln"
+          ],
+          "kRuns": 2,
+          "status": "KILLED_CONFIRMED",
+          "total": 2555,
+          "killed": 2386,
+          "timeout": 169,
+          "killedPlusTimeout": 2555,
+          "survived": 0,
+          "unviable": 0,
+          "suppressed": 0,
+          "flaky": 0,
+          "scoreBps": 10000,
+          "scorePct": 100,
+          "runs": [
+            {
+              "runIndex": 1,
+              "scoreBps": 10000,
+              "total": 2555,
+              "killed": 2386,
+              "timeout": 169,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 404064
+            },
+            {
+              "runIndex": 2,
+              "scoreBps": 10000,
+              "total": 2555,
+              "killed": 2386,
+              "timeout": 169,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 412401
+            }
+          ],
+          "baseline": {
+            "total": 4118,
+            "killedPlusTimeout": 2847,
+            "survived": 1271,
+            "unviable": 0,
+            "suppressed": 0,
+            "scoreBps": 6913,
+            "scorePct": 69.13
+          }
+        }
+      ]
+    },
+    {
+      "pkg": "quant",
+      "pass": true,
+      "verifiedAt": "2027-01-02T02:42:43.523Z",
+      "totalMutants": 1528,
+      "killed": 1527,
+      "timeout": 1,
+      "killedPlusTimeout": 1528,
+      "survived": 0,
+      "unviable": 0,
+      "suppressed": 18,
+      "flaky": 0,
+      "scoreBps": 10000,
+      "scorePct": 100,
+      "gates": {
+        "alienFmt": true,
+        "capsNoneStrictTypes": true,
+        "makeTest": true,
+        "dualGcDefaultAnd65536": true,
+        "zeroCrossFolderImports": true,
+        "zeroHostPaths": true,
+        "requiredFilesPresent": true
+      },
+      "baseline": {
+        "totalMutants": 1639,
+        "killedPlusTimeout": 1550,
+        "survived": 89,
+        "unviable": 0,
+        "suppressed": 0,
+        "scoreBps": 9456,
+        "scorePct": 94.56
+      },
+      "files": [
+        {
+          "file": "lib/quant.aln",
+          "tests": [
+            "tests/nf4_test.aln"
+          ],
+          "kRuns": 2,
+          "status": "KILLED_CONFIRMED",
+          "total": 0,
+          "killed": 0,
+          "timeout": 0,
+          "killedPlusTimeout": 0,
+          "survived": 0,
+          "unviable": 0,
+          "suppressed": 0,
+          "flaky": 0,
+          "scoreBps": 10000,
+          "scorePct": 100,
+          "runs": [
+            {
+              "runIndex": 1,
+              "scoreBps": 10000,
+              "total": 0,
+              "killed": 0,
+              "timeout": 0,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 720
+            },
+            {
+              "runIndex": 2,
+              "scoreBps": 10000,
+              "total": 0,
+              "killed": 0,
+              "timeout": 0,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 830
+            }
+          ],
+          "baseline": {
+            "total": 0,
+            "killedPlusTimeout": 0,
+            "survived": 0,
+            "unviable": 0,
+            "suppressed": 0,
+            "scoreBps": 10000,
+            "scorePct": 100
+          }
+        },
+        {
+          "file": "lib/quant/nf4.aln",
+          "tests": [
+            "tests/nf4_test.aln"
+          ],
+          "kRuns": 2,
+          "status": "KILLED_CONFIRMED",
+          "total": 350,
+          "killed": 350,
+          "timeout": 0,
+          "killedPlusTimeout": 350,
+          "survived": 0,
+          "unviable": 0,
+          "suppressed": 0,
+          "flaky": 0,
+          "scoreBps": 10000,
+          "scorePct": 100,
+          "runs": [
+            {
+              "runIndex": 1,
+              "scoreBps": 10000,
+              "total": 350,
+              "killed": 350,
+              "timeout": 0,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 52325
+            },
+            {
+              "runIndex": 2,
+              "scoreBps": 10000,
+              "total": 350,
+              "killed": 350,
+              "timeout": 0,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 50251
+            }
+          ],
+          "baseline": {
+            "total": 359,
+            "killedPlusTimeout": 337,
+            "survived": 22,
+            "unviable": 0,
+            "suppressed": 0,
+            "scoreBps": 9387,
+            "scorePct": 93.87
+          }
+        },
+        {
+          "file": "lib/quant/q4.aln",
+          "tests": [
+            "tests/q4_test.aln"
+          ],
+          "kRuns": 2,
+          "status": "KILLED_CONFIRMED",
+          "total": 792,
+          "killed": 792,
+          "timeout": 0,
+          "killedPlusTimeout": 792,
+          "survived": 0,
+          "unviable": 0,
+          "suppressed": 0,
+          "flaky": 0,
+          "scoreBps": 10000,
+          "scorePct": 100,
+          "runs": [
+            {
+              "runIndex": 1,
+              "scoreBps": 10000,
+              "total": 792,
+              "killed": 792,
+              "timeout": 0,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 110023
+            },
+            {
+              "runIndex": 2,
+              "scoreBps": 10000,
+              "total": 792,
+              "killed": 792,
+              "timeout": 0,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 93727
+            }
+          ],
+          "baseline": {
+            "total": 846,
+            "killedPlusTimeout": 815,
+            "survived": 31,
+            "unviable": 0,
+            "suppressed": 0,
+            "scoreBps": 9633,
+            "scorePct": 96.33
+          }
+        },
+        {
+          "file": "lib/quant/q8.aln",
+          "tests": [
+            "tests/q8_test.aln"
+          ],
+          "kRuns": 2,
+          "status": "KILLED_CONFIRMED",
+          "total": 386,
+          "killed": 385,
+          "timeout": 1,
+          "killedPlusTimeout": 386,
+          "survived": 0,
+          "unviable": 0,
+          "suppressed": 18,
+          "flaky": 0,
+          "scoreBps": 10000,
+          "scorePct": 100,
+          "runs": [
+            {
+              "runIndex": 1,
+              "scoreBps": 10000,
+              "total": 386,
+              "killed": 385,
+              "timeout": 1,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 18,
+              "elapsedMs": 74398
+            },
+            {
+              "runIndex": 2,
+              "scoreBps": 10000,
+              "total": 386,
+              "killed": 385,
+              "timeout": 1,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 18,
+              "elapsedMs": 76290
+            }
+          ],
+          "baseline": {
+            "total": 434,
+            "killedPlusTimeout": 398,
+            "survived": 36,
+            "unviable": 0,
+            "suppressed": 0,
+            "scoreBps": 9170,
+            "scorePct": 91.7
+          }
+        }
+      ]
+    },
+    {
+      "pkg": "redact",
+      "pass": true,
+      "verifiedAt": "2027-01-02T02:33:42.056Z",
+      "totalMutants": 630,
+      "killed": 590,
+      "timeout": 40,
+      "killedPlusTimeout": 630,
+      "survived": 0,
+      "unviable": 0,
+      "suppressed": 0,
+      "flaky": 0,
+      "scoreBps": 10000,
+      "scorePct": 100,
+      "gates": {
+        "alienFmt": true,
+        "capsNoneStrictTypes": true,
+        "makeTest": true,
+        "dualGcDefaultAnd65536": true,
+        "zeroCrossFolderImports": true,
+        "zeroHostPaths": true,
+        "requiredFilesPresent": true
+      },
+      "baseline": {
+        "totalMutants": 749,
+        "killedPlusTimeout": 683,
+        "survived": 66,
+        "unviable": 0,
+        "suppressed": 0,
+        "scoreBps": 9118,
+        "scorePct": 91.18
+      },
+      "files": [
+        {
+          "file": "lib/redact.aln",
+          "tests": [
+            "tests/vectors_test.aln"
+          ],
+          "kRuns": 2,
+          "status": "KILLED_CONFIRMED",
+          "total": 25,
+          "killed": 21,
+          "timeout": 4,
+          "killedPlusTimeout": 25,
+          "survived": 0,
+          "unviable": 0,
+          "suppressed": 0,
+          "flaky": 0,
+          "scoreBps": 10000,
+          "scorePct": 100,
+          "runs": [
+            {
+              "runIndex": 1,
+              "scoreBps": 10000,
+              "total": 25,
+              "killed": 21,
+              "timeout": 4,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 49392
+            },
+            {
+              "runIndex": 2,
+              "scoreBps": 10000,
+              "total": 25,
+              "killed": 21,
+              "timeout": 4,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 48007
+            }
+          ],
+          "baseline": {
+            "total": 55,
+            "killedPlusTimeout": 35,
+            "survived": 20,
+            "unviable": 0,
+            "suppressed": 0,
+            "scoreBps": 6363,
+            "scorePct": 63.63
+          }
+        },
+        {
+          "file": "lib/redact/ip_text.aln",
+          "tests": [
+            "tests/leaf_test.aln"
+          ],
+          "kRuns": 2,
+          "status": "KILLED_CONFIRMED",
+          "total": 124,
+          "killed": 114,
+          "timeout": 10,
+          "killedPlusTimeout": 124,
+          "survived": 0,
+          "unviable": 0,
+          "suppressed": 0,
+          "flaky": 0,
+          "scoreBps": 10000,
+          "scorePct": 100,
+          "runs": [
+            {
+              "runIndex": 1,
+              "scoreBps": 10000,
+              "total": 124,
+              "killed": 114,
+              "timeout": 10,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 105270
+            },
+            {
+              "runIndex": 2,
+              "scoreBps": 10000,
+              "total": 124,
+              "killed": 114,
+              "timeout": 10,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 105851
+            }
+          ],
+          "baseline": {
+            "total": 147,
+            "killedPlusTimeout": 135,
+            "survived": 12,
+            "unviable": 0,
+            "suppressed": 0,
+            "scoreBps": 9183,
+            "scorePct": 91.83
+          }
+        },
+        {
+          "file": "lib/redact/pan_luhn.aln",
+          "tests": [
+            "tests/leaf_test.aln"
+          ],
+          "kRuns": 2,
+          "status": "KILLED_CONFIRMED",
+          "total": 78,
+          "killed": 77,
+          "timeout": 1,
+          "killedPlusTimeout": 78,
+          "survived": 0,
+          "unviable": 0,
+          "suppressed": 0,
+          "flaky": 0,
+          "scoreBps": 10000,
+          "scorePct": 100,
+          "runs": [
+            {
+              "runIndex": 1,
+              "scoreBps": 10000,
+              "total": 78,
+              "killed": 77,
+              "timeout": 1,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 46653
+            },
+            {
+              "runIndex": 2,
+              "scoreBps": 10000,
+              "total": 78,
+              "killed": 77,
+              "timeout": 1,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 45866
+            }
+          ],
+          "baseline": {
+            "total": 77,
+            "killedPlusTimeout": 77,
+            "survived": 0,
+            "unviable": 0,
+            "suppressed": 0,
+            "scoreBps": 10000,
+            "scorePct": 100
+          }
+        },
+        {
+          "file": "lib/redact/pii_scan.aln",
+          "tests": [
+            "tests/leaf_test.aln"
+          ],
+          "kRuns": 2,
+          "status": "KILLED_CONFIRMED",
+          "total": 183,
+          "killed": 176,
+          "timeout": 7,
+          "killedPlusTimeout": 183,
+          "survived": 0,
+          "unviable": 0,
+          "suppressed": 0,
+          "flaky": 0,
+          "scoreBps": 10000,
+          "scorePct": 100,
+          "runs": [
+            {
+              "runIndex": 1,
+              "scoreBps": 10000,
+              "total": 183,
+              "killed": 176,
+              "timeout": 7,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 107563
+            },
+            {
+              "runIndex": 2,
+              "scoreBps": 10000,
+              "total": 183,
+              "killed": 176,
+              "timeout": 7,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 96391
+            }
+          ],
+          "baseline": {
+            "total": 216,
+            "killedPlusTimeout": 200,
+            "survived": 16,
+            "unviable": 0,
+            "suppressed": 0,
+            "scoreBps": 9259,
+            "scorePct": 92.59
+          }
+        },
+        {
+          "file": "lib/redact/secret_scan.aln",
+          "tests": [
+            "tests/leaf_test.aln"
+          ],
+          "kRuns": 2,
+          "status": "KILLED_CONFIRMED",
+          "total": 220,
+          "killed": 202,
+          "timeout": 18,
+          "killedPlusTimeout": 220,
+          "survived": 0,
+          "unviable": 0,
+          "suppressed": 0,
+          "flaky": 0,
+          "scoreBps": 10000,
+          "scorePct": 100,
+          "runs": [
+            {
+              "runIndex": 1,
+              "scoreBps": 10000,
+              "total": 220,
+              "killed": 202,
+              "timeout": 18,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 177573
+            },
+            {
+              "runIndex": 2,
+              "scoreBps": 10000,
+              "total": 220,
+              "killed": 202,
+              "timeout": 18,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 160218
+            }
+          ],
+          "baseline": {
+            "total": 254,
+            "killedPlusTimeout": 236,
+            "survived": 18,
+            "unviable": 0,
+            "suppressed": 0,
+            "scoreBps": 9291,
+            "scorePct": 92.91
+          }
+        }
+      ]
+    },
+    {
+      "pkg": "rope",
+      "pass": true,
+      "verifiedAt": "2027-01-02T01:59:43.727Z",
+      "totalMutants": 79,
+      "killed": 79,
+      "timeout": 0,
+      "killedPlusTimeout": 79,
+      "survived": 0,
+      "unviable": 0,
+      "suppressed": 0,
+      "flaky": 0,
+      "scoreBps": 10000,
+      "scorePct": 100,
+      "gates": {
+        "alienFmt": true,
+        "capsNoneStrictTypes": true,
+        "makeTest": true,
+        "dualGcDefaultAnd65536": true,
+        "zeroCrossFolderImports": true,
+        "zeroHostPaths": true,
+        "requiredFilesPresent": true
+      },
+      "baseline": {
+        "totalMutants": 73,
+        "killedPlusTimeout": 65,
+        "survived": 8,
+        "unviable": 0,
+        "suppressed": 0,
+        "scoreBps": 8904,
+        "scorePct": 89.04
+      },
+      "files": [
+        {
+          "file": "lib/rope.aln",
+          "tests": [
+            "tests/rope_test.aln"
+          ],
+          "kRuns": 2,
+          "status": "KILLED_CONFIRMED",
+          "total": 79,
+          "killed": 79,
+          "timeout": 0,
+          "killedPlusTimeout": 79,
+          "survived": 0,
+          "unviable": 0,
+          "suppressed": 0,
+          "flaky": 0,
+          "scoreBps": 10000,
+          "scorePct": 100,
+          "runs": [
+            {
+              "runIndex": 1,
+              "scoreBps": 10000,
+              "total": 79,
+              "killed": 79,
+              "timeout": 0,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 27701
+            },
+            {
+              "runIndex": 2,
+              "scoreBps": 10000,
+              "total": 79,
+              "killed": 79,
+              "timeout": 0,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 36533
+            }
+          ],
+          "baseline": {
+            "total": 73,
+            "killedPlusTimeout": 65,
+            "survived": 8,
+            "unviable": 0,
+            "suppressed": 0,
+            "scoreBps": 8904,
+            "scorePct": 89.04
+          }
+        }
+      ]
+    },
+    {
+      "pkg": "safetensors",
+      "pass": true,
+      "verifiedAt": "2027-01-02T02:19:19.103Z",
+      "totalMutants": 193,
+      "killed": 191,
+      "timeout": 2,
+      "killedPlusTimeout": 193,
+      "survived": 0,
+      "unviable": 0,
+      "suppressed": 0,
+      "flaky": 0,
+      "scoreBps": 10000,
+      "scorePct": 100,
+      "gates": {
+        "alienFmt": true,
+        "capsNoneStrictTypes": true,
+        "makeTest": true,
+        "dualGcDefaultAnd65536": true,
+        "zeroCrossFolderImports": true,
+        "zeroHostPaths": true,
+        "requiredFilesPresent": true
+      },
+      "baseline": {
+        "totalMutants": 200,
+        "killedPlusTimeout": 164,
+        "survived": 36,
+        "unviable": 0,
+        "suppressed": 0,
+        "scoreBps": 8200,
+        "scorePct": 82
+      },
+      "files": [
+        {
+          "file": "lib/safetensors.aln",
+          "tests": [
+            "tests/safetensors_test.aln"
+          ],
+          "kRuns": 2,
+          "status": "KILLED_CONFIRMED",
+          "total": 193,
+          "killed": 191,
+          "timeout": 2,
+          "killedPlusTimeout": 193,
+          "survived": 0,
+          "unviable": 0,
+          "suppressed": 0,
+          "flaky": 0,
+          "scoreBps": 10000,
+          "scorePct": 100,
+          "runs": [
+            {
+              "runIndex": 1,
+              "scoreBps": 10000,
+              "total": 193,
+              "killed": 191,
+              "timeout": 2,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 100229
+            },
+            {
+              "runIndex": 2,
+              "scoreBps": 10000,
+              "total": 193,
+              "killed": 191,
+              "timeout": 2,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 100317
+            }
+          ],
+          "baseline": {
+            "total": 200,
+            "killedPlusTimeout": 164,
+            "survived": 36,
+            "unviable": 0,
+            "suppressed": 0,
+            "scoreBps": 8200,
+            "scorePct": 82
+          }
+        }
+      ]
+    },
+    {
+      "pkg": "statbench",
+      "pass": true,
+      "verifiedAt": "2027-01-02T02:06:26.254Z",
+      "totalMutants": 109,
+      "killed": 103,
+      "timeout": 6,
+      "killedPlusTimeout": 109,
+      "survived": 0,
+      "unviable": 0,
+      "suppressed": 0,
+      "flaky": 0,
+      "scoreBps": 10000,
+      "scorePct": 100,
+      "gates": {
+        "alienFmt": true,
+        "capsNoneStrictTypes": true,
+        "makeTest": true,
+        "dualGcDefaultAnd65536": true,
+        "zeroCrossFolderImports": true,
+        "zeroHostPaths": true,
+        "requiredFilesPresent": true
+      },
+      "baseline": {
+        "totalMutants": 127,
+        "killedPlusTimeout": 115,
+        "survived": 12,
+        "unviable": 0,
+        "suppressed": 0,
+        "scoreBps": 9055,
+        "scorePct": 90.55
+      },
+      "files": [
+        {
+          "file": "lib/statbench.aln",
+          "tests": [
+            "tests/statbench_test.aln"
+          ],
+          "kRuns": 2,
+          "status": "KILLED_CONFIRMED",
+          "total": 109,
+          "killed": 103,
+          "timeout": 6,
+          "killedPlusTimeout": 109,
+          "survived": 0,
+          "unviable": 0,
+          "suppressed": 0,
+          "flaky": 0,
+          "scoreBps": 10000,
+          "scorePct": 100,
+          "runs": [
+            {
+              "runIndex": 1,
+              "scoreBps": 10000,
+              "total": 109,
+              "killed": 103,
+              "timeout": 6,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 53314
+            },
+            {
+              "runIndex": 2,
+              "scoreBps": 10000,
+              "total": 109,
+              "killed": 103,
+              "timeout": 6,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 48686
+            }
+          ],
+          "baseline": {
+            "total": 127,
+            "killedPlusTimeout": 115,
+            "survived": 12,
+            "unviable": 0,
+            "suppressed": 0,
+            "scoreBps": 9055,
+            "scorePct": 90.55
+          }
+        }
+      ]
+    },
+    {
+      "pkg": "subtitle",
+      "pass": true,
+      "verifiedAt": "2027-01-02T02:25:30.238Z",
+      "totalMutants": 198,
+      "killed": 192,
+      "timeout": 6,
+      "killedPlusTimeout": 198,
+      "survived": 0,
+      "unviable": 0,
+      "suppressed": 0,
+      "flaky": 0,
+      "scoreBps": 10000,
+      "scorePct": 100,
+      "gates": {
+        "alienFmt": true,
+        "capsNoneStrictTypes": true,
+        "makeTest": true,
+        "dualGcDefaultAnd65536": true,
+        "zeroCrossFolderImports": true,
+        "zeroHostPaths": true,
+        "requiredFilesPresent": true
+      },
+      "baseline": {
+        "totalMutants": 188,
+        "killedPlusTimeout": 153,
+        "survived": 35,
+        "unviable": 0,
+        "suppressed": 0,
+        "scoreBps": 8138,
+        "scorePct": 81.38
+      },
+      "files": [
+        {
+          "file": "lib/subtitle.aln",
+          "tests": [
+            "tests/subtitle_test.aln"
+          ],
+          "kRuns": 2,
+          "status": "KILLED_CONFIRMED",
+          "total": 198,
+          "killed": 192,
+          "timeout": 6,
+          "killedPlusTimeout": 198,
+          "survived": 0,
+          "unviable": 0,
+          "suppressed": 0,
+          "flaky": 0,
+          "scoreBps": 10000,
+          "scorePct": 100,
+          "runs": [
+            {
+              "runIndex": 1,
+              "scoreBps": 10000,
+              "total": 198,
+              "killed": 192,
+              "timeout": 6,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 207946
+            },
+            {
+              "runIndex": 2,
+              "scoreBps": 10000,
+              "total": 198,
+              "killed": 192,
+              "timeout": 6,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 215350
+            }
+          ],
+          "baseline": {
+            "total": 188,
+            "killedPlusTimeout": 153,
+            "survived": 35,
+            "unviable": 0,
+            "suppressed": 0,
+            "scoreBps": 8138,
+            "scorePct": 81.38
+          }
+        }
+      ]
+    },
+    {
+      "pkg": "think",
+      "pass": true,
+      "verifiedAt": "2027-01-02T02:06:26.254Z",
+      "totalMutants": 38,
+      "killed": 36,
+      "timeout": 2,
+      "killedPlusTimeout": 38,
+      "survived": 0,
+      "unviable": 0,
+      "suppressed": 0,
+      "flaky": 0,
+      "scoreBps": 10000,
+      "scorePct": 100,
+      "gates": {
+        "alienFmt": true,
+        "capsNoneStrictTypes": true,
+        "makeTest": true,
+        "dualGcDefaultAnd65536": true,
+        "zeroCrossFolderImports": true,
+        "zeroHostPaths": true,
+        "requiredFilesPresent": true
+      },
+      "baseline": {
+        "totalMutants": 49,
+        "killedPlusTimeout": 44,
+        "survived": 5,
+        "unviable": 0,
+        "suppressed": 0,
+        "scoreBps": 8979,
+        "scorePct": 89.79
+      },
+      "files": [
+        {
+          "file": "lib/think.aln",
+          "tests": [
+            "tests/think_test.aln"
+          ],
+          "kRuns": 2,
+          "status": "KILLED_CONFIRMED",
+          "total": 38,
+          "killed": 36,
+          "timeout": 2,
+          "killedPlusTimeout": 38,
+          "survived": 0,
+          "unviable": 0,
+          "suppressed": 0,
+          "flaky": 0,
+          "scoreBps": 10000,
+          "scorePct": 100,
+          "runs": [
+            {
+              "runIndex": 1,
+              "scoreBps": 10000,
+              "total": 38,
+              "killed": 36,
+              "timeout": 2,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 15327
+            },
+            {
+              "runIndex": 2,
+              "scoreBps": 10000,
+              "total": 38,
+              "killed": 36,
+              "timeout": 2,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 14588
+            }
+          ],
+          "baseline": {
+            "total": 49,
+            "killedPlusTimeout": 44,
+            "survived": 5,
+            "unviable": 0,
+            "suppressed": 0,
+            "scoreBps": 8979,
+            "scorePct": 89.79
+          }
+        }
+      ]
+    },
+    {
+      "pkg": "tokenizer",
+      "pass": true,
+      "verifiedAt": "2027-01-02T03:05:52.027Z",
+      "totalMutants": 639,
+      "killed": 594,
+      "timeout": 45,
+      "killedPlusTimeout": 639,
+      "survived": 0,
+      "unviable": 0,
+      "suppressed": 0,
+      "flaky": 0,
+      "scoreBps": 10000,
+      "scorePct": 100,
+      "gates": {
+        "alienFmt": true,
+        "capsNoneStrictTypes": true,
+        "makeTest": true,
+        "dualGcDefaultAnd65536": true,
+        "zeroCrossFolderImports": true,
+        "zeroHostPaths": true,
+        "requiredFilesPresent": true
+      },
+      "baseline": {
+        "totalMutants": 941,
+        "killedPlusTimeout": 452,
+        "survived": 489,
+        "unviable": 0,
+        "suppressed": 0,
+        "scoreBps": 4803,
+        "scorePct": 48.03
+      },
+      "files": [
+        {
+          "file": "lib/tokenizer.aln",
+          "tests": [
+            "tests/vectors_test.aln"
+          ],
+          "kRuns": 2,
+          "status": "KILLED_CONFIRMED",
+          "total": 639,
+          "killed": 594,
+          "timeout": 45,
+          "killedPlusTimeout": 639,
+          "survived": 0,
+          "unviable": 0,
+          "suppressed": 0,
+          "flaky": 0,
+          "scoreBps": 10000,
+          "scorePct": 100,
+          "runs": [
+            {
+              "runIndex": 1,
+              "scoreBps": 10000,
+              "total": 639,
+              "killed": 594,
+              "timeout": 45,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 243296
+            },
+            {
+              "runIndex": 2,
+              "scoreBps": 10000,
+              "total": 639,
+              "killed": 594,
+              "timeout": 45,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 232207
+            }
+          ],
+          "baseline": {
+            "total": 941,
+            "killedPlusTimeout": 452,
+            "survived": 489,
+            "unviable": 0,
+            "suppressed": 0,
+            "scoreBps": 4803,
+            "scorePct": 48.03
+          }
+        }
+      ]
+    },
+    {
+      "pkg": "topk",
+      "pass": true,
+      "verifiedAt": "2027-01-02T02:02:37.680Z",
+      "totalMutants": 60,
+      "killed": 58,
+      "timeout": 2,
+      "killedPlusTimeout": 60,
+      "survived": 0,
+      "unviable": 0,
+      "suppressed": 0,
+      "flaky": 0,
+      "scoreBps": 10000,
+      "scorePct": 100,
+      "gates": {
+        "alienFmt": true,
+        "capsNoneStrictTypes": true,
+        "makeTest": true,
+        "dualGcDefaultAnd65536": true,
+        "zeroCrossFolderImports": true,
+        "zeroHostPaths": true,
+        "requiredFilesPresent": true
+      },
+      "baseline": {
+        "totalMutants": 50,
+        "killedPlusTimeout": 46,
+        "survived": 4,
+        "unviable": 0,
+        "suppressed": 0,
+        "scoreBps": 9200,
+        "scorePct": 92
+      },
+      "files": [
+        {
+          "file": "lib/topk.aln",
+          "tests": [
+            "tests/topk_test.aln"
+          ],
+          "kRuns": 2,
+          "status": "KILLED_CONFIRMED",
+          "total": 60,
+          "killed": 58,
+          "timeout": 2,
+          "killedPlusTimeout": 60,
+          "survived": 0,
+          "unviable": 0,
+          "suppressed": 0,
+          "flaky": 0,
+          "scoreBps": 10000,
+          "scorePct": 100,
+          "runs": [
+            {
+              "runIndex": 1,
+              "scoreBps": 10000,
+              "total": 60,
+              "killed": 58,
+              "timeout": 2,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 32873
+            },
+            {
+              "runIndex": 2,
+              "scoreBps": 10000,
+              "total": 60,
+              "killed": 58,
+              "timeout": 2,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 23666
+            }
+          ],
+          "baseline": {
+            "total": 50,
+            "killedPlusTimeout": 46,
+            "survived": 4,
+            "unviable": 0,
+            "suppressed": 0,
+            "scoreBps": 9200,
+            "scorePct": 92
+          }
+        }
+      ]
+    },
+    {
+      "pkg": "wcag",
+      "pass": true,
+      "verifiedAt": "2027-01-02T02:06:26.254Z",
+      "totalMutants": 151,
+      "killed": 151,
+      "timeout": 0,
+      "killedPlusTimeout": 151,
+      "survived": 0,
+      "unviable": 0,
+      "suppressed": 0,
+      "flaky": 0,
+      "scoreBps": 10000,
+      "scorePct": 100,
+      "gates": {
+        "alienFmt": true,
+        "capsNoneStrictTypes": true,
+        "makeTest": true,
+        "dualGcDefaultAnd65536": true,
+        "zeroCrossFolderImports": true,
+        "zeroHostPaths": true,
+        "requiredFilesPresent": true
+      },
+      "baseline": {
+        "totalMutants": 156,
+        "killedPlusTimeout": 123,
+        "survived": 33,
+        "unviable": 0,
+        "suppressed": 0,
+        "scoreBps": 7884,
+        "scorePct": 78.84
+      },
+      "files": [
+        {
+          "file": "lib/wcag.aln",
+          "tests": [
+            "tests/wcag_test.aln"
+          ],
+          "kRuns": 2,
+          "status": "KILLED_CONFIRMED",
+          "total": 151,
+          "killed": 151,
+          "timeout": 0,
+          "killedPlusTimeout": 151,
+          "survived": 0,
+          "unviable": 0,
+          "suppressed": 0,
+          "flaky": 0,
+          "scoreBps": 10000,
+          "scorePct": 100,
+          "runs": [
+            {
+              "runIndex": 1,
+              "scoreBps": 10000,
+              "total": 151,
+              "killed": 151,
+              "timeout": 0,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 24859
+            },
+            {
+              "runIndex": 2,
+              "scoreBps": 10000,
+              "total": 151,
+              "killed": 151,
+              "timeout": 0,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 31864
+            }
+          ],
+          "baseline": {
+            "total": 156,
+            "killedPlusTimeout": 123,
+            "survived": 33,
+            "unviable": 0,
+            "suppressed": 0,
+            "scoreBps": 7884,
+            "scorePct": 78.84
+          }
+        }
+      ]
+    },
+    {
+      "pkg": "wer",
+      "pass": true,
+      "verifiedAt": "2027-01-02T02:26:16.824Z",
+      "totalMutants": 340,
+      "killed": 324,
+      "timeout": 16,
+      "killedPlusTimeout": 340,
+      "survived": 0,
+      "unviable": 0,
+      "suppressed": 0,
+      "flaky": 0,
+      "scoreBps": 10000,
+      "scorePct": 100,
+      "gates": {
+        "alienFmt": true,
+        "capsNoneStrictTypes": true,
+        "makeTest": true,
+        "dualGcDefaultAnd65536": true,
+        "zeroCrossFolderImports": true,
+        "zeroHostPaths": true,
+        "requiredFilesPresent": true
+      },
+      "baseline": {
+        "totalMutants": 380,
+        "killedPlusTimeout": 266,
+        "survived": 114,
+        "unviable": 0,
+        "suppressed": 0,
+        "scoreBps": 7000,
+        "scorePct": 70
+      },
+      "files": [
+        {
+          "file": "lib/wer.aln",
+          "tests": [
+            "tests/wer_test.aln"
+          ],
+          "kRuns": 2,
+          "status": "KILLED_CONFIRMED",
+          "total": 340,
+          "killed": 324,
+          "timeout": 16,
+          "killedPlusTimeout": 340,
+          "survived": 0,
+          "unviable": 0,
+          "suppressed": 0,
+          "flaky": 0,
+          "scoreBps": 10000,
+          "scorePct": 100,
+          "runs": [
+            {
+              "runIndex": 1,
+              "scoreBps": 10000,
+              "total": 340,
+              "killed": 324,
+              "timeout": 16,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 277545
+            },
+            {
+              "runIndex": 2,
+              "scoreBps": 10000,
+              "total": 340,
+              "killed": 324,
+              "timeout": 16,
+              "survived": 0,
+              "unviable": 0,
+              "suppressed": 0,
+              "elapsedMs": 269604
+            }
+          ],
+          "baseline": {
+            "total": 380,
+            "killedPlusTimeout": 266,
+            "survived": 114,
+            "unviable": 0,
+            "suppressed": 0,
+            "scoreBps": 7000,
+            "scorePct": 70
+          }
+        }
+      ]
+    }
+  ]
+}

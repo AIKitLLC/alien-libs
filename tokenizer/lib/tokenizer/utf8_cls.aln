@@ -1,0 +1,273 @@
+;;; lib/tokenizer/utf8_cls.aln -- 256-byte ASCII LUTs, GPT-2 ByteLevel decode LUT, and Pre-Tokenizer splitters.
+;;; Pure stdlib-only leaf (--caps none --strict-types, zero package imports).
+
+(module tokenizer.utf8_cls
+  (import unicode_data_prop :as gc)
+  (import unicode_utf8 :as u8)
+  (export ByteLuts make-ByteLuts ByteLuts-cls ByteLuts-kind ByteLuts-contr
+          build-byte-luts build-cp2b bpe-str->raw
+          utf8-step char-cls-step find-next-digit
+          next-piece-end split-piece-end)
+
+  ;; 256-byte ASCII pre-tokenizer lookup tables.
+  ;;   cls: 0=punct/symbol, 1=letter, 2=digit, 3=ws (for ASCII bytes 0..127; 0 for >=128)
+  ;;   kind: 0=punct, 1=ascii-letter, 2=ascii-digit, 3=other-ascii-ws, 4=apos, 5=space(32), 6=non-ascii
+  ;;   contr: 1 for [stmd], 101 ('e') for [rv], 108 ('l') for [l], 0 otherwise (strictly lowercase)
+  (struct ByteLuts
+    (cls u8-vec)
+    (kind u8-vec)
+    (contr u8-vec))
+
+  ;; ---- 256-Byte ASCII LUT Construction ----
+
+  (def- ascii-letter-byte? ((b i64)) -> bool
+    (or (and (fx>= b 65) (fx<= b 90)) (and (fx>= b 97) (fx<= b 122))))
+
+  (def- digit-byte? ((b i64)) -> bool
+    (and (fx>= b 48) (fx<= b 57)))
+
+  (def- ws-byte? ((b i64)) -> bool
+    (or (fx= b 32) (and (fx>= b 9) (fx<= b 13))))
+
+  ;; Bytes 0..255 kept unchanged by GPT-2 ByteLevel encoding: [33..126] U [161..172] U [174..255].
+  (def- gpt2-kept-byte? ((b i64)) -> bool
+    (or (and (fx>= b 33) (fx<= b 126))
+        (and (fx>= b 161) (not (fx= b 173)))))
+
+  ;; Returns exact Unicode regex class for ASCII byte b: 0=P, 1=L, 2=N, 3=S.
+  (def- compute-ascii-cls ((b i64)) -> i64
+    (cond
+      ((ascii-letter-byte? b) 1)
+      ((digit-byte? b) 2)
+      ((ws-byte? b) 3)
+      (t 0)))
+
+  ;; Start-kind dispatch: 0=punct, 1=letter, 2=digit, 3=other-ws, 4=apos, 5=space, 6=non-ascii-lead.
+  ;; Bytes 128..193 are always ill-formed UTF-8 (class 0, step 1), so >=194 is the first valid multi-byte lead.
+  (def- compute-start-kind ((b i64) (c i64)) -> i64
+    (cond
+      ((fx>= b 194) 6)
+      ((fx= b 32) 5)
+      ((fx= b 39) 4)
+      (t c)))
+
+  ;; Strictly lowercase English contraction LUT matching HF GPT-2/SmolLM2 ByteLevel regex.
+  (def- build-contr-lut () -> u8-vec
+    (let* (((t0 !u8-vec) (u8-vec-make 256 0))
+           ((t1 !u8-vec) (u8-vec-set (u8-vec-set t0 115 1) 116 1))
+           ((t2 !u8-vec) (u8-vec-set (u8-vec-set t1 109 1) 100 1))
+           ((t3 !u8-vec) (u8-vec-set (u8-vec-set t2 114 101) 118 101)))
+      (u8-vec-set t3 108 108)))
+
+  (def- fill-byte-luts-loop ((b i64) (cls !u8-vec) (kind !u8-vec) (contr u8-vec)) -> ByteLuts
+    (if (fx>= b 256)
+      (make-ByteLuts cls kind contr)
+      (let* ((c (compute-ascii-cls b))
+             (k (compute-start-kind b c))
+             ((cls1 !u8-vec) (u8-vec-set cls b c))
+             ((kind1 !u8-vec) (u8-vec-set kind b k)))
+        (fill-byte-luts-loop (fx+ b 1) cls1 kind1 contr))))
+
+  (def build-byte-luts () -> ByteLuts
+    (fill-byte-luts-loop 0 (u8-vec-make 256 0) (u8-vec-make 256 0) (build-contr-lut)))
+
+  ;; ---- Strict UTF-8 Codepoint Decoding & O(1) Unicode Class Classification ----
+
+  ;; Exact Unicode regex class for a non-ASCII scalar value (0=P, 1=L, 2=N, 3=S).
+  ;; General_Category indices: Ll..Lu = 5..9, Nd..No = 13..15, Zl..Zs = 27..29; plus U+0085 (NEL).
+  (def- non-ascii-cp-class ((cp i64)) -> i64
+    (let ((g (gc/gc-of cp)))
+      (cond
+        ((and (fx>= g 5) (fx<= g 9)) 1)
+        ((and (fx>= g 13) (fx<= g 15)) 2)
+        ((or (fx>= g 27) (fx= cp 133)) 3)
+        (t 0))))
+
+  ;; Decodes non-ASCII UTF-8 at s[i..n), returning packed `(cls << 3) | step`.
+  ;; Ill-formed/truncated/out-of-range UTF-8 safely falls back to class 0, step 1 (never swallows ASCII).
+  (def- non-ascii-cls-step ((s str) (i i64) (n i64)) -> i64
+    (let ((d (u8/dec s i n)))
+      (if (fx= d -1)
+        1
+        (fxor (fxshl (non-ascii-cp-class (fxshr d 3)) 3) (fxand d 7)))))
+
+  ;; Returns packed `(cls << 3) | step` for any byte offset `i < n`.
+  (def char-cls-step ((s str) (i i64) (n i64) (cls-lut u8-vec)) -> i64
+    (let ((b0 (byte s i)))
+      (if (fx< b0 194)
+        (fxor (fxshl (u8-vec-ref cls-lut b0) 3) 1)
+        (non-ascii-cls-step s i n))))
+
+  ;; Returns UTF-8 byte length (1..4) at s[i..n), or 1 for ill-formed bytes.
+  (def utf8-step ((s str) (i i64) (n i64)) -> i64
+    (let ((d (u8/dec s i n)))
+      (if (fx= d -1) 1 (fxand d 7))))
+
+  ;; ---- GPT-2 Byte-Level 324-Entry Unicode->Byte LUT ----
+
+  (def- build-cp2b-loop ((b i64) (extra-cp i64) (tbl !i32-vec)) -> i32-vec
+    (cond
+      ((fx= b 256) tbl)
+      ((gpt2-kept-byte? b)
+       (build-cp2b-loop (fx+ b 1) extra-cp (i32-vec-set tbl b b)))
+      (t
+       (build-cp2b-loop (fx+ b 1) (fx+ extra-cp 1) (i32-vec-set tbl extra-cp b)))))
+
+  (def build-cp2b () -> i32-vec
+    (build-cp2b-loop 0 256 (i32-vec-make 324 -1)))
+
+  (def- bpe-str->raw-loop ((tok str) (i i64) (n i64) (cp2b i32-vec) (sb !strbuf)) -> str
+    (if (fx>= i n)
+      (strbuf-to-str sb)
+      (let* ((d (u8/dec tok i n))
+             (cp (fxshr d 3))
+             (step (fxand d 7))
+             (mapped (if (fx< cp 324) (i32-vec-ref cp2b cp) -1)))
+        (bpe-str->raw-loop tok (fx+ i step) n cp2b
+                           (if (fx>= mapped 0)
+                             (strbuf-push-byte! sb mapped)
+                             (strbuf-push-slice! sb tok i (fx+ i step)))))))
+
+  (def bpe-str->raw ((tok str) (cp2b i32-vec)) -> str
+    (bpe-str->raw-loop tok 0 (len tok) cp2b (strbuf-new (len tok))))
+
+  ;; ---- O(1) LUT-Driven Pre-Tokenizer Splitting (Exact GPT-2 ByteLevel + Split + Digits Regex) ----
+
+  (def- match-contraction-2 ((s str) (i2 i64) (n i64) (exp i64) (ci-mask i64)) -> i64
+    (if (and (fx< i2 n) (fx= (fxor (byte s i2) ci-mask) exp))
+      (fx+ i2 1)
+      -1))
+
+  (def- match-contraction ((s str) (i i64) (n i64) (contr u8-vec) (ci-mask i64)) -> i64
+    (let ((i1 (fx+ i 1)))
+      (if (fx>= i1 n)
+        -1
+        (let ((tag (u8-vec-ref contr (fxor (byte s i1) ci-mask))))
+          (cond
+            ((fx= tag 0) -1)
+            ((fx= tag 1) (fx+ i 2))
+            (t (match-contraction-2 s (fx+ i 2) n tag ci-mask)))))))
+
+  (def- scan-cls-run ((s str) (i i64) (n i64) (target i64) (cls-lut u8-vec)) -> i64
+    (if (fx>= i n)
+      i
+      (let ((b0 (byte s i)))
+        (if (fx< b0 194)
+          (if (fx= (u8-vec-ref cls-lut b0) target)
+            (scan-cls-run s (fx+ i 1) n target cls-lut)
+            i)
+          (let ((cs (non-ascii-cls-step s i n)))
+            (if (fx= (fxshr cs 3) target)
+              (scan-cls-run s (fx+ i (fxand cs 7)) n target cls-lut)
+              i))))))
+
+  (def- scan-ws-end ((s str) (i i64) (n i64) (start i64) (prev i64) (cls-lut u8-vec)) -> i64
+    (if (fx>= i n)
+      i
+      (let ((cs (char-cls-step s i n cls-lut)))
+        (cond
+          ((fx= (fxshr cs 3) 3)
+           (scan-ws-end s (fx+ i (fxand cs 7)) n start i cls-lut))
+          ((fx> prev start) prev)
+          (t i)))))
+
+  (def- next-piece-space ((s str) (i i64) (n i64) (cls-lut u8-vec)) -> i64
+    (let ((nx (fx+ i 1)))
+      (if (fx>= nx n)
+        nx
+        (let* ((cs (char-cls-step s nx n cls-lut))
+               (c1 (fxshr cs 3))
+               (nx2 (fx+ nx (fxand cs 7))))
+          (if (fx= c1 3)
+            (scan-ws-end s nx2 n i nx cls-lut)
+            (scan-cls-run s nx2 n c1 cls-lut))))))
+
+  (def- next-piece-apos ((s str) (i i64) (n i64) (luts ByteLuts)) -> i64
+    (let ((ce (match-contraction s i n (ByteLuts-contr luts) 0)))
+      (if (fx= ce -1)
+        (scan-cls-run s (fx+ i 1) n 0 (ByteLuts-cls luts))
+        ce)))
+
+  (def- next-piece-non-ascii ((s str) (i i64) (n i64) (cls-lut u8-vec)) -> i64
+    (let* ((cs (non-ascii-cls-step s i n))
+           (c (fxshr cs 3))
+           (nx (fx+ i (fxand cs 7))))
+      (if (fx= c 3)
+        (scan-ws-end s nx n i i cls-lut)
+        (scan-cls-run s nx n c cls-lut))))
+
+  ;; Computes end index (> i) of the next ByteLevel pre-tokenizer piece inside s[i..n).
+  (def next-piece-end ((s str) (i i64) (n i64) (luts ByteLuts)) -> i64
+    (let ((kind (u8-vec-ref (ByteLuts-kind luts) (byte s i)))
+          (cls-lut (ByteLuts-cls luts)))
+      (cond
+        ((fx= kind 5) (next-piece-space s i n cls-lut))
+        ((fx= kind 1) (scan-cls-run s (fx+ i 1) n 1 cls-lut))
+        ((fx= kind 6) (next-piece-non-ascii s i n cls-lut))
+        ((fx= kind 4) (next-piece-apos s i n luts))
+        ((fx= kind 3) (scan-ws-end s (fx+ i 1) n i i cls-lut))
+        (t (scan-cls-run s (fx+ i 1) n kind cls-lut)))))
+
+  ;; ---- Qwen 2/3 and Llama 3 Split Regex ----
+
+  (def- newline? ((b i64)) -> bool (or (fx= b 10) (fx= b 13)))
+
+  (def- scan-newlines ((s str) (i i64) (n i64)) -> i64
+    (if (and (fx< i n) (newline? (byte s i))) (scan-newlines s (fx+ i 1) n) i))
+
+  (def- scan-digits ((s str) (i i64) (n i64) (k i64) (cls-lut u8-vec)) -> i64
+    (if (or (fx>= i n) (fx= k 0))
+      i
+      (let ((cs (char-cls-step s i n cls-lut)))
+        (if (fx= (fxshr cs 3) 2)
+          (scan-digits s (fx+ i (fxand cs 7)) n (fx- k 1) cls-lut)
+          i))))
+
+  (def- split-ws-loop ((s str) (i i64) (n i64) (start i64) (prev i64) (last-nl i64) (cls-lut u8-vec)) -> i64
+    (if (fx>= i n)
+      (if (fx> last-nl start) last-nl i)
+      (let ((cs (char-cls-step s i n cls-lut)))
+        (cond
+          ((fx= (fxshr cs 3) 3)
+           (let* ((nx (fx+ i (fxand cs 7)))
+                  (nl (if (newline? (byte s i)) nx last-nl)))
+             (split-ws-loop s nx n start i nl cls-lut)))
+          ((fx> last-nl start) last-nl)
+          ((fx> prev start) prev)
+          (t i)))))
+
+  (def- split-symbols ((s str) (j i64) (n i64) (cls-lut u8-vec)) -> i64
+    (scan-newlines s (scan-cls-run s j n 0 cls-lut) n))
+
+  (def- split-lead ((s str) (i i64) (n i64) (c i64) (step i64) (cls-lut u8-vec)) -> i64
+    (let* ((nx (fx+ i step))
+           (b0 (byte s i))
+           (c1 (if (fx< nx n) (fxshr (char-cls-step s nx n cls-lut) 3) 3)))
+      (cond
+        ((and (fx= c1 1) (not (newline? b0))) (scan-cls-run s nx n 1 cls-lut))
+        ((fx= c 0) (split-symbols s nx n cls-lut))
+        ((and (fx= c1 0) (fx= b0 32)) (split-symbols s nx n cls-lut))
+        (t (split-ws-loop s nx n i i (if (newline? b0) nx i) cls-lut)))))
+
+  ;; End (> i) of the next piece under the Split regex with at most `digits` digits per piece.
+  (def split-piece-end ((s str) (i i64) (n i64) (digits i64) (luts ByteLuts)) -> i64
+    (let* ((cls-lut (ByteLuts-cls luts))
+           (ce (if (fx= (byte s i) 39) (match-contraction s i n (ByteLuts-contr luts) 32) -1)))
+      (if (fx= ce -1)
+        (let* ((cs (char-cls-step s i n cls-lut))
+               (c (fxshr cs 3))
+               (step (fxand cs 7)))
+          (cond
+            ((fx= c 1) (scan-cls-run s (fx+ i step) n 1 cls-lut))
+            ((fx= c 2) (scan-digits s (fx+ i step) n (fx- digits 1) cls-lut))
+            (t (split-lead s i n c step cls-lut))))
+        ce)))
+
+  ;; Finds the byte offset of the next Unicode \p{N} code point in s[i..end), or `end`.
+  (def find-next-digit ((s str) (i i64) (end i64) (cls-lut u8-vec)) -> i64
+    (if (fx>= i end)
+      end
+      (let ((cs (char-cls-step s i end cls-lut)))
+        (if (fx= (fxshr cs 3) 2)
+          i
+          (find-next-digit s (fx+ i (fxand cs 7)) end cls-lut))))))

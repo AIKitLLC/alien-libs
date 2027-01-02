@@ -1,0 +1,126 @@
+;;; lib/redact/spans.aln -- Structured RedactSpan records, policy filters, overlap merge, mask apply & audit JSON.
+;;; Zero-import pure-Alien leaf (--caps none --strict-types).
+
+(module redact.spans
+  (export RedactSpan make-redactspan redactspan-start redactspan-end redactspan-kind
+          span-kind-name
+          span-kind-mask
+          spans-merge-overlaps
+          spans-filter-kind
+          spans-apply
+          spans-apply-mask
+          spans-to-json)
+
+  ;; Non-destructive redaction finding pointing into original text s[start..end) with kind code 1..14.
+  (struct RedactSpan
+    (start i64)
+    (end i64)
+    (kind i64))
+
+  ;; Canonical audit-log kind identifier for kind codes 1..14.
+  (def span-kind-name ((kind i64)) -> str
+    (cond
+      ((fx= kind 1) "key")
+      ((fx= kind 2) "token")
+      ((fx= kind 3) "aws_key")
+      ((fx= kind 4) "api_key")
+      ((fx= kind 5) "jwt")
+      ((fx= kind 6) "private_key")
+      ((fx= kind 7) "secret")
+      ((fx= kind 8) "card")
+      ((fx= kind 9) "email")
+      ((fx= kind 10) "national_id")
+      ((fx= kind 11) "phone")
+      ((fx= kind 12) "ip")
+      ((fx= kind 13) "home_path")
+      ((fx= kind 14) "high_entropy")
+      (t "unknown")))
+
+  ;; Default redaction placeholder tag matching redact.aln and secret_scan.aln.
+  (def span-kind-mask ((kind i64)) -> str
+    (cond
+      ((fx= kind 1) "[REDACTED_KEY]")
+      ((fx= kind 2) "[REDACTED_TOKEN]")
+      ((fx= kind 3) "[REDACTED_AWS_KEY]")
+      ((fx= kind 4) "[REDACTED_API_KEY]")
+      ((fx= kind 5) "[REDACTED_JWT]")
+      ((fx= kind 6) "[REDACTED_PRIVATE_KEY]")
+      ((fx= kind 8) "[REDACTED_CARD]")
+      ((fx= kind 9) "[REDACTED_EMAIL]")
+      ((fx= kind 10) "[REDACTED_ID]")
+      ((fx= kind 11) "[REDACTED_PHONE]")
+      ((fx= kind 12) "[REDACTED_IP]")
+      ((fx= kind 13) "[REDACTED_PATH]")
+      ((fx= kind 14) "[REDACTED_HIGH_ENTROPY]")
+      (t "[REDACTED]")))
+
+  (def- merge-loop ((spans (vec RedactSpan)) (i i64) (n i64) (last-end i64)
+                    (acc (vec RedactSpan))) -> (vec RedactSpan)
+    (if (fx>= i n)
+      acc
+      (let* ((sp (vec-ref spans i))
+             (a (redactspan-start sp))
+             (e (redactspan-end sp)))
+        (if (or (fx< a 0) (fx<= e a) (fx< a last-end))
+          (merge-loop spans (fx+ i 1) n last-end acc)
+          (merge-loop spans (fx+ i 1) n e (vec-push acc sp))))))
+
+  ;; Keeps only valid, strictly non-empty, non-overlapping spans in ascending order.
+  (def spans-merge-overlaps ((spans (vec RedactSpan))) -> (vec RedactSpan)
+    (let (((empty (vec RedactSpan)) (vec)))
+      (merge-loop spans 0 (vec-len spans) 0 empty)))
+
+  (def- filter-loop ((spans (vec RedactSpan)) (i i64) (n i64) (kind i64) (keep bool)
+                     (acc (vec RedactSpan))) -> (vec RedactSpan)
+    (if (fx>= i n)
+      acc
+      (let* ((sp (vec-ref spans i))
+             (match (fx= (redactspan-kind sp) kind))
+             (take (if keep match (not match))))
+        (filter-loop spans (fx+ i 1) n kind keep (if take (vec-push acc sp) acc)))))
+
+  ;; Policy filter: when keep=t keeps only spans with given kind; when keep=nil excludes that kind.
+  (def spans-filter-kind ((spans (vec RedactSpan)) (kind i64) (keep bool)) -> (vec RedactSpan)
+    (let (((empty (vec RedactSpan)) (vec)))
+      (filter-loop spans 0 (vec-len spans) kind keep empty)))
+
+  (def- apply-loop ((s str) (n i64) (spans (vec RedactSpan)) (i i64) (m i64) (from i64)
+                    (use-custom bool) (custom-mask str) (out !strbuf)) -> str
+    (if (fx>= i m)
+      (strbuf-to-str (strbuf-push-slice! out s from n))
+      (let* ((sp (vec-ref spans i))
+             (a (redactspan-start sp))
+             (e (redactspan-end sp)))
+        (if (or (fx< a from) (fx<= e a) (fx> e n))
+          (apply-loop s n spans (fx+ i 1) m from use-custom custom-mask out)
+          (let* (((o1 !strbuf) (strbuf-push-slice! out s from a))
+                 (tag (if use-custom custom-mask (span-kind-mask (redactspan-kind sp))))
+                 ((o2 !strbuf) (strbuf-push-str! o1 tag)))
+            (apply-loop s n spans (fx+ i 1) m e use-custom custom-mask o2))))))
+
+  ;; Applies structured spans to s using each span's default kind mask without rescanning.
+  (def spans-apply ((s str) (spans (vec RedactSpan))) -> str
+    (apply-loop s (len s) spans 0 (vec-len spans) 0 nil "" (strbuf-new (len s))))
+
+  ;; Applies structured spans to s using a caller-supplied uniform mask string.
+  (def spans-apply-mask ((s str) (spans (vec RedactSpan)) (mask str)) -> str
+    (apply-loop s (len s) spans 0 (vec-len spans) 0 t mask (strbuf-new (len s))))
+
+  (def- json-loop ((spans (vec RedactSpan)) (i i64) (n i64) (out !strbuf)) -> str
+    (if (fx>= i n)
+      (strbuf-to-str (strbuf-push-byte! out 93))
+      (let* ((sp (vec-ref spans i))
+             ((o0 !strbuf) (if (fx> i 0) (strbuf-push-byte! out 44) out))
+             ((o1 !strbuf) (strbuf-push-str! o0 "{\"start\":"))
+             ((o2 !strbuf) (strbuf-push-str! o1 (str (redactspan-start sp))))
+             ((o3 !strbuf) (strbuf-push-str! o2 ",\"end\":"))
+             ((o4 !strbuf) (strbuf-push-str! o3 (str (redactspan-end sp))))
+             ((o5 !strbuf) (strbuf-push-str! o4 ",\"kind\":"))
+             ((o6 !strbuf) (strbuf-push-str! o5 (str (redactspan-kind sp))))
+             ((o7 !strbuf) (strbuf-push-str! o6 ",\"name\":\""))
+             ((o8 !strbuf) (strbuf-push-str! o7 (span-kind-name (redactspan-kind sp)))))
+        (json-loop spans (fx+ i 1) n (strbuf-push-str! o8 "\"}")))))
+
+  ;; Serializes RedactSpan vector to strict RFC 8259 JSON audit log array.
+  (def spans-to-json ((spans (vec RedactSpan))) -> str
+    (json-loop spans 0 (vec-len spans) (strbuf-push-byte! (strbuf-new 64) 91))))

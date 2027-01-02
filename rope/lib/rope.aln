@@ -23,7 +23,7 @@
       ((null axes) out)
       ((fx>= (fx* 2 k) (car axes)) (freq-loop (cdr axes) theta 0 col out))
       (t (freq-loop axes theta (fx+ k 1) (fx+ col 1)
-                    (f64-vec-set out col (f64/ 1.0 (m/pow theta (f64/ (f64 (fx* 2 k)) (f64 (car axes))))))))))
+                    (f64-vec-set out col (m/pow theta (f64/ (f64 (fx* -2 k)) (f64 (car axes)))))))))
 
   ;; Axis index of every column.
   (def- axis-loop ((axes (list i64)) (a i64) (k i64) (col i64) (out !i64-vec)) -> i64-vec
@@ -32,46 +32,58 @@
       ((fx>= (fx* 2 k) (car axes)) (axis-loop (cdr axes) (fx+ a 1) 0 col out))
       (t (axis-loop axes a (fx+ k 1) (fx+ col 1) (i64-vec-set out col a)))))
 
-  (def- fill ((ids i64-vec) (na i64) (freq f64-vec) (axis i64-vec) (cols i64) (sine bool)
-              (i i64) (n i64) (out !f32-vec)) -> f32-vec
-    (if (fx>= i n)
-      out
-      (let* ((row (fx/ i cols)) (c (fx- i (fx* row cols)))
-             (x (f64* (f64 (i64-vec-ref ids (fx+ (fx* row na) (i64-vec-ref axis c)))) (f64-vec-ref freq c))))
-        (fill ids na freq axis cols sine (fx+ i 1) n (f32-vec-set out i (if sine (m/sin x) (m/cos x)))))))
+  ;; Single-pass division-free fill computing cosine and sine together via shared range reduction.
+  (def- fill-loop ((ids i64-vec) (na i64) (freq f64-vec) (axis i64-vec)
+                   (rows i64) (cols i64) (row i64) (row-base i64) (c i64) (out-idx i64)
+                   (cos-out !f32-vec) (sin-out !f32-vec)) -> Rope
+    (cond
+      ((fx>= row rows) (make-Rope cos-out sin-out rows cols))
+      ((fx>= c cols)
+       (fill-loop ids na freq axis rows cols (fx+ row 1) (fx+ row-base na) 0 out-idx cos-out sin-out))
+      (t
+       (let ((x (f64* (f64 (i64-vec-ref ids (fx+ row-base (i64-vec-ref axis c)))) (f64-vec-ref freq c))))
+         (m/with-sincos-m co si x
+           (fill-loop ids na freq axis rows cols row row-base (fx+ c 1) (fx+ out-idx 1)
+                      (f32-vec-set cos-out out-idx co) (f32-vec-set sin-out out-idx si)))))))
 
   ;; Tables for `ids`, which holds one position per axis for each token (row-major).
   (def tables ((ids i64-vec) (axes (list i64)) (theta f64)) -> Rope
-    (let ((na (len axes)) (cols (half-sum axes 0)))
-      (if (or (fx= na 0) (not (fx= (fxmod (len ids) na) 0)))
-        (error "rope: ids do not match the axes" (len ids) na)
-        (let* ((rows (fx/ (len ids) na)) (n (fx* rows cols))
-               (freq (freq-loop axes theta 0 0 (f64-vec-make cols 0.0)))
-               (axis (axis-loop axes 0 0 0 (i64-vec-make cols 0))))
-          (make-Rope (fill ids na freq axis cols nil 0 n (f32-vec-make n 0.0))
-                     (fill ids na freq axis cols t 0 n (f32-vec-make n 0.0)) rows cols)))))
+    (if (not (and (f64> theta 0.0) (f64= (f64- theta theta) 0.0)))
+      (error "rope: theta must be finite and positive" theta)
+      (let ((na (len axes)) (cols (half-sum axes 0)))
+        (if (or (fx= na 0) (not (fx= (fxmod (len ids) na) 0)))
+          (error "rope: ids do not match the axes" (len ids) na)
+          (let* ((rows (fx/ (len ids) na)) (n (fx* rows cols))
+                 (freq (freq-loop axes theta 0 0 (f64-vec-make cols 0.0)))
+                 (axis (axis-loop axes 0 0 0 (i64-vec-make cols 0))))
+            (fill-loop ids na freq axis rows cols 0 0 0 0
+                       (f32-vec-make n 0.0) (f32-vec-make n 0.0)))))))
 
-  (def- text-loop ((i i64) (n i64) (na i64) (out !i64-vec)) -> i64-vec
+  (def- text-loop ((i i64) (n i64) (na i64) (o i64) (out !i64-vec)) -> i64-vec
     (if (fx>= i n) out
-      (text-loop (fx+ i 1) n na (i64-vec-set out (fx+ (fx* i na) (fx- na 1)) i))))
+      (text-loop (fx+ i 1) n na (fx+ o na) (i64-vec-set out o i))))
 
   ;; n text tokens: position i on the last of `na` axes, 0 on the others.
-  (def text-ids ((n i64) (na i64)) -> i64-vec (text-loop 0 n na (i64-vec-make (fx* n na) 0)))
+  (def text-ids ((n i64) (na i64)) -> i64-vec
+    (if (or (fx< n 0) (fx< na 1))
+      (error "rope: invalid text-ids dimensions" n na)
+      (text-loop 0 n na (fx- na 1) (i64-vec-make (fx* n na) 0))))
 
-  (def- grid-loop ((i i64) (n i64) (w i64) (frame i64) (out !i64-vec)) -> i64-vec
-    (if (fx>= i n)
-      out
-      (let* ((o (fx* i 4)) (y (fx/ i w))
-             ((a !i64-vec) (i64-vec-set out o frame))
-             ((b !i64-vec) (i64-vec-set a (fx+ o 1) y)))
-        (grid-loop (fx+ i 1) n w frame (i64-vec-set b (fx+ o 2) (fx- i (fx* y w)))))))
+  (def- grid-loop ((y i64) (x i64) (h i64) (w i64) (frame i64) (o i64) (out !i64-vec)) -> i64-vec
+    (cond
+      ((fx>= y h) out)
+      ((fx>= x w) (grid-loop (fx+ y 1) 0 h w frame o out))
+      (t
+       (let* (((a !i64-vec) (i64-vec-set out o frame))
+              ((b !i64-vec) (i64-vec-set a (fx+ o 1) y)))
+         (grid-loop y (fx+ x 1) h w frame (fx+ o 4) (i64-vec-set b (fx+ o 2) x))))))
 
   ;; h * w image tokens as (frame, row, column, 0), row by row. FLUX.2 uses frame 0 for the picture being drawn and
   ;; 10, 20, ... for reference pictures.
   (def grid-ids ((h i64) (w i64) (frame i64)) -> i64-vec
     (if (or (fx< h 1) (fx< w 1))
       (error "rope: grid must have at least one cell" h w)
-      (grid-loop 0 (fx* h w) w frame (i64-vec-make (fx* 4 (fx* h w)) 0))))
+      (grid-loop 0 0 h w frame 0 (i64-vec-make (fx* 4 (fx* h w)) 0))))
 
   (def- copy ((src i64-vec) (i i64) (at i64) (out !i64-vec)) -> !i64-vec
     (if (fx>= i (len src)) out (copy src (fx+ i 1) at (i64-vec-set out (fx+ at i) (i64-vec-ref src i)))))

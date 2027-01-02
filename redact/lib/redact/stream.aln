@@ -1,0 +1,94 @@
+;;; lib/redact/stream.aln -- Bounded overlap-window state machine for chunked stream redaction.
+;;; Zero-import pure-Alien leaf (--caps none --strict-types).
+;;; Ensures secrets/PII split across arbitrary chunk boundaries stay unredacted in carry until resolved.
+
+(module redact.stream
+  (export STREAM-DEFAULT-WINDOW
+          StreamState make-streamstate streamstate-carry streamstate-window
+          StreamStep make-streamstep streamstep-out streamstep-state
+          stream-new
+          stream-prepare
+          stream-safe-cut
+          stream-adjust-cut
+          stream-take-carry)
+
+  ;; Default bounded carry window (256 bytes) covering PANs, emails, vendor tokens, and URLs.
+  (def STREAM-DEFAULT-WINDOW () -> i64 256)
+
+  ;; Stateful carry buffer between consecutive stream chunks.
+  (struct StreamState
+    (carry str)
+    (window i64))
+
+  ;; Result of pushing or flushing a stream chunk: emitted redacted output + updated StreamState.
+  (struct StreamStep
+    (out str)
+    (state StreamState))
+
+  (def- fx-max ((a i64) (b i64)) -> i64
+    (let ((d (fx- a b)))
+      (fx- a (fxand d (fxshr d 60)))))
+
+  (def- fx-min ((a i64) (b i64)) -> i64
+    (let ((d (fx- a b)))
+      (fx+ b (fxand d (fxshr d 60)))))
+
+  ;; Creates a fresh StreamState with window clamped to [16, 4096] (0 or negative uses default 256).
+  (def stream-new ((window-bytes i64)) -> StreamState
+    (let ((w (if (fx<= window-bytes 0)
+               (STREAM-DEFAULT-WINDOW)
+               (fx-min 4096 (fx-max 16 window-bytes)))))
+      (make-streamstate "" w)))
+
+  ;; Combines previous carry and incoming chunk with zero extra copy when either is empty.
+  (def stream-prepare ((st StreamState) (chunk str)) -> str
+    (let ((carry (streamstate-carry st)))
+      (cond
+        ((fx= (len carry) 0) chunk)
+        ((fx= (len chunk) 0) carry)
+        (t (cat carry chunk)))))
+
+  (def- delim? ((b i64)) -> bool
+    (or (fx= b 32) (fx= b 10) (fx= b 13) (fx= b 9) (fx= b 44) (fx= b 59)))
+
+  (def- scan-delim-back ((buf str) (pos i64) (floor-pos i64)) -> i64
+    (cond
+      ((fx<= pos floor-pos) -1)
+      ((delim? (byte buf (fx- pos 1))) pos)
+      (t (scan-delim-back buf (fx- pos 1) floor-pos))))
+
+  ;; Computes safe emit cut <= limit (where limit = len(buf) - window), scanning backward up to
+  ;; max-back bytes for a delimiter so plain words are not split; falls back to limit if none found.
+  (def stream-safe-cut ((buf str) (limit i64) (max-back i64)) -> i64
+    (let* ((n (len buf))
+           (lim (fx-min n (fx-max 0 limit))))
+      (if (fx= lim n)
+        n
+        (let* ((back (fx-max 0 max-back))
+               (floor-pos (fx-max 0 (fx- lim back)))
+               (found (scan-delim-back buf lim floor-pos)))
+          (if (fx= found -1) lim found)))))
+
+  (def- adjust-loop ((starts &i64-vec) (ends &i64-vec) (i i64) (m i64)
+                     (cut i64) (limit i64)) -> i64
+    (if (fx>= i m)
+      cut
+      (let ((a (i64-vec-ref starts i))
+            (e (i64-vec-ref ends i)))
+        (if (and (fx< a cut) (fx> e cut))
+          (if (fx<= e limit)
+            (adjust-loop starts ends (fx+ i 1) m e limit)
+            a)
+          (adjust-loop starts ends (fx+ i 1) m cut limit)))))
+
+  ;; Adjusts cut against sorted span intervals (starts[i], ends[i]) so no span straddles cut:
+  ;; - if a crossing span finishes by limit (e <= limit), advances cut to e so it emits cleanly;
+  ;; - if it extends past limit (into the trailing carry window), pulls cut back to a so it stays raw in carry!
+  (def stream-adjust-cut ((starts &i64-vec) (ends &i64-vec) (cut i64) (limit i64)) -> i64
+    (adjust-loop starts ends 0 (fx-min (i64-vec-len starts) (i64-vec-len ends)) cut limit))
+
+  ;; Slices the trailing carry buffer buf[cut..len(buf)) cleanly.
+  (def stream-take-carry ((buf str) (cut i64)) -> str
+    (let* ((n (len buf))
+           (c (fx-min n (fx-max 0 cut))))
+      (sub buf c n))))

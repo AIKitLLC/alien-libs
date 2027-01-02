@@ -32,10 +32,12 @@
     (let ((sum (sum-loop s 0 (fx- (len s) 1) nil 0)))
       (and (fx> (len s) 0) (digit? (byte s (fx- (len s) 1))) (fx>= sum 0) (fx= (fxmod sum 10) 0))))
 
-  ;; Check digit (0..9) to append to payload s, or -1 when s is empty or not numeric.
+  ;; Check digit (0..9) to append to payload s, or -1 when s is empty, trailing separator, or not numeric.
   (def luhn-check-digit ((s str)) -> i64
     (let ((sum (sum-loop s 0 (fx- (len s) 1) t 0)))
-      (if (or (fx= (len s) 0) (fx< sum 0)) -1 (fxmod (fx- 10 (fxmod sum 10)) 10))))
+      (if (or (fx= (len s) 0) (not (digit? (byte s (fx- (len s) 1)))) (fx< sum 0))
+        -1
+        (fxmod (fx- 10 (fxmod sum 10)) 10))))
 
   ;; j is one past digit number cnt. Keeps the longest Luhn-valid end, so a trailing expiry date cannot hide a card.
   (def- pan-loop ((s str) (a i64) (j i64) (n i64) (cnt i64) (best i64)) -> i64

@@ -46,6 +46,20 @@
       "manifest_sha256": "cf7459470d29e1b999cabc78fed9205dc77e02a008208071657a196c46bb17a5"
     },
     {
+      "folder": "depgraph",
+      "name": "alien-depgraph",
+      "version": "0.1.0",
+      "alien_abi_min": "0.1.1",
+      "alien_abi_max": "0.2.0",
+      "caps": "none",
+      "pit_gated": true,
+      "alien_pit_bps": 9407,
+      "unviable": 0,
+      "source_repo": "AIKitLLC/alien-libs",
+      "summary": "Deterministic dependency DAG Kahn topological scheduler, cycle counter, reverse-dep impact analyzer, and Go-style MVS resolver",
+      "manifest_sha256": "b9eb7268ccb623bb2f0c511ee6011c7b01a1f8752ae7725558c76d91f1923795"
+    },
+    {
       "folder": "easing",
       "name": "alien-easing",
       "version": "0.1.0",
@@ -130,6 +144,20 @@
       "manifest_sha256": "01480a13ce368808f277701b24e9c288b30939a296da714d1f65b8793852bdbc"
     },
     {
+      "folder": "lockcheck",
+      "name": "alien-lockcheck",
+      "version": "0.1.0",
+      "alien_abi_min": "0.1.1",
+      "alien_abi_max": "0.2.0",
+      "caps": "none",
+      "pit_gated": true,
+      "alien_pit_bps": 9200,
+      "unviable": 0,
+      "source_repo": "AIKitLLC/alien-libs",
+      "summary": "Canonical lockfile integrity verifier, constant-scan SHA-256 tamper detector, SPDX allowlist gate, and deterministic JSON SBOM emitter",
+      "manifest_sha256": "9eb01d5342fc3acc931d3d1ad5790f6457560a5ae1659584a352c41dae3919ed"
+    },
+    {
       "folder": "membudget",
       "name": "alien-membudget",
       "version": "0.1.0",
@@ -142,6 +170,20 @@
       "source_repo": "AIKitLLC/alien-libs",
       "summary": "Overflow-safe unified-memory budget and bandwidth roofline estimator",
       "manifest_sha256": "56de949bd2d515799ec8e7082fd8de3e9bd9f13744230a5841dc16d13393d9f0"
+    },
+    {
+      "folder": "perfguard",
+      "name": "alien-perfguard",
+      "version": "0.1.0",
+      "alien_abi_min": "0.1.1",
+      "alien_abi_max": "0.2.0",
+      "caps": "none",
+      "pit_gated": true,
+      "alien_pit_bps": 9740,
+      "unviable": 0,
+      "source_repo": "AIKitLLC/alien-libs",
+      "summary": "Deterministic 3-size memory-growth classifier and fail-closed RSS and latency budget-cap verifier",
+      "manifest_sha256": "69209b70e38bda92b1c0e71f095dfcdaccf16f4787fed0496f689e71b84b6c93"
     },
     {
       "folder": "pose14",
@@ -198,6 +240,20 @@
       "source_repo": "AIKitLLC/alien-libs",
       "summary": "Deterministic Pure-Alien leaf registry and compiler ABI compatibility validator",
       "manifest_sha256": "2529a003333130cc79772a0d2dae5b98a6c4fdd20dc14c2aab768da2159b6769"
+    },
+    {
+      "folder": "ringbuf",
+      "name": "alien-ringbuf",
+      "version": "0.1.0",
+      "alien_abi_min": "0.1.1",
+      "alien_abi_max": "0.2.0",
+      "caps": "none",
+      "pit_gated": true,
+      "alien_pit_bps": 9701,
+      "unviable": 0,
+      "source_repo": "AIKitLLC/alien-libs",
+      "summary": "Bounded fixed-capacity circular ring buffer, 4-state backpressure classifier, and exact sliding-window stream aggregator",
+      "manifest_sha256": "6fab4de4f38acd61240546554e70f0f917323b1785e923cbc0f3a80a5ee85dfe"
     },
     {
       "folder": "rope",
@@ -394,6 +450,20 @@
       "source_repo": "AIKitLLC/alien-libs",
       "summary": "Exact Levenshtein S/D/I edit counts, WER, CER, RTFx and bootstrap CI",
       "manifest_sha256": "18a761df7590377ecdea7fc358d207e711511dde5fb993d7b024dd974ff19f89"
+    },
+    {
+      "folder": "witcap",
+      "name": "alien-witcap",
+      "version": "0.1.0",
+      "alien_abi_min": "0.1.1",
+      "alien_abi_max": "0.2.0",
+      "caps": "none",
+      "pit_gated": true,
+      "alien_pit_bps": 9144,
+      "unviable": 0,
+      "source_repo": "AIKitLLC/alien-libs",
+      "summary": "WASI-inspired 10-bit deny-by-default capability lattice, transitive dependency propagation, and upgrade escalation auditor",
+      "manifest_sha256": "32799773ddb75fa7330bc412c9555acf300ed71e535b70d270d6488e3aebb530"
     }
   ]
 }

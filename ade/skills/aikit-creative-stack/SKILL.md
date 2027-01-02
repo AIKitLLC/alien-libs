@@ -31,8 +31,8 @@ Drop the matching config from `ade/configs/` into your ADE:
 |---|---|---|
 | `coreprinciples` | Core Principles v1.0 (`#8033`) SKY/WHY gate, `I*C/E` math, `studio://principles/core` envelope | `--caps none` |
 | `pose14` | Physics-constrained 14-bone procedural pose & IK solver (`aikit-world-si`) | `--caps none` |
-| `isodiorama` | Isometric 3D dollhouse / cutaway geometry & hotspot kernel (`aikit-world-si-desktop`) | `--caps none` |
-| `cropdiff` | Deterministic 5-crop diagnostic diff & visual QA refiner (`aikit-comic-pages`) | `--caps none` |
+| `isodiorama` | Isometric 3D dollhouse / cutaway geometry & hotspot kernel (`aikit-comic-pages`) | `--caps none` |
+| `cropdiff` | Deterministic 5-crop diagnostic diff & visual QA refiner (`aikit-world-si-desktop`) | `--caps none` |
 | `weightedaxes` | 30 multi-level weighted axes deterministic benchmark scorer | `--caps none` |
 
 ## 1-Command Smoke Test
